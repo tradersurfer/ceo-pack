@@ -939,6 +939,81 @@ def get_seat_last_activity(db_path: Optional[str] = None) -> dict:
     return {r["seat"]: r["last_activity"] for r in rows}
 
 
+CHAT_TITLE_MAX = 80
+_CHAT_PHASES = ("submit", "done")
+
+
+def _chat_title(text: str) -> str:
+    line = " ".join(str(text or "").split())
+    if not line:
+        return "Chat"
+    return line if len(line) <= CHAT_TITLE_MAX else line[:CHAT_TITLE_MAX - 1].rstrip() + "…"
+
+
+def record_chat_turn(
+    seat: str,
+    session_id: str,
+    text: str = "",
+    phase: str = "submit",
+    actor: str = "owner (chat)",
+    db_path: Optional[str] = None,
+) -> Optional[dict]:
+    """Record one chat turn with a seat in the registry. Returns the task.
+
+    One chat session is one task, keyed ``chat:<session_id>``. The first
+    message the owner sends opens it: a run is created for it, the task
+    is assigned to the seat and moves to running. Every later turn is a
+    history event on that task, which is what lights the seat's Live dot
+    (``get_seat_last_activity`` reads task history). ``phase`` is
+    ``submit`` when the owner sends a message and ``done`` when the
+    agent's reply finishes.
+
+    A finished task (completed, verified, rejected) is not reopened by
+    chat; the turn is still logged so the seat shows activity. A blocked
+    or failed task moves back to running when the owner writes again.
+    The owner closes a chat task with Mark complete, as with any task.
+    """
+    if phase not in _CHAT_PHASES:
+        raise ValueError(f"Invalid chat phase: {phase}. Valid: {_CHAT_PHASES}")
+    if not seat or not session_id:
+        raise ValueError("seat and session_id are required")
+    key = "chat:" + str(session_id)
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, status FROM tasks WHERE task_key = ? ORDER BY created_at LIMIT 1",
+            (key,),
+        ).fetchone()
+    if row is None:
+        if phase != "submit":
+            return None   # a reply with no opening message has nothing to attach to
+        title = _chat_title(text)
+        run_id = create_task_run(title, seat, db_path=db_path)
+        task_id = create_task(
+            run_id, seat, title,
+            description=str(text or ""),
+            task_key=key,
+            owner=seat,
+            metadata={"source": "chat", "chat_session_id": str(session_id)},
+            db_path=db_path,
+        )
+        move_to_assigned(task_id, actor=actor, note="Assigned to %s from chat" % seat, db_path=db_path)
+        update_task_status(task_id, "running", actor=actor, note="Owner started a chat", db_path=db_path)
+        update_task_run_status(run_id, "running", db_path=db_path)
+        return get_task(task_id, db_path=db_path)
+
+    task_id, status = row["id"], row["status"]
+    if phase == "submit" and status in ("assigned", "blocked", "failed"):
+        update_task_status(task_id, "running", actor=actor, note="Owner sent a message", db_path=db_path)
+    else:
+        note = "Owner sent a message" if phase == "submit" else "Agent replied"
+        now = datetime.now(timezone.utc).isoformat()
+        with _connect(db_path) as conn:
+            conn.execute("UPDATE tasks SET updated_at = ? WHERE id = ?", (now, task_id))
+            _log_history(conn, task_id, status, status,
+                         actor if phase == "submit" else "agent (%s)" % seat, note)
+    return get_task(task_id, db_path=db_path)
+
+
 def get_approval_history(limit: int = 50, db_path: Optional[str] = None) -> list[dict]:
     """History events where a task moved to approved — the approval record.
 

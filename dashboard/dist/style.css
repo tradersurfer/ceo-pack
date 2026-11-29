@@ -926,8 +926,8 @@
 }
 
 .ceo-chat-code {
-  background: #111;
-  color: #e5e5e5;
+  background: var(--color-muted, #111);
+  color: var(--color-foreground, #e5e5e5);
   padding: 8px;
   border-radius: 6px;
   overflow-x: auto;
@@ -1022,4 +1022,80 @@
   .ceo-chatbin .ceo-chat-header .ceo-close {
     flex: 0 0 auto;
   }
+}
+
+/* --- Agent chat bar (v0.6.0) ------------------------------------------
+ * The chat bin is now a bottom strip tied to the selected seat. Collapsed
+ * it is one row: seat, connection dot, Gate light, input, Send. Expanded,
+ * the history area opens above the row at about 4:1 (wide, short), so the
+ * org chart stays in view while you talk to a seat. Colors are host theme
+ * vars only, like the rest of the tab. */
+.ceo-chatbar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 20;
+  width: min(960px, 100%);
+  margin: 16px auto 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--color-card, #1a1a1a);
+  border: 1px solid var(--color-border, #333);
+  border-radius: 10px;
+  box-shadow: 0 6px 24px color-mix(in srgb, var(--color-foreground, #000) 18%, transparent);
+}
+
+.ceo-chatbar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ceo-chatbar-row .ceo-chat-seat {
+  flex: 0 0 auto;
+  max-width: 180px;
+}
+
+.ceo-chatbar-row .ceo-chat-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 36px;
+  max-height: 120px;
+  resize: vertical;
+}
+
+.ceo-chatbar-toggle,
+.ceo-chatbar-row .ceo-close {
+  flex: 0 0 auto;
+  min-width: 32px;
+}
+
+.ceo-chatbar-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  aspect-ratio: 4 / 1;
+  min-height: 180px;
+  max-height: 50vh;
+  overflow: hidden;
+  border-bottom: 1px solid var(--color-border, #333);
+  padding-bottom: 8px;
+}
+
+.ceo-chatbar-panel .ceo-chat-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.ceo-chatbar .ceo-chat-banner {
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .ceo-chatbar { bottom: 0; border-radius: 10px 10px 0 0; }
+  .ceo-chatbar-panel { aspect-ratio: auto; height: 45vh; }
+  .ceo-chatbar-row { flex-wrap: wrap; }
+  .ceo-chatbar-row .ceo-chat-input { flex-basis: 100%; order: 5; }
 }

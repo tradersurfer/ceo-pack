@@ -6,11 +6,12 @@
  * Agent Activity panel and the dark look, Desktop had neither — and the
  * page looked washed out because the Desktop app runs light. The v2.3
  * reskin used the app's theme vars, so in light mode the page stayed
- * light. v2.4 paints the page itself: a fixed deep-navy / teal / gold
- * palette (PAL below), independent of the app theme. The Hermes shell
- * (sidebar, top bar) stays host-themed; only this page goes dark. All
- * data, writes, polling, and flash behavior are unchanged — presentation
- * only. No --ui-* theme vars remain in this file by design.
+ * light. v2.4 painted the page a fixed deep-navy palette.
+ *
+ * v0.6.0 (owner's call, Nov 29): the page follows the user's Hermes theme
+ * again. PAL below maps every role to the app's --ui-* vars, so whatever
+ * appearance the user already set in Hermes is what this page shows. The
+ * layout, live panel, glows and flash behavior from v2.4 stay.
  *
  * Plain ESM runtime plugin, loaded uncompiled by the Desktop app. No build
  * step, no Hermes repo changes. The Desktop app's sidebar does NOT read the
@@ -56,28 +57,34 @@ const POLL_MS = 30000
 const LIVE_WINDOW_MS = 2 * 60 * 1000
 const QUERY_ROOT = ['ceo-pack']
 
-// CEO Pack command-center palette — page-scoped, intentionally fixed
-// (see the header note). Gold = CEO identity + primary actions, teal =
-// live/operational, green = live/verified, red = failure/destructive,
-// amber = pending attention, slate = muted text. All 6-digit hex so glow
-// shadows can append an alpha suffix (e.g. PAL.green + '55').
+// Palette = the Hermes Desktop theme. Every color reads the app's own
+// --ui-* theme vars, so the page follows whatever appearance the user set
+// in Hermes (light stays light, dark stays dark, custom themes carry over).
+// There is no plugin-level theme switch: change it in Hermes settings.
+// Fallbacks only apply on a host that predates the vars. Roles: accent =
+// CEO identity + primary actions, cyan = operational, green = live /
+// verified, red = failure, yellow = pending attention.
 const PAL = {
-  bg0: '#060b16',
-  bg1: '#0a1424',
-  panel: '#0e1b30',
-  panel2: '#132642',
-  line: 'rgba(45, 212, 191, 0.25)',
-  lineGold: 'rgba(232, 182, 76, 0.5)',
-  text: '#ece9db',
-  muted: '#93a5ba',
-  gold: '#e8b64c',
-  goldDeep: '#c98f2a',
-  goldText: '#1a1206',
-  teal: '#2dd4bf',
-  green: '#4ade80',
-  red: '#fb7185',
-  amber: '#fbbf24'
+  bg0: 'var(--ui-bg-primary, #ffffff)',
+  bg1: 'var(--ui-bg-secondary, #f6f6f6)',
+  panel: 'var(--ui-bg-elevated, #ffffff)',
+  panel2: 'var(--ui-bg-tertiary, #eeeeee)',
+  line: 'var(--ui-stroke-secondary, #dddddd)',
+  lineGold: 'var(--ui-accent, #c98f2a)',
+  text: 'var(--ui-text-primary, #111111)',
+  muted: 'var(--ui-text-secondary, #555555)',
+  gold: 'var(--ui-accent, #c98f2a)',
+  goldDeep: 'var(--ui-accent-secondary, var(--ui-accent, #a8741d))',
+  goldText: 'var(--ui-bg-primary, #ffffff)',
+  teal: 'var(--ui-cyan, #4c7f8c)',
+  green: 'var(--ui-green, #2f9e5b)',
+  red: 'var(--ui-red, #d04a5a)',
+  amber: 'var(--ui-yellow, #c99a1a)'
 }
+
+// Translucent tint of a palette color (glows, soft fills). CSS vars can't
+// take a hex alpha suffix, so tints go through color-mix.
+const mix = (color, pct) => `color-mix(in srgb, ${color} ${pct}%, transparent)`
 
 // Change flash (web parity): module-level snapshot of what we last saw,
 // so rows that move between 30s polls flash once. First load only primes.
@@ -166,7 +173,7 @@ const STATUS_COLORS = {
 function StatusPill({ status }) {
   const color = STATUS_COLORS[status] || PAL.muted
   return jsx('span', {
-    style: { border: `1px solid ${color}`, color, padding: '1px 8px', fontSize: '0.8rem', fontWeight: 700, whiteSpace: 'nowrap', borderRadius: '999px', background: 'rgba(6, 11, 22, 0.4)' },
+    style: { border: `1px solid ${color}`, color, padding: '1px 8px', fontSize: '0.8rem', fontWeight: 700, whiteSpace: 'nowrap', borderRadius: '999px', background: `${mix(PAL.bg0, 40)}` },
     children: statusLabel(status)
   })
 }
@@ -255,7 +262,7 @@ function useCeoData() {
 function StatBox({ value, label, color, icon }) {
   const accent = color || PAL.muted
   return jsxs('div', {
-    style: { border: `1px solid ${PAL.line}`, background: PAL.panel, minWidth: '110px', borderRadius: '6px', overflow: 'hidden', boxShadow: `0 0 18px ${accent}22` },
+    style: { border: `1px solid ${PAL.line}`, background: PAL.panel, minWidth: '110px', borderRadius: '6px', overflow: 'hidden', boxShadow: `0 0 18px ${mix(accent, 13)}` },
     children: [
       jsx('div', { style: { height: '3px', background: `linear-gradient(90deg, ${accent}, transparent 75%)` }, children: '' }),
       jsxs('div', {
@@ -382,10 +389,10 @@ function CeoPackPage() {
           jsxs('div', {
             style: { display: 'flex', gap: '12px', alignItems: 'flex-start' },
             children: [
-              jsx('span', { style: { fontSize: '30px', lineHeight: 1, color: PAL.gold, textShadow: '0 0 18px rgba(232, 182, 76, 0.5)' }, children: '♛' }),
+              jsx('span', { style: { fontSize: '30px', lineHeight: 1, color: PAL.gold, textShadow: `0 0 18px ${mix(PAL.gold, 50)}` }, children: '♛' }),
               jsxs('div', {
                 children: [
-                  jsx('h1', { style: { fontSize: '1.4rem', margin: 0, color: PAL.gold, textShadow: '0 0 18px rgba(232, 182, 76, 0.45)' }, children: 'CEO Pack' }),
+                  jsx('h1', { style: { fontSize: '1.4rem', margin: 0, color: PAL.gold, textShadow: `0 0 18px ${mix(PAL.gold, 45)}` }, children: 'CEO Pack' }),
                   jsx('div', { style: { fontSize: '1rem', fontWeight: 600, color: PAL.text }, children: 'Executive Workspace' }),
                   jsx('p', { style: { color: PAL.muted, margin: '4px 0 0' }, children: 'Your AI C-suite at a glance. Every number below is a live read of the task registry — nothing is invented.' })
                 ]
@@ -424,11 +431,11 @@ function CeoPackPage() {
       }),
       jsx(SummaryStrip, { summary: data.summary.data }),
       loadError ? jsx('div', {
-        style: { border: `1px solid ${PAL.red}`, background: 'rgba(251, 113, 133, 0.08)', color: PAL.text, padding: '12px', marginBottom: '12px', borderRadius: '6px' },
+        style: { border: `1px solid ${PAL.red}`, background: `${mix(PAL.red, 8)}`, color: PAL.text, padding: '12px', marginBottom: '12px', borderRadius: '6px' },
         children: `Couldn't reach the registry: ${loadError.message || loadError}`
       }) : null,
       writeError ? jsx('div', {
-        style: { border: `1px solid ${PAL.red}`, background: 'rgba(251, 113, 133, 0.08)', color: PAL.text, padding: '12px', marginBottom: '12px', borderRadius: '6px' },
+        style: { border: `1px solid ${PAL.red}`, background: `${mix(PAL.red, 8)}`, color: PAL.text, padding: '12px', marginBottom: '12px', borderRadius: '6px' },
         children: `Write failed: ${writeError}`
       }) : null,
       jsxs('div', {
@@ -447,7 +454,7 @@ function SeatAvatar({ node }) {
   if (node.avatar_url) {
     return jsx('img', { src: node.avatar_url, alt: node.display_name || node.seat, style: { width: '44px', height: '44px', borderRadius: '50%', objectFit: 'cover', margin: '0 auto 6px', display: 'block', border: `2px solid ${PAL.line}` } })
   }
-  return jsx('span', { style: { width: '44px', height: '44px', borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '16px', background: 'rgba(45, 212, 191, 0.18)', color: PAL.teal, margin: '0 auto 6px' }, children: node.initials || '?' })
+  return jsx('span', { style: { width: '44px', height: '44px', borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '16px', background: `${mix(PAL.teal, 18)}`, color: PAL.teal, margin: '0 auto 6px' }, children: node.initials || '?' })
 }
 
 function SeatCard({ node, selected, onSelect }) {
@@ -459,7 +466,7 @@ function SeatCard({ node, selected, onSelect }) {
     style: {
       border: `1px solid ${selected ? PAL.gold : PAL.line}`,
       background: selected ? PAL.panel2 : PAL.panel,
-      boxShadow: selected ? '0 0 18px rgba(232, 182, 76, 0.25)' : undefined,
+      boxShadow: selected ? `0 0 18px ${mix(PAL.gold, 25)}` : undefined,
       color: PAL.text,
       padding: '14px',
       minWidth: '150px',
@@ -476,8 +483,8 @@ function SeatCard({ node, selected, onSelect }) {
             className: live ? 'animate-pulse' : undefined,
             style: {
               width: '12px', height: '12px', borderRadius: '50%',
-              background: live ? PAL.green : 'rgba(147, 165, 186, 0.4)',
-              boxShadow: live ? '0 0 10px 2px rgba(74, 222, 128, 0.55)' : undefined,
+              background: live ? PAL.green : `${mix(PAL.muted, 40)}`,
+              boxShadow: live ? `0 0 10px 2px ${mix(PAL.green, 55)}` : undefined,
               display: 'inline-block'
             },
             children: ''
@@ -512,7 +519,7 @@ function LiveActivityPanel({ roster }) {
         style: { display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' },
         children: [
           jsx('h3', { style: { margin: 0, fontSize: '0.8rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: PAL.text }, children: 'Live Agent Activity' }),
-          anyLive ? jsx('span', { className: 'animate-pulse', style: { width: '8px', height: '8px', borderRadius: '50%', background: PAL.green, boxShadow: '0 0 10px 2px rgba(74, 222, 128, 0.55)', display: 'inline-block' }, children: '' }) : null
+          anyLive ? jsx('span', { className: 'animate-pulse', style: { width: '8px', height: '8px', borderRadius: '50%', background: PAL.green, boxShadow: `0 0 10px 2px ${mix(PAL.green, 55)}`, display: 'inline-block' }, children: '' }) : null
         ]
       }),
       seats.length === 0
@@ -526,13 +533,13 @@ function LiveActivityPanel({ roster }) {
                 className: isLive(s.last_activity) ? 'animate-pulse' : undefined,
                 style: {
                   width: '10px', height: '10px', borderRadius: '50%',
-                  background: isLive(s.last_activity) ? PAL.green : 'rgba(147, 165, 186, 0.4)',
-                  boxShadow: isLive(s.last_activity) ? '0 0 10px 2px rgba(74, 222, 128, 0.55)' : undefined,
+                  background: isLive(s.last_activity) ? PAL.green : `${mix(PAL.muted, 40)}`,
+                  boxShadow: isLive(s.last_activity) ? `0 0 10px 2px ${mix(PAL.green, 55)}` : undefined,
                   display: 'inline-block', flex: 'none'
                 },
                 children: ''
               }),
-              jsx('span', { style: { width: '28px', height: '28px', borderRadius: '50%', background: 'rgba(45, 212, 191, 0.18)', color: PAL.teal, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '11px', flex: 'none' }, children: s.initials || '?' }),
+              jsx('span', { style: { width: '28px', height: '28px', borderRadius: '50%', background: `${mix(PAL.teal, 18)}`, color: PAL.teal, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '11px', flex: 'none' }, children: s.initials || '?' }),
               jsxs('div', {
                 style: { minWidth: 0, flex: 1 },
                 children: [
@@ -769,7 +776,7 @@ function TaskCard({ task, writes, busy, changed, showPending, seats }) {
       color: PAL.text
     },
     children: [
-      showPending ? jsx('span', { style: { border: `1px solid ${PAL.gold}`, color: PAL.gold, padding: '1px 8px', fontSize: '0.8rem', fontWeight: 700, whiteSpace: 'nowrap', borderRadius: '999px', background: 'rgba(232, 182, 76, 0.12)' }, children: 'PENDING' }) : null,
+      showPending ? jsx('span', { style: { border: `1px solid ${PAL.gold}`, color: PAL.gold, padding: '1px 8px', fontSize: '0.8rem', fontWeight: 700, whiteSpace: 'nowrap', borderRadius: '999px', background: `${mix(PAL.gold, 12)}` }, children: 'PENDING' }) : null,
       jsx('div', {
         onClick: toggleOpen,
         style: { fontWeight: 600, cursor: 'pointer', color: PAL.text },

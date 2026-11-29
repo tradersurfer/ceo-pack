@@ -444,6 +444,7 @@ class TestErrorsVisible(DashboardBase):
     def test_write_routes_are_exactly_the_approved_set(self):
         posts = sorted(p for m, p in _routes() if m == {"POST"})
         self.assertEqual(posts, [
+            "/chat/turn",
             "/tasks",
             "/tasks/{task_id}/approve",
             "/tasks/{task_id}/assign",
@@ -578,8 +579,9 @@ class TestDashboardWrites(DashboardBase):
 
     def test_create_requires_fields(self):
         run_id = self.make_run()
-        for body in ({"seat": "CFO", "title": "x"},
-                     {"run_id": run_id, "title": "x"},
+        # run_id is optional since v0.6.0 (a missing run opens one); seat
+        # and title stay required.
+        for body in ({"run_id": run_id, "title": "x"},
                      {"run_id": run_id, "seat": "CFO"}):
             code, _d = _err_of(lambda: _call(api.create_task_route, body=body))
             self.assertEqual(code, 400, body)

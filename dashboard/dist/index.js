@@ -384,6 +384,10 @@ function createCeoChatWire(deps) {
   var CHAT_RECENT_PAGE = 20;
   var CHAT_HISTORY_RENDER = 50;
   var CHAT_HISTORY_PAGE = 50;
+  // Opening a chat should take seconds. Two minutes of a locked composer
+  // read as "send does nothing", so a stalled create gives up sooner and
+  // says why.
+  var CHAT_CREATE_TIMEOUT_MS = 45000;
 
   var chatStore = {
     client: null,
@@ -396,6 +400,9 @@ function createCeoChatWire(deps) {
     conn: "closed",
     banner: null,
     listeners: [],
+    // Set by the page so a chat turn refreshes the board and org chart
+    // right away instead of waiting for the 30 s poll.
+    onRegistryChange: null,
   };
   var chatMsgSeq = 0;
   var chatBodyEl = null;
@@ -464,7 +471,8 @@ function createCeoChatWire(deps) {
       approvalNoteId: null,
       loadedCount: 0, totalCount: 0, hasMore: false, earlierLoaded: 0,
       loadedRowIds: {},
-      failedSend: null, goneRetried: false, useFallback: false,
+      failedSend: null, failedReason: null, goneRetried: false, useFallback: false,
+      awaitingReply: false,
     };
   }
 
@@ -588,6 +596,10 @@ function createCeoChatWire(deps) {
       case "message.complete":
         conv.running = false;
         conv.stream = null;
+        if (conv.awaitingReply) {
+          conv.awaitingReply = false;
+          chatRecordTurn(seat, conv.sessionId || sid, "", "done");
+        }
         break;
       case "message.interim":
         if (p.text) chatAddMsg(seat, { role: "notice", text: p.text });
@@ -667,6 +679,27 @@ function createCeoChatWire(deps) {
     }, function () { return null; });
   }
 
+  // Chat -> registry. Every turn is mirrored to the task board: the first
+  // message of a chat opens a task for the seat, later turns log activity,
+  // which is what lights the seat's Live dot. Best effort — a registry
+  // failure never blocks the chat itself.
+  function chatRecordTurn(seat, sessionId, text, phase) {
+    if (!seat || !sessionId) return;
+    postJSON("/chat/turn", { seat: seat, session_id: sessionId, text: text || "", phase: phase }).then(function () {
+      if (chatStore.onRegistryChange) chatStore.onRegistryChange();
+    }, function () { /* the chat still works; the board catches up on the next turn */ });
+  }
+
+  function chatPlainError(msg) {
+    if (/timed out: session\.create/i.test(msg)) {
+      return "Hermes didn't open a chat within " + Math.round(CHAT_CREATE_TIMEOUT_MS / 1000) +
+        " seconds. It may be busy finishing another session. Press Retry in a moment.";
+    }
+    if (/timed out/i.test(msg)) return "Hermes didn't answer in time. Press Retry in a moment.";
+    if (/not connected/i.test(msg)) return "Not connected to Hermes. Press Retry once the dot is green.";
+    return msg || "Something went wrong.";
+  }
+
   function chatLazyCreate(seat, done) {
     var conv = chatConv(seat);
     var profile = chatSeatProfile(seat, conv);
@@ -674,7 +707,7 @@ function createCeoChatWire(deps) {
       var params = { source: "ceo-pack", idempotency_key: chatUuid(), close_on_disconnect: false };
       if (profile) params.profile = profile;
       if (cwd) params.cwd = cwd;
-      chatStore.client.request("session.create", params).then(function (res) {
+      chatStore.client.request("session.create", params, { timeoutMs: CHAT_CREATE_TIMEOUT_MS }).then(function (res) {
         conv.sessionId = res.session_id;
         chatStore.sessionSeats[res.session_id] = seat;
         chatStore.client.noteSession(res.session_id, profile);
@@ -700,7 +733,7 @@ function createCeoChatWire(deps) {
         text: "That profile doesn't exist anymore — " + msg,
       });
     } else {
-      chatAddMsg(seat, { role: "notice", kind: "error", text: "Couldn't start a chat with " + chatSeatDisplay(seat) + " — " + msg });
+      conv.failedReason = "Couldn't start a chat with " + chatSeatDisplay(seat) + ". " + chatPlainError(msg);
     }
     chatNotify();
   }
@@ -712,9 +745,12 @@ function createCeoChatWire(deps) {
     if (profile) params.profile = profile;
     conv.running = true;
     conv.failedSend = null;
+    conv.failedReason = null;
     chatNotify();
     chatStore.client.request("prompt.submit", params).then(function () {
-      // The reply arrives as events; nothing to do here.
+      // The reply arrives as events. Mirror the turn to the board now.
+      conv.awaitingReply = true;
+      chatRecordTurn(seat, params.session_id, text, "submit");
     }, function (err) {
       conv.running = false;
       conv.stream = null;
@@ -730,15 +766,26 @@ function createCeoChatWire(deps) {
       }
       conv.goneRetried = false;
       conv.failedSend = text;
-      chatAddMsg(seat, { role: "notice", kind: "error", text: "Hermes is busy — retry" });
+      conv.failedReason = "Message not sent. " + chatPlainError(msg);
       chatNotify();
     });
   }
 
   function chatSend(seat, text, isRetry) {
     var conv = chatConv(seat);
-    if (conv.running || conv.creating) return;
-    if (!chatStore.client || chatStore.conn !== "open") return;
+    if (conv.running || conv.creating) {
+      chatAddMsg(seat, { role: "notice", text: chatSeatDisplay(seat) + " is still on the last message. Send again when it finishes." });
+      chatNotify();
+      return;
+    }
+    if (!chatStore.client || chatStore.conn !== "open") {
+      // Never drop a message silently: keep it and say why it didn't go.
+      if (!isRetry) chatAddMsg(seat, { role: "user", text: text });
+      conv.failedSend = text;
+      conv.failedReason = "Not connected to Hermes, so this wasn't sent. It's kept here. Press Retry once the dot is green.";
+      chatNotify();
+      return;
+    }
     if (!isRetry) chatAddMsg(seat, { role: "user", text: text });
     if (!conv.sessionId) {
       conv.creating = true;
@@ -1043,8 +1090,9 @@ function createCeoChatWire(deps) {
     var _de = useState("");
     var description = _de[0], setDescription = _de[1];
     var runs = props.runs || [];
-    var effectiveRun = runId || (runs[0] && runs[0].run_id) || "";
-    var canSubmit = title.trim() && seat && effectiveRun && !props.busy;
+    // Run is optional: "" means the backend opens a new run for this task
+    // (goal = the title). Picking a run only groups the task into it.
+    var canSubmit = title.trim() && seat && !props.busy;
     function submit() {
       if (!canSubmit) return;
       // due_date / description are optional: undefined keys are dropped
@@ -1052,17 +1100,13 @@ function createCeoChatWire(deps) {
       // bad due date is refused by the backend (400) and the parent shows
       // the server's detail string inline — never a silent failure.
       props.onCreate({
-        run_id: effectiveRun, seat: seat,
+        run_id: runId || undefined, seat: seat,
         title: title.trim(), approval_required: type1,
         due_date: dueDate || undefined,
         description: description.trim() || undefined,
       }).then(function () {
         setTitle(""); setType1(false); setDueDate(""); setDescription("");
       }, function () { /* error shown by the parent */ });
-    }
-    if (!runs.length) {
-      return h("p", { className: "ceo-note" },
-        "No runs yet — create one from chat (ceo_run_create) and it appears here.");
     }
     return h("div", { className: "ceo-create-form" },
       h(Input, {
@@ -1078,11 +1122,13 @@ function createCeoChatWire(deps) {
           return h("option", { key: s.seat, value: s.seat }, s.display_name || s.seat);
         })),
       h("select", {
-        className: "ceo-select", value: effectiveRun,
+        className: "ceo-select", value: runId,
+        title: "Optional. Leave on New run to start a fresh run for this task.",
         onChange: function (e) { setRunId(e.target.value); },
       },
+        h("option", { value: "" }, "New run (automatic)"),
         runs.map(function (r) {
-          return h("option", { key: r.run_id, value: r.run_id }, r.goal || r.run_id);
+          return h("option", { key: r.run_id, value: r.run_id }, "Add to: " + (r.goal || r.run_id));
         })),
       h("label", { className: "ceo-type1-check" },
         h("input", {
@@ -1235,6 +1281,8 @@ function createCeoChatWire(deps) {
     var input = _in[0], setInput = _in[1];
     var _sr = useState(false);
     var showRecent = _sr[0], setShowRecent = _sr[1];
+    var _ex = useState(false);
+    var expanded = _ex[0], setExpanded = _ex[1];
 
     useEffect(function () {
       var fn = function () { bump(function (n) { return n + 1; }); };
@@ -1340,10 +1388,17 @@ function createCeoChatWire(deps) {
 
     function doSend() {
       var text = input.trim();
-      if (!text || !canSend) return;
+      if (!text) return;
       setInput("");
+      setExpanded(true);
       chatSend(seat, text);
     }
+
+    // The bar follows the seat picked in the org chart: click a seat and
+    // you're talking to it, with its recent chats one tap away.
+    useEffect(function () {
+      if (props.selectedSeat && props.selectedSeat !== chatStore.seat) switchSeat(props.selectedSeat);
+    }, [props.selectedSeat]);
 
     function doStop() {
       if (!conv.sessionId || !chatStore.client) return;
@@ -1361,8 +1416,109 @@ function createCeoChatWire(deps) {
       });
     }
 
-    return h("div", { className: "ceo-chatbin" + (props.open ? "" : " ceo-chatbin-hidden") },
-      h("div", { className: "ceo-chat-header" },
+    var placeholder = conn === "open"
+      ? ("Message " + displayName + "…")
+      : (conn === "connecting" || conn === "retrying")
+        ? "Connecting to Hermes… you can type now"
+        : "Not connected to Hermes. Press Retry above";
+
+    // Bottom strip, about 4:1. Collapsed it is one row: who you're talking
+    // to, the connection dot, the Gate light, the input and Send.
+    // Expanded, the seat's notes, recent chats and messages open above it.
+    return h("div", {
+      className: "ceo-chatbar" + (expanded ? " ceo-chatbar-open" : "") + (props.open ? "" : " ceo-chatbin-hidden"),
+      role: "region", "aria-label": "Chat with " + displayName,
+    },
+      expanded
+        ? h("div", { className: "ceo-chatbar-panel" },
+            h("div", { className: "ceo-chat-sub" },
+              h("span", { className: "ceo-chat-model" }, "Model: " + (conv.model || "unknown")),
+              conv.title ? h("span", { className: "ceo-chat-title" }, conv.title) : null),
+            !bound
+              ? h("p", { className: "ceo-note" },
+                  displayName + " has no profile yet — you're talking to Hermes as your " + displayName + ".")
+              : null,
+            bound && gate === false
+              ? h("p", { className: "ceo-note" },
+                  "CEO Pack isn't installed in this profile — you're chatting with the agent as-is. /ceo won't work here.")
+              : null,
+            h("div", { className: "ceo-chat-recent" },
+              h("button", {
+                type: "button",
+                className: "ceo-chat-recent-toggle",
+                onClick: function () { setShowRecent(!showRecent); },
+              },
+                "Recent chats (" + rec.rows.length + ")" +
+                (rec.total > rec.rows.length ? " of " + rec.total : "") +
+                (showRecent ? " ▾" : " ▸")),
+              showRecent
+                ? h("div", null,
+                    rec.rows.length
+                      ? rec.rows.map(function (r) {
+                          return h("button", {
+                            type: "button",
+                            key: r.id,
+                            className: "ceo-chat-recent-row" + (conv.sessionId === r.id ? " ceo-chat-recent-active" : ""),
+                            onClick: function () { chatResumeSession(seat, r.id); },
+                          },
+                            h("span", { className: "ceo-chat-recent-title" }, r.title),
+                            h("span", { className: "ceo-chat-recent-meta" },
+                              (r.count ? r.count + " messages · " : "") + timeOrUnknown(r.lastActive ? new Date(r.lastActive * 1000).toISOString() : null)));
+                        })
+                      : h("p", { className: "ceo-note" }, "No recent chats for this seat yet."),
+                    rec.rows.length < rec.total
+                      ? h(Button, {
+                          disabled: rec.loading,
+                          onClick: function () { chatLoadRecents(seat, true); },
+                        }, rec.loading ? "Loading…" : "Show more")
+                      : null)
+                : null),
+            h("div", {
+              className: "ceo-chat-body",
+              ref: function (el) { chatBodyEl = el; },
+              onScroll: function (e) {
+                var el = e.target;
+                chatAtBottom = (el.scrollHeight - el.scrollTop - el.clientHeight) < 40;
+              },
+            },
+              conv.hasMore
+                ? h("div", { className: "ceo-chat-more" },
+                    h(Button, {
+                      disabled: conv.loadingEarlier,
+                      onClick: function () { chatLoadEarlier(seat); },
+                    }, conv.loadingEarlier ? "Loading…" : "Load earlier messages"))
+                : null,
+              conv.messages.length === 0 && !conv.sessionId && !conv.creating
+                ? h("div", { className: "ceo-chat-empty" },
+                    h("div", null, h("strong", null, displayName), " — " + seat),
+                    h("p", { className: "ceo-note" }, "No chats with " + displayName + " yet."))
+                : conv.messages.map(function (m) { return renderChatMsg(m, seat); }),
+              conv.creating
+                ? h("div", { className: "ceo-chat-notice" }, "Starting chat…")
+                : null))
+        : null,
+      chatStore.banner
+        ? h("div", { className: "ceo-chat-banner", role: "alert" },
+            h("span", null, chatStore.banner.text),
+            chatStore.banner.retry
+              ? h(Button, {
+                  className: "ceo-retry",
+                  onClick: function () { if (chatStore.client) chatStore.client.manualRetry(); },
+                }, "Retry")
+              : null)
+        : null,
+      conv.failedSend
+        ? h("div", { className: "ceo-chat-banner", role: "alert" },
+            h("span", null, conv.failedReason || "Message not sent."),
+            h(Button, {
+              className: "ceo-retry",
+              onClick: function () {
+                var text = conv.failedSend;
+                if (text) chatSend(seat, text, true);
+              },
+            }, "Retry"))
+        : null,
+      h("div", { className: "ceo-chatbar-row" },
         h("select", {
           className: "ceo-select ceo-chat-seat", value: seat,
           onChange: function (e) { switchSeat(e.target.value); },
@@ -1375,105 +1531,11 @@ function createCeoChatWire(deps) {
             : h("option", { value: seat }, seat)),
         h("span", { className: "ceo-chat-dot ceo-chat-dot-" + connDot, title: connTitle }),
         h("span", { className: "ceo-chat-gate " + gateClass, title: gateTitle }, "Gate: " + gateWord),
-        h(Button, { className: "ceo-close", onClick: props.onClose, title: "Hide chat" }, "×")),
-      h("div", { className: "ceo-chat-sub" },
-        h("span", { className: "ceo-chat-model" }, "Model: " + (conv.model || "unknown")),
-        conv.title ? h("span", { className: "ceo-chat-title" }, conv.title) : null),
-      !bound
-        ? h("p", { className: "ceo-note" },
-            displayName + " has no profile yet — you're talking to Hermes as your " + displayName + ".")
-        : null,
-      bound && gate === false
-        ? h("p", { className: "ceo-note" },
-            "CEO Pack isn't installed in this profile — you're chatting with the agent as-is. /ceo won't work here.")
-        : null,
-      chatStore.banner
-        ? h("div", { className: "ceo-chat-banner", role: "alert" },
-            h("span", null, chatStore.banner.text),
-            chatStore.banner.retry
-              ? h(Button, {
-                  className: "ceo-retry",
-                  onClick: function () { if (chatStore.client) chatStore.client.manualRetry(); },
-                }, "Retry")
-              : null)
-        : null,
-      h("div", { className: "ceo-chat-recent" },
-        h("button", {
-          type: "button",
-          className: "ceo-chat-recent-toggle",
-          onClick: function () { setShowRecent(!showRecent); },
-        },
-          "Recent chats (" + rec.rows.length + ")" +
-          (rec.total > rec.rows.length ? " of " + rec.total : "") +
-          (showRecent ? " ▾" : " ▸")),
-        showRecent
-          ? h("div", null,
-              rec.rows.length
-                ? rec.rows.map(function (r) {
-                    return h("button", {
-                      type: "button",
-                      key: r.id,
-                      className: "ceo-chat-recent-row" + (conv.sessionId === r.id ? " ceo-chat-recent-active" : ""),
-                      onClick: function () { chatResumeSession(seat, r.id); },
-                    },
-                      h("span", { className: "ceo-chat-recent-title" }, r.title),
-                      h("span", { className: "ceo-chat-recent-meta" },
-                        (r.count ? r.count + " messages · " : "") + timeOrUnknown(r.lastActive ? new Date(r.lastActive * 1000).toISOString() : null)));
-                  })
-                : h("p", { className: "ceo-note" }, "No recent chats for this seat yet."),
-              rec.rows.length < rec.total
-                ? h(Button, {
-                    disabled: rec.loading,
-                    onClick: function () { chatLoadRecents(seat, true); },
-                  }, rec.loading ? "Loading…" : "Show more")
-                : null)
-          : null),
-      h("div", {
-        className: "ceo-chat-body",
-        ref: function (el) { chatBodyEl = el; },
-        onScroll: function (e) {
-          var el = e.target;
-          chatAtBottom = (el.scrollHeight - el.scrollTop - el.clientHeight) < 40;
-        },
-      },
-        conv.hasMore
-          ? h("div", { className: "ceo-chat-more" },
-              h(Button, {
-                disabled: conv.loadingEarlier,
-                onClick: function () { chatLoadEarlier(seat); },
-              }, conv.loadingEarlier ? "Loading…" : "Load earlier messages"))
-          : null,
-        conv.messages.length === 0 && !conv.sessionId && !conv.creating
-          ? h("div", { className: "ceo-chat-empty" },
-              h("div", null, h("strong", null, displayName), " — " + seat),
-              h("p", { className: "ceo-note" }, "No chats with " + displayName + " yet."))
-          : conv.messages.map(function (m) { return renderChatMsg(m, seat); }),
-        conv.creating
-          ? h("div", { className: "ceo-chat-notice" }, "Starting chat…")
-          : null),
-      conv.failedSend
-        ? h("div", { className: "ceo-chat-banner", role: "alert" },
-            h("span", null, "Hermes is busy — retry"),
-            h(Button, {
-              className: "ceo-retry",
-              onClick: function () {
-                // failedSend clears when the submit starts (chatSubmit);
-                // if the socket is down the send returns early and the
-                // text stays queued.
-                var text = conv.failedSend;
-                if (text) chatSend(seat, text, true);
-              },
-            }, "Retry"))
-        : null,
-      h("div", { className: "ceo-chat-composer" },
         h("textarea", {
           className: "ceo-chat-input",
-          rows: 2,
+          rows: 1,
           value: input,
-          placeholder: conn === "open"
-            ? ("Ask your " + displayName + "…")
-            : "Gateway is stopped — reconnect",
-          disabled: !canSend,
+          placeholder: placeholder,
           onChange: function (e) { setInput(e.target.value); },
           onKeyDown: function (e) {
             if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend(); }
@@ -1481,8 +1543,14 @@ function createCeoChatWire(deps) {
         }),
         conv.running
           ? h(Button, { onClick: doStop }, "Stop")
-          : h(Button, { disabled: !canSend || !input.trim(), onClick: doSend }, "Send")),
-      h("p", { className: "ceo-note" }, "Ask in plain words — you'll get a plain answer."));
+          : h(Button, { disabled: conv.creating || !input.trim(), onClick: doSend }, conv.creating ? "Opening…" : "Send"),
+        h(Button, {
+          className: "ceo-chatbar-toggle",
+          onClick: function () { setExpanded(!expanded); },
+          title: expanded ? "Hide history" : "Show history and recent chats",
+          "aria-expanded": expanded ? "true" : "false",
+        }, expanded ? "▾" : "▴"),
+        h(Button, { className: "ceo-close", onClick: props.onClose, title: "Hide chat" }, "×")));
   }
 
   function CEOPackPage() {
@@ -1581,7 +1649,13 @@ function createCeoChatWire(deps) {
     useEffect(function () {
       load();
       var timer = setInterval(load, 30000);
-      return function () { clearInterval(timer); };
+      // A chat turn writes to the registry; refresh now so the board and
+      // the seat's Live dot update with the message, not 30 s later.
+      chatStore.onRegistryChange = load;
+      return function () {
+        clearInterval(timer);
+        if (chatStore.onRegistryChange === load) chatStore.onRegistryChange = null;
+      };
     }, [load]);
 
     useEffect(function () {
@@ -1911,13 +1985,14 @@ function createCeoChatWire(deps) {
           tab === "org" ? renderOrg()
             : tab === "activity" ? renderActivity()
             : tab === "board" ? renderBoard()
-            : renderApprovals()),
-        h(ChatBin, {
-          seats: roster ? roster.seats : [],
-          headSeat: roster ? roster.head_seat : null,
-          open: chatOpen,
-          onClose: function () { setChatOpen(false); },
-        })));
+            : renderApprovals())),
+      h(ChatBin, {
+        seats: roster ? roster.seats : [],
+        headSeat: roster ? roster.head_seat : null,
+        selectedSeat: selectedSeat,
+        open: chatOpen,
+        onClose: function () { setChatOpen(false); },
+      }));
   }
 
   REGISTRY.register("ceo-pack", CEOPackPage);

@@ -511,7 +511,11 @@ def create_task_route(body: dict):
     _require_db()
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="request body must be a JSON object.")
-    run_id = _text_field(body, "run_id")
+    # Run is optional: with none chosen, the task gets its own run (goal =
+    # the title, head seat = the task's seat). Picking a run is only for
+    # grouping a task into an existing one.
+    run_id = _optional_text(body, "run_id")
+    run_id = run_id.strip() if run_id and run_id.strip() else None
     seat = _text_field(body, "seat")
     title = _text_field(body, "title")
     if _orch is None:
@@ -542,7 +546,9 @@ def create_task_route(body: dict):
     if arguments is not None and not isinstance(arguments, dict):
         raise HTTPException(status_code=400, detail="arguments must be a JSON object.")
     try:
-        if _tasks.get_task_run(run_id) is None:
+        if run_id is None:
+            run_id = _tasks.create_task_run(title, canonical_seat)
+        elif _tasks.get_task_run(run_id) is None:
             raise HTTPException(status_code=400, detail="unknown run_id")
         task_id = _tasks.create_task(
             run_id=run_id,
@@ -650,6 +656,41 @@ def complete_task_route(task_id: str, body: Optional[dict] = None):
     if not ok:
         raise HTTPException(status_code=409, detail="Task could not be completed (it may have moved already)")
     return _public_task(_tasks.get_task(task_id))
+
+
+CHAT_TEXT_MAX = 4000
+
+
+@router.post("/chat/turn")
+def chat_turn_route(body: dict):
+    """One chat turn from the chat bar into the registry.
+
+    The chat bar talks to Hermes directly, so without this a message to a
+    seat never reaches the task board or the Live dot. The first message
+    of a chat session opens a task for the seat (assigned, then running);
+    later turns log activity on it. See ``tasks.record_chat_turn``.
+    """
+    _require_db()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="request body must be a JSON object.")
+    seat = _text_field(body, "seat")
+    session_id = _text_field(body, "session_id")
+    phase = _optional_text(body, "phase") or "submit"
+    if phase not in ("submit", "done"):
+        raise HTTPException(status_code=400, detail="phase must be 'submit' or 'done'.")
+    text = (_optional_text(body, "text") or "")[:CHAT_TEXT_MAX]
+    if phase == "submit" and not text.strip():
+        raise HTTPException(status_code=400, detail="text is required when phase is 'submit'.")
+    if _orch is None:
+        raise HTTPException(status_code=503, detail="roster unavailable")
+    canonical_seat = _orch.normalize_seat(seat)
+    if canonical_seat is None:
+        raise HTTPException(status_code=400, detail="Unknown seat. Valid: %s" % ", ".join(_orch.SEATS))
+    try:
+        task = _tasks.record_chat_turn(canonical_seat, session_id, text, phase, actor="owner (chat bar)")
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+    return {"status": "success", "task": _public_task(task) if task else None}
 
 
 @router.post("/tasks/{task_id}/assign")

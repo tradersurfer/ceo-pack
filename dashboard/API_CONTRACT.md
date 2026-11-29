@@ -61,6 +61,20 @@ Concurrency: the agent process and the web-server process both write the
 registry now. `_connect` sets `PRAGMA journal_mode=WAL` + a 10s busy
 timeout; a still-contended write surfaces as 503, never a hang or a 500.
 
+## Chat turns into the registry (v0.6.0)
+
+`POST /chat/turn` — body `{seat, session_id, text, phase}`; `phase` is
+`submit` (owner sent a message; `text` required) or `done` (the agent's
+reply finished). The first `submit` for a session opens a task for the seat
+(own run, assigned, then running, `task_key` = `chat:<session_id>`); later
+turns are history events on it, which is what the Live dot reads. Returns
+`{status, task}` (`task` is null for a `done` with no opening message).
+400 on an unknown seat, bad phase, or empty submit text. The chat itself
+still uses the host endpoints below; this route only mirrors turns.
+
+`POST /tasks` — `run_id` is optional since v0.6.0; with none, a run is
+opened for the task (goal = title).
+
 ## Chat bin (web v1) — no new plugin routes
 
 The chat bin is a docked panel beside the tab content on all 4 tabs. It

@@ -65,12 +65,15 @@ class ChatBinStaticGuards(unittest.TestCase):
         self.assertNotIn("override", manifest)
 
     def test_no_new_backend_routes(self):
-        """v1 = zero new backend routes (spec §9): the bin calls host
-        endpoints directly; the plugin API keeps its known routes only."""
+        """The chat itself still talks to host endpoints directly (no
+        session or websocket routes in the plugin API). The one chat route
+        is /chat/turn (v0.6.0), which only mirrors a turn into the task
+        registry so the board and Live dot see chat."""
         routes = _routes()
         for methods, path in routes:
-            self.assertNotIn("chat", path.lower(),
-                             f"chat route appeared in the plugin API: {path}")
+            if "chat" in path.lower():
+                self.assertEqual(path, "/chat/turn",
+                                 f"unexpected chat route in the plugin API: {path}")
             self.assertFalse(path.startswith("/sessions"),
                             f"session route appeared: {path}")
             self.assertFalse(path.startswith("/ws"),
@@ -82,6 +85,7 @@ class ChatBinStaticGuards(unittest.TestCase):
             "/tasks/{task_id}/reject",
             "/tasks/{task_id}/assign",
             "/tasks/{task_id}/complete",
+            "/chat/turn",
         })
 
     def test_build_ws_url_used_no_hand_rolled_ws_url(self):
@@ -159,8 +163,11 @@ class ChatBinStaticGuards(unittest.TestCase):
         self.assertNotIn("buildWsUrl", src)
         self.assertNotIn("ChatBin", src)
         self.assertNotIn("CeoChatWire", src)
-        self.assertEqual(src.count("var(--ui-"), 0,
-                         "v2.4 rule: no --ui-* theme vars on Desktop")
+        # v0.6.0: the page follows the user's Hermes theme (owner's call,
+        # Nov 29). The v2.4 fixed navy palette is gone.
+        self.assertGreater(src.count("var(--ui-"), 0,
+                           "Desktop must read the host --ui-* theme vars")
+        self.assertNotIn("#060b16", src, "fixed v2.4 navy background is back")
 
 
 # --- Node harness for the vendored client ---------------------------------

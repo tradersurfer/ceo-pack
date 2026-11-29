@@ -266,6 +266,20 @@ function makeWire(opts) {
   check('split frame across two chunks resolves', r3 && r3.count === 0, JSON.stringify(r3));
   check('two frames in one message both resolve', r4 && r4.title === 'T', JSON.stringify(r4));
 
+  // 4b: Hermes 0.23.x framing (seen live, Nov 29): one frame per WS
+  // message, NO trailing newline. Each must resolve on its own. A frame
+  // cut mid-object still waits for the rest.
+  const p5 = t.wire.request('gateway.ping', {});
+  const p6 = t.wire.request('session.create', { source: 'ceo-pack' });
+  await sleep(5);
+  ws._msg('{"jsonrpc":"2.0","result":{},"id":"w5"}');
+  ws._msg('{"jsonrpc":"2.0","result":{"session_id":');
+  await sleep(5);
+  ws._msg('"s9"},"id":"w6"}');
+  const [r5, r6] = await Promise.all([p5, p6]);
+  check('frame with no trailing newline resolves', r5 && typeof r5 === 'object', JSON.stringify(r5));
+  check('newline-less frame split mid-object resolves once whole', r6 && r6.session_id === 's9', JSON.stringify(r6));
+
   // 5: event dispatch + seq watermark.
   ws._msg('{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s1","seq":7,"payload":{"text":"hi"}}}\n');
   await sleep(5);

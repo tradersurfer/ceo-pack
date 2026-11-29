@@ -246,12 +246,24 @@ function createCeoChatWire(deps) {
     }
   }
 
+  // Hermes 0.23.x sends each frame as its own WebSocket message with NO
+  // trailing newline (checked live on 0.23.3, Nov 29). Newline-split what
+  // arrives, then treat a leftover that parses as one whole JSON frame as
+  // complete. A real partial frame doesn't parse, so it stays buffered
+  // until the rest arrives. Without this the client never read a reply:
+  // every request timed out ("request timed out: session.create").
   function onMessage(data) {
     buf += data;
     var lines = buf.split("\n");
     buf = lines.pop();
     for (var i = 0; i < lines.length; i++) {
       if (lines[i]) handleLine(lines[i]);
+    }
+    var rest = buf.trim();
+    if (rest && rest.charAt(0) === "{" && rest.charAt(rest.length - 1) === "}") {
+      var whole = true;
+      try { JSON.parse(rest); } catch (_e) { whole = false; }
+      if (whole) { buf = ""; handleLine(rest); }
     }
   }
 

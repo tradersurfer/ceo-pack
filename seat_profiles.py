@@ -52,6 +52,24 @@ _TITLES = {
 
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
+# How an existing profile is recognised as a seat's agent, by its
+# description: the seat's abbreviation as a word, or its title.
+_SEAT_WORDS = {
+    "CEO": [r"\bCEO\b", r"chief executive"],
+    "CFO": [r"\bCFO\b", r"chief financial"],
+    "COO": [r"\bCOO\b", r"chief operating"],
+    "CTO": [r"\bCTO\b", r"chief technology", r"chief technical"],
+    "CMO": [r"\bCMO\b", r"chief marketing"],
+    "CLO": [r"\bCLO\b", r"chief legal", r"general counsel"],
+    "Chief of Staff": [r"\bCoS\b", r"chief of staff"],
+    "CRO": [r"\bCRO\b", r"chief revenue"],
+}
+
+# CEO Pack's model: Hermes itself is the COO. With no COO profile of its
+# own, the COO seat is the main agent (the default profile), not a new one.
+MAIN_AGENT_SEAT = "COO"
+MAIN_AGENT_PROFILE = "default"
+
 
 def _tasks():
     try:
@@ -163,22 +181,76 @@ def _hermes():
         return None
 
 
+def _existing_profiles():
+    """[(name, description, is_default)] from Hermes, or [] outside Hermes."""
+    host = _hermes()
+    if host is None:
+        return []
+    try:
+        infos = host[1].list_profiles(lazy_skill_count=True)
+    except TypeError:
+        infos = host[1].list_profiles()
+    except Exception:
+        return []
+    out = []
+    for info in infos or []:
+        name = getattr(info, "name", None) or (info.get("name") if isinstance(info, dict) else None)
+        if not name:
+            continue
+        desc = getattr(info, "description", None)
+        if desc is None and isinstance(info, dict):
+            desc = info.get("description")
+        dflt = getattr(info, "is_default", None)
+        if dflt is None and isinstance(info, dict):
+            dflt = info.get("is_default")
+        out.append((str(name), str(desc or ""), bool(dflt) or name == MAIN_AGENT_PROFILE))
+    return out
+
+
+def match_existing(seat: str, profiles: list, taken=()) -> Optional[str]:
+    """The user's existing profile for *seat*, if one is clearly it.
+
+    Name first (``cfo``, ``cfo-agent``, ``agent-cfo``), then a description
+    that names the seat ("CFO Agent — ...", "ORION — Chief Revenue
+    Officer"). The main agent and profiles already bound to another seat
+    are never matched.
+    """
+    slug = DEFAULT_NAMES.get(seat)
+    if not slug:
+        return None
+    usable = [(n, d) for n, d, dflt in profiles if not dflt and n not in taken]
+    names = {n for n, _d in usable}
+    for cand in (slug, slug + "-agent", "agent-" + slug):
+        if cand in names:
+            return cand
+    if seat == "Chief of Staff":
+        for n, _d in usable:
+            if "chief-of-staff" in n or re.search(r"(^|-)cos(-|$)", n):
+                return n
+    for n, d in usable:
+        if any(re.search(w, d, re.IGNORECASE) for w in _SEAT_WORDS.get(seat, [])):
+            return n
+    return None
+
+
 def status(db_path: Optional[str] = None) -> list:
     """Per seat: bound profile, suggested name, and whether it exists."""
     orch = _orch()
     saved = load(db_path)
     host = _hermes()
+    existing = _existing_profiles()
     rows = []
     for seat in orch.SEATS:
-        name = saved.get(seat) or DEFAULT_NAMES[seat]
+        match = match_existing(seat, existing, taken=set(saved.values())) if seat not in saved else None
+        name = saved.get(seat) or match or DEFAULT_NAMES[seat]
         exists = None
         if host is not None:
             try:
                 exists = bool(host[1].profile_exists(name))
             except Exception:
                 exists = None
-        rows.append({"seat": seat, "profile": saved.get(seat), "suggested": DEFAULT_NAMES[seat],
-                     "exists": exists, "bound": seat in saved})
+        rows.append({"seat": seat, "profile": saved.get(seat), "suggested": name,
+                     "matches_existing": bool(match), "exists": exists, "bound": seat in saved})
     return rows
 
 
@@ -203,6 +275,14 @@ def provision(seat: str, display_name: str = "", business_name: str = "",
                 "error": "Hermes' profile tools aren't available here. Run this inside Hermes."}
     profile_provision, profiles = host
     name = DEFAULT_NAMES[canon]
+    existing = _existing_profiles()
+    match = match_existing(canon, existing, taken=set(saved.values()))
+    if match:
+        bind(canon, match, db_path)
+        return {"seat": canon, "outcome": "bound_existing", "profile": match}
+    if canon == MAIN_AGENT_SEAT and any(dflt for _n, _d, dflt in existing):
+        bind(canon, MAIN_AGENT_PROFILE, db_path)
+        return {"seat": canon, "outcome": "bound_main_agent", "profile": MAIN_AGENT_PROFILE}
     try:
         if profiles.profile_exists(name):
             bind(canon, name, db_path)

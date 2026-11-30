@@ -120,6 +120,54 @@ class TestProvision(SeatProfileBase):
         self.assertEqual(self.fake.created[-2].name, "chief-of-staff" if orchestration.SEATS[-2] == "Chief of Staff" else self.fake.created[-2].name)
 
 
+# The owner's real profile list (names + descriptions), Nov 29.
+OWNER_PROFILES = [
+    ("default", "", True),
+    ("axiom---chief-of-staff", "CoS of The Dynasty. Calm and central, runs the Command Floor", False),
+    ("ceo-agent", "CEO Agent — Executive intelligence and orchestration.", False),
+    ("cfo-agent", "CFO Agent — Financial stewardship, FP&A, treasury, controls.", False),
+    ("clo-agent", "CLO Agent — Legal risk steward, contracts, compliance, IP.", False),
+    ("cmo-agent", "CMO Agent — Market and customer steward, brand, demand.", False),
+    ("cto-agent", "CTO Agent — Repos and builds.", False),
+    ("echo", "A test bot", False),
+    ("orion", "ORION — Chief Revenue Officer. Warm, numbers-first", False),
+    ("xcontentbot", "Generates X.com posts and threads with brand voice", False),
+]
+
+
+class TestMatchExisting(SeatProfileBase):
+    def setUp(self):
+        super().setUp()
+        self.fake.profiles.list_profiles = lambda **kw: [
+            types.SimpleNamespace(name=n, description=d, is_default=dflt) for n, d, dflt in OWNER_PROFILES]
+        self.fake.existing.update(n for n, _d, _x in OWNER_PROFILES)
+
+    def test_owner_profiles_map_to_seats(self):
+        want = {"CEO": "ceo-agent", "CFO": "cfo-agent", "CTO": "cto-agent", "CMO": "cmo-agent",
+                "CLO": "clo-agent", "Chief of Staff": "axiom---chief-of-staff", "CRO": "orion"}
+        for seat, name in want.items():
+            self.assertEqual(seat_profiles.match_existing(seat, OWNER_PROFILES), name, seat)
+        self.assertIsNone(seat_profiles.match_existing("COO", OWNER_PROFILES))
+
+    def test_setup_links_existing_agents_and_creates_nothing(self):
+        results = {r["seat"]: r for r in seat_profiles.provision_all()}
+        self.assertEqual(self.fake.created, [], "existing agents must be linked, not duplicated")
+        self.assertEqual(results["CFO"]["profile"], "cfo-agent")
+        self.assertEqual(results["CRO"]["profile"], "orion")
+        self.assertEqual(results["COO"]["outcome"], "bound_main_agent")
+        self.assertEqual(results["COO"]["profile"], "default")
+        self.assertEqual(len(seat_profiles.load()), len(orchestration.SEATS))
+
+    def test_a_profile_is_never_linked_to_two_seats(self):
+        self.assertIsNone(seat_profiles.match_existing("CFO", OWNER_PROFILES, taken={"cfo-agent"}))
+
+    def test_status_shows_the_match_before_setup(self):
+        rows = {r["seat"]: r for r in seat_profiles.status()}
+        self.assertEqual(rows["CRO"]["suggested"], "orion")
+        self.assertTrue(rows["CRO"]["matches_existing"])
+        self.assertFalse(rows["CRO"]["bound"])
+
+
 class TestBindingsReachTheRoster(SeatProfileBase):
     def test_saved_bindings_overlay_every_roster_read(self):
         seat_profiles.save({"CRO": "cro"})

@@ -1897,7 +1897,8 @@ function createCeoChatWire(deps) {
               unboundSeats.length
                 ? h("span", null,
                     unboundSeats.length + " of " + (roster.seats || []).length +
-                    " seats don't have their own agent yet, so the main Hermes agent answers for them. ")
+                    " seats aren't linked to an agent yet, so the main Hermes agent answers for them. " +
+                    "Setup links your existing agent profiles first and only creates the ones you don't have. ")
                 : null,
               unboundSeats.length
                 ? h(Button, {

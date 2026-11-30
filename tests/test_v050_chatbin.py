@@ -87,6 +87,7 @@ class ChatBinStaticGuards(unittest.TestCase):
             "/tasks/{task_id}/complete",
             "/tasks/{task_id}/start",
             "/chat/turn",
+            "/seats/{seat}/profile",
         })
 
     def test_build_ws_url_used_no_hand_rolled_ws_url(self):

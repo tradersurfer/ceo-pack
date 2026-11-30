@@ -77,12 +77,14 @@ try:
         import models as _models  # noqa: F401  (orchestration's fallback import needs it)
         import orchestration as _orch
         import tasks as _tasks
+        import seat_profiles as _seats
     finally:
         sys.path.remove(str(_PLUGIN_ROOT))
 except Exception:
     log.exception("CEO Pack dashboard: failed to load plugin modules")
     _orch = None  # type: ignore[assignment]
     _tasks = None  # type: ignore[assignment]
+    _seats = None  # type: ignore[assignment]
 
 router = APIRouter()
 
@@ -682,6 +684,42 @@ def complete_task_route(task_id: str, body: Optional[dict] = None):
     if not ok:
         raise HTTPException(status_code=409, detail="Task could not be completed (it may have moved already)")
     return _public_task(_tasks.get_task(task_id))
+
+
+@router.get("/seats/profiles")
+def seat_profiles_route():
+    """Which seats have their own Hermes agent, and the name each would get."""
+    if _seats is None or _orch is None:
+        raise HTTPException(status_code=503, detail="roster unavailable")
+    _seed_roster()
+    return {"status": "success", "seats": _seats.status()}
+
+
+@router.post("/seats/{seat}/profile")
+def seat_profile_route(seat: str, body: Optional[dict] = None):
+    """Give one seat its own Hermes agent (owner action from the org chart).
+
+    With ``{"profile": "<name>"}``: bind that existing profile. Without:
+    create the seat's profile through Hermes' own provision_profile (or bind
+    one that already has the seat's name). The org chart calls this one
+    seat at a time so it can show progress.
+    """
+    if _seats is None or _orch is None:
+        raise HTTPException(status_code=503, detail="roster unavailable")
+    _seed_roster()
+    canon = _orch.normalize_seat(seat)
+    if canon is None:
+        raise HTTPException(status_code=400, detail="Unknown seat. Valid: %s" % ", ".join(_orch.SEATS))
+    wanted = (body or {}).get("profile") if isinstance(body, dict) else None
+    if isinstance(wanted, str) and wanted.strip():
+        ok, err = _seats.bind(canon, wanted.strip())
+        if not ok:
+            raise HTTPException(status_code=400, detail=err)
+        return {"status": "success", "seat": canon, "outcome": "bound", "profile": wanted.strip()}
+    result = _seats.provision(canon)
+    if result.get("outcome") == "error":
+        raise HTTPException(status_code=502, detail=result.get("error") or "profile creation failed")
+    return {"status": "success", **result}
 
 
 CHAT_TEXT_MAX = 4000

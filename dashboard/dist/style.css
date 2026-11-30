@@ -1107,3 +1107,29 @@
   border-radius: 4px;
   background: var(--color-muted, rgba(127, 127, 127, 0.15));
 }
+
+/* Seat agents (v0.6.x): banner + per-seat create action on the org chart. */
+.ceo-setup-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border, #333);
+  border-radius: 8px;
+  background: var(--color-card, transparent);
+}
+.ceo-setup-errors { flex-basis: 100%; margin: 0; color: var(--color-destructive, #d04a5a); }
+.ceo-org-create {
+  display: block;
+  margin: 6px auto 0;
+  padding: 3px 8px;
+  font-size: 0.78rem;
+  border: 1px dashed var(--color-border, #555);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-muted-foreground, inherit);
+  cursor: pointer;
+}
+.ceo-org-create:disabled { opacity: 0.6; cursor: default; }

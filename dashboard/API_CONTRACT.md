@@ -61,6 +61,16 @@ Concurrency: the agent process and the web-server process both write the
 registry now. `_connect` sets `PRAGMA journal_mode=WAL` + a 10s busy
 timeout; a still-contended write surfaces as 503, never a hang or a 500.
 
+## Seat agents (v0.6.x)
+
+`GET /seats/profiles` — per seat: `{seat, profile, suggested, exists, bound}`.
+`POST /seats/{seat}/profile` — body `{}` creates the seat's Hermes profile
+through Hermes' own `provision_profile` (or binds an existing profile with
+the seat's name) and binds it; body `{profile}` binds that existing profile.
+Returns `{status, seat, outcome, profile}`; `outcome` is `created`,
+`bound_existing`, `already_bound` or `bound`. 400 unknown seat or bad name,
+502 when Hermes refused the create (reason in `detail`).
+
 ## Chat turns into the registry (v0.6.0)
 
 `POST /chat/turn` — body `{seat, session_id, text, phase}`; `phase` is

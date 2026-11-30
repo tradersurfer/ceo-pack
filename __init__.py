@@ -207,6 +207,39 @@ def _as_turn(build, label):
     return handler
 
 
+def _ceo_setup():
+    """/ceo setup — give every seat its own Hermes agent, in one command.
+
+    Owner-typed only (a slash command, not a model tool). Seats that already
+    have an agent are left alone; a profile that already has the seat's name
+    is bound, not duplicated.
+    """
+    try:
+        try:
+            from . import seat_profiles
+        except ImportError:
+            import seat_profiles
+        results = seat_profiles.provision_all()
+    except Exception as exc:  # noqa: BLE001 -- shown to the owner
+        return "CEO setup couldn't run: %s" % (str(exc)[:200] or exc.__class__.__name__)
+    made = [r["seat"] for r in results if r.get("outcome") == "created"]
+    linked = [r["seat"] for r in results if r.get("outcome") == "bound_existing"]
+    had = [r["seat"] for r in results if r.get("outcome") == "already_bound"]
+    failed = ["%s (%s)" % (r["seat"], r.get("error", "failed")) for r in results if r.get("outcome") == "error"]
+    parts = []
+    if made:
+        parts.append("Created agents for " + ", ".join(made) + ".")
+    if linked:
+        parts.append("Linked existing profiles for " + ", ".join(linked) + ".")
+    if had:
+        parts.append("Already set: " + ", ".join(had) + ".")
+    if failed:
+        parts.append("Couldn't set up: " + "; ".join(failed) + ".")
+    if not failed:
+        parts.append("Each seat now answers as itself in the chat bar.")
+    return "CEO setup. " + " ".join(parts)
+
+
 def _ceo_goal_turn(raw):
     return (
         "CEO mode is on for this session. Read my words below, work out the "
@@ -221,6 +254,8 @@ def _ceo_command(raw_args, session_key=None, **_session_ctx):
     wall of text. The flow itself lives in the ceo-pack-usage skill; the
     command only flips the mode and points the agent at the skill."""
     raw = (raw_args or "").strip()
+    if raw.lower() == "setup":
+        return _ceo_setup()
     if raw.lower() == "off":
         return (
             "CEO OFF. Back to normal chat. "
@@ -309,6 +344,14 @@ def register(ctx):
     global _PLUGIN_CTX
     _PLUGIN_CTX = ctx
     _apply_install_config(ctx)
+    try:
+        try:
+            from . import seat_profiles as _seat_profiles
+        except ImportError:
+            import seat_profiles as _seat_profiles
+        _seat_profiles.apply()
+    except Exception:
+        logger.debug("CEO Pack: saved seat profiles not applied", exc_info=True)
 
     # --- Persist the applied roster for the dashboard tab ---
     # The dashboard API runs in the web-server process, which never shares

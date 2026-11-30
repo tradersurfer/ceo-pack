@@ -1200,6 +1200,14 @@ function createCeoChatWire(deps) {
         node.missing && node.missing.length
           ? h(Badge, { className: "ceo-missing" }, node.missing.length + " capability gap" + (node.missing.length === 1 ? "" : "s"))
           : null),
+      !node.bound && props.onCreateAgent
+        ? h("button", {
+            type: "button", className: "ceo-org-create",
+            disabled: !!props.creatingSeat,
+            onClick: function () { props.onCreateAgent(node.seat); },
+            title: "Create a Hermes profile for this seat so it answers as itself",
+          }, props.creatingSeat === node.seat ? "Creating agent…" : "Give " + (node.display_name || node.seat) + " its own agent")
+        : null,
       node.children && node.children.length
         ? h("div", null,
             h("div", { className: "ceo-org-connector" }),
@@ -1207,6 +1215,7 @@ function createCeoChatWire(deps) {
               node.children.map(function (child) {
                 return h(OrgNode, {
                   key: child.seat, node: child,
+                  onCreateAgent: props.onCreateAgent, creatingSeat: props.creatingSeat,
                   selectedSeat: props.selectedSeat, onSelectSeat: props.onSelectSeat,
                   changedSeats: changedSeats,
                 });
@@ -1516,7 +1525,7 @@ function createCeoChatWire(deps) {
               conv.title ? h("span", { className: "ceo-chat-title" }, conv.title) : null),
             !bound
               ? h("p", { className: "ceo-note" },
-                  displayName + " has no profile yet — you're talking to Hermes as your " + displayName + ".")
+                  displayName + " doesn't have its own agent yet, so your main Hermes agent is answering. Give it one from the org chart, or type /ceo setup.")
               : null,
             bound && gate === false
               ? h("p", { className: "ceo-note" },
@@ -1644,6 +1653,8 @@ function createCeoChatWire(deps) {
     var tab = _t[0], setTab = _t[1];
     var _ss = useState(null);
     var selectedSeat = _ss[0], setSelectedSeat = _ss[1];
+    var _sset = useState({ current: null, errors: [] });
+    var seatSetup = _sset[0], setSeatSetup = _sset[1];
     var _st = useState(null);
     var selectedTaskId = _st[0], setSelectedTaskId = _st[1];
     var _sd = useState(null);
@@ -1789,6 +1800,28 @@ function createCeoChatWire(deps) {
     // One write at a time per key: the button disables, the request runs,
     // success re-fetches everything (the 30s poll's change flash shows the
     // result), failure shows the server's detail string inline.
+    // Seat agents: one Hermes profile per seat, created through Hermes' own
+    // profile tools (POST /seats/{seat}/profile), one seat at a time so the
+    // banner can show which one is in progress.
+    function createSeatAgents(seatList) {
+      if (seatSetup.current || !seatList.length) return;
+      var queue = seatList.slice();
+      var errs = [];
+      function next() {
+        var seat = queue.shift();
+        if (!seat) { setSeatSetup({ current: null, errors: errs }); load(); return; }
+        setSeatSetup({ current: seat, errors: errs.slice() });
+        postJSON("/seats/" + encodeURIComponent(seat) + "/profile", {}).then(function () {
+          load();
+          next();
+        }, function (err) {
+          errs.push(seat + " (" + parseApiErrorMessage(err) + ")");
+          next();
+        });
+      }
+      next();
+    }
+
     function doWrite(key, promise) {
       setWriteError(null);
       setWriteBusy(key);
@@ -1857,7 +1890,25 @@ function createCeoChatWire(deps) {
         var tb = b.last_activity ? new Date(b.last_activity).getTime() : 0;
         return tb - ta;
       });
+      var unboundSeats = (roster.seats || []).filter(function (n) { return !n.bound; });
       return h("div", null,
+        unboundSeats.length || seatSetup.errors.length
+          ? h("div", { className: "ceo-setup-banner", role: "status" },
+              unboundSeats.length
+                ? h("span", null,
+                    unboundSeats.length + " of " + (roster.seats || []).length +
+                    " seats don't have their own agent yet, so the main Hermes agent answers for them. ")
+                : null,
+              unboundSeats.length
+                ? h(Button, {
+                    disabled: !!seatSetup.current,
+                    onClick: function () { createSeatAgents(unboundSeats.map(function (n) { return n.seat; })); },
+                  }, seatSetup.current ? ("Creating " + seatSetup.current + "…") : "Give every seat its own agent")
+                : null,
+              seatSetup.errors.length
+                ? h("p", { className: "ceo-note ceo-setup-errors" }, "Couldn't set up: " + seatSetup.errors.join("; "))
+                : null)
+          : null,
         h("p", { className: "ceo-note" },
           "Reporting shown by the plugin's accountability model — the head seat holds priorities. ",
           "Departments and custom reporting lines plug in here when they exist; none are shown until they do. ",
@@ -1866,7 +1917,8 @@ function createCeoChatWire(deps) {
             : "No install config seen yet — showing the default roster."),
         h("div", { className: "ceo-org-layout" },
           h("div", null,
-            root ? h(OrgNode, { node: root, selectedSeat: selectedSeat, onSelectSeat: setSelectedSeat, changedSeats: changed.seats }) : null,
+            root ? h(OrgNode, { node: root, selectedSeat: selectedSeat, onSelectSeat: setSelectedSeat, changedSeats: changed.seats,
+              onCreateAgent: function (seat) { createSeatAgents([seat]); }, creatingSeat: seatSetup.current }) : null,
             selectedSeat ? h("div", { className: "ceo-seat-tasks" },
               h("h3", null, "Assignments: " + selectedSeat + " (" + seatTasks.length + ")"),
               seatTasks.length

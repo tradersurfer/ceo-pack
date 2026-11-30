@@ -1,0 +1,229 @@
+"""Seat profiles (v0.6.x): every C-suite seat gets its own Hermes agent.
+
+Before this, only the head seat could be bound to a Hermes profile
+(``head_profile``); every other seat was the main agent wearing a name tag,
+so chatting with "Money" got the main agent answering as itself.
+
+This module creates a real Hermes profile for a seat through Hermes' own
+``hermes_cli.profile_provision.provision_profile`` (the same path as
+``hermes profile create`` and the Desktop bot page): its own SOUL.md with the
+seat's lane, the launch profile's keys and model shared so it answers its
+first chat, no PATH alias. An existing profile with the seat's name is bound
+instead of duplicated.
+
+Bindings live in ``ceo_pack_seat_profiles.json`` next to the task DB, so the
+agent process and the dashboard process see the same bindings without
+sharing memory (same pattern as the roster snapshot). The file holds profile
+names only, never keys.
+"""
+import json
+import logging
+import re
+from pathlib import Path
+from typing import Optional
+
+logger = logging.getLogger(__name__)
+
+FILE_NAME = "ceo_pack_seat_profiles.json"
+FILE_VERSION = 1
+
+# Default profile name per seat. Plain, lowercase, valid Hermes profile names.
+DEFAULT_NAMES = {
+    "CEO": "ceo",
+    "CFO": "cfo",
+    "COO": "coo",
+    "CTO": "cto",
+    "CMO": "cmo",
+    "CLO": "clo",
+    "Chief of Staff": "chief-of-staff",
+    "CRO": "cro",
+}
+
+_TITLES = {
+    "CEO": "Chief Executive Officer",
+    "CFO": "Chief Financial Officer",
+    "COO": "Chief Operating Officer",
+    "CTO": "Chief Technology Officer",
+    "CMO": "Chief Marketing Officer",
+    "CLO": "Chief Legal Officer",
+    "Chief of Staff": "Chief of Staff",
+    "CRO": "Chief Revenue Officer",
+}
+
+_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+
+def _tasks():
+    try:
+        from . import tasks
+    except ImportError:
+        import tasks
+    return tasks
+
+
+def _orch():
+    try:
+        from . import orchestration
+    except ImportError:
+        import orchestration
+    return orchestration
+
+
+def bindings_path(db_path: Optional[str] = None) -> Path:
+    return _tasks().roster_snapshot_path(db_path).parent / FILE_NAME
+
+
+def load(db_path: Optional[str] = None) -> dict:
+    """Seat -> profile name. A missing or corrupt file is an empty map."""
+    try:
+        data = json.loads(bindings_path(db_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    raw = data.get("bindings") if isinstance(data, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    orch = _orch()
+    out = {}
+    for seat, name in raw.items():
+        canon = orch.normalize_seat(seat) if isinstance(seat, str) else None
+        if canon and isinstance(name, str) and _NAME_RE.match(name.strip()):
+            out[canon] = name.strip()
+    return out
+
+
+def save(bindings: dict, db_path: Optional[str] = None) -> None:
+    path = bindings_path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"version": FILE_VERSION, "bindings": bindings}, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def apply(db_path: Optional[str] = None) -> int:
+    """Apply saved bindings to the in-memory roster. Returns how many."""
+    orch = _orch()
+    n = 0
+    for seat, name in load(db_path).items():
+        ok, _err = orch.set_seat_binding(seat, profile=name)
+        n += 1 if ok else 0
+    return n
+
+
+def bind(seat: str, profile: str, db_path: Optional[str] = None) -> tuple:
+    """Bind *seat* to an existing profile name. Returns (ok, error)."""
+    orch = _orch()
+    canon = orch.normalize_seat(seat) if isinstance(seat, str) else None
+    if canon is None:
+        return False, "Unknown seat %r. Valid: %s." % (seat, ", ".join(orch.SEATS))
+    name = (profile or "").strip()
+    if not _NAME_RE.match(name):
+        return False, "Profile names are lowercase letters, numbers, dash or underscore."
+    current = load(db_path)
+    current[canon] = name
+    save(current, db_path)
+    orch.set_seat_binding(canon, profile=name)
+    return True, None
+
+
+def seat_soul(seat: str, display_name: str = "", business_name: str = "") -> str:
+    """SOUL.md for a seat's agent: who it is, its lane, how it works."""
+    orch = _orch()
+    title = _TITLES.get(seat, seat)
+    duties = orch.CAPABILITY_CHECKLISTS.get(seat, [])
+    who = display_name.strip() if display_name and display_name.strip() else seat
+    biz = (" for %s" % business_name.strip()) if business_name and business_name.strip() else ""
+    lines = [
+        "# %s" % who,
+        "",
+        "You are %s, the %s (%s) seat of this business's AI C-suite%s." % (who, title, seat, biz),
+        "You work for the owner. The CEO seat holds priorities; you own your lane and report back.",
+        "",
+        "## Your lane",
+    ]
+    lines += ["- %s" % d[:1].upper() + d[1:] for d in duties] if duties else ["- Work the tasks assigned to your seat."]
+    lines += [
+        "",
+        "## How you work",
+        "- Answer as %s, in plain words a business owner can act on. Lead with the answer." % who,
+        "- Stay in your lane. If a request belongs to another seat, say which seat and why.",
+        "- One owner and one due date per task. Say what done looks like before you start.",
+        "- Anything that spends money, signs, files, or contacts someone outside the business is a "
+        "Type 1 action: stop and ask the owner first.",
+        "- Done means verified: say how you checked it, or say it is unchecked.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _hermes():
+    """Hermes' own profile helpers, or None outside a Hermes host."""
+    try:
+        from hermes_cli import profile_provision, profiles
+        return profile_provision, profiles
+    except Exception:
+        return None
+
+
+def status(db_path: Optional[str] = None) -> list:
+    """Per seat: bound profile, suggested name, and whether it exists."""
+    orch = _orch()
+    saved = load(db_path)
+    host = _hermes()
+    rows = []
+    for seat in orch.SEATS:
+        name = saved.get(seat) or DEFAULT_NAMES[seat]
+        exists = None
+        if host is not None:
+            try:
+                exists = bool(host[1].profile_exists(name))
+            except Exception:
+                exists = None
+        rows.append({"seat": seat, "profile": saved.get(seat), "suggested": DEFAULT_NAMES[seat],
+                     "exists": exists, "bound": seat in saved})
+    return rows
+
+
+def provision(seat: str, display_name: str = "", business_name: str = "",
+              db_path: Optional[str] = None) -> dict:
+    """Give *seat* its own Hermes agent and bind it.
+
+    Outcomes: ``bound_existing`` (a profile with the seat's name already
+    existed), ``created``, ``already_bound``, or ``error`` with a reason.
+    Never raises.
+    """
+    orch = _orch()
+    canon = orch.normalize_seat(seat) if isinstance(seat, str) else None
+    if canon is None:
+        return {"seat": seat, "outcome": "error", "error": "Unknown seat."}
+    saved = load(db_path)
+    if canon in saved:
+        return {"seat": canon, "outcome": "already_bound", "profile": saved[canon]}
+    host = _hermes()
+    if host is None:
+        return {"seat": canon, "outcome": "error",
+                "error": "Hermes' profile tools aren't available here. Run this inside Hermes."}
+    profile_provision, profiles = host
+    name = DEFAULT_NAMES[canon]
+    try:
+        if profiles.profile_exists(name):
+            bind(canon, name, db_path)
+            return {"seat": canon, "outcome": "bound_existing", "profile": name}
+        disp = (orch.get_seat_display(canon) or {}).get("display_name") or display_name
+        request = profile_provision.ProfileCreateRequest(
+            name=name,
+            description="CEO Pack %s seat" % canon,
+            soul=seat_soul(canon, disp or "", business_name or orch.INSTALL.get("business_name", "")),
+            alias=False,               # no wrapper script on the user's PATH
+            mirror_credentials=True,   # share keys and model so it answers its first chat
+            share_auth=True,
+        )
+        result = profile_provision.provision_profile(request)
+    except Exception as exc:  # noqa: BLE001 -- reported to the owner, never raised
+        logger.warning("CEO Pack: creating the %s seat profile failed", canon, exc_info=True)
+        return {"seat": canon, "outcome": "error", "error": str(exc)[:300] or exc.__class__.__name__}
+    bind(canon, name, db_path)
+    return {"seat": canon, "outcome": "created", "profile": name,
+            "warnings": list(getattr(result, "warnings", []) or [])[:5]}
+
+
+def provision_all(business_name: str = "", db_path: Optional[str] = None) -> list:
+    return [provision(seat, business_name=business_name, db_path=db_path) for seat in _orch().SEATS]

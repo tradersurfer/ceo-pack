@@ -236,8 +236,33 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("INSERT INTO schema_version (version) VALUES (2)")
 
 
+def _carry_over_profile_registry(target: Path) -> Optional[Path]:
+    """One-time move to the org registry (v0.6.x).
+
+    Before one-org, each profile kept its own registry. If CEO Pack ran in a
+    non-root profile, its tasks live in that profile's home. When the org
+    registry doesn't exist yet and that old one does, copy it over so the
+    board isn't empty. Never overwrites an existing org registry; the old
+    file is left in place. Returns the source copied, or None.
+    """
+    try:
+        old = _hermes_home() / "plugins" / "ceo-pack" / DB_NAME
+        if target.exists() or not old.is_file() or old.resolve() == target.resolve():
+            return None
+        import shutil
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(old, target)
+        return old
+    except Exception:
+        return None
+
+
 def init_db(db_path: Optional[str] = None) -> None:
     """Initialize the task database. Idempotent."""
+    if db_path is None:
+        import os
+        if not os.environ.get("CEO_PACK_TASK_DB"):
+            _carry_over_profile_registry(default_db_path())
     with _connect(db_path) as conn:
         conn.executescript(SCHEMA)
         # Ensure exactly one schema_version row exists; the migration

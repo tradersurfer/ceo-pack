@@ -88,6 +88,27 @@ class TestOneRegistry(unittest.TestCase):
             importlib.reload(tasks)
 
 
+class TestRegistryCarryOver(unittest.TestCase):
+    def test_old_profile_registry_is_copied_once_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as root:
+            seat_home = Path(root) / "profiles" / "cfo-agent"
+            old = seat_home / "plugins" / "ceo-pack" / tasks.DB_NAME
+            old.parent.mkdir(parents=True)
+            old.write_bytes(b"old-registry")
+            target = Path(root) / "plugins" / "ceo-pack" / tasks.DB_NAME
+            orig_home = tasks._hermes_home
+            tasks._hermes_home = lambda: seat_home
+            try:
+                self.assertEqual(tasks._carry_over_profile_registry(target), old)
+                self.assertEqual(target.read_bytes(), b"old-registry")
+                old.write_bytes(b"newer-but-ignored")
+                self.assertIsNone(tasks._carry_over_profile_registry(target))
+                self.assertEqual(target.read_bytes(), b"old-registry")
+                self.assertTrue(old.exists(), "the old file is left in place")
+            finally:
+                tasks._hermes_home = orig_home
+
+
 class TestInstallInto(OrgBase):
     def setUp(self):
         super().setUp()

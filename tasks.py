@@ -148,7 +148,7 @@ CREATE INDEX IF NOT EXISTS idx_intents_tool_hash ON tool_intents(tool_name, args
 """
 
 def _hermes_home() -> Path:
-    """Active profile's Hermes home, so each profile keeps its own registry."""
+    """Active profile's Hermes home (the registry uses org_home() instead)."""
     try:
         from hermes_constants import get_hermes_home
         return Path(get_hermes_home())
@@ -157,8 +157,30 @@ def _hermes_home() -> Path:
         return Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
 
 
+def org_home() -> Path:
+    """The org's home: the ROOT Hermes home, shared by every profile.
+
+    One org, one registry (v0.6.x): when a seat runs in its own profile
+    (one-profile-per-seat mode), its tasks must land on the same board as
+    everyone else's, so the registry follows the root home, not the active
+    profile. With no profiles in use this is the same folder as before.
+    Uses Hermes' own resolver when available (it also handles Docker and
+    custom HERMES_HOME deployments); otherwise a profile home
+    ``<root>/profiles/<name>`` maps back to ``<root>``.
+    """
+    try:
+        from hermes_constants import get_default_hermes_root
+        return Path(get_default_hermes_root())
+    except Exception:
+        pass
+    home = _hermes_home()
+    if home.parent.name == "profiles":
+        return home.parent.parent
+    return home
+
+
 def default_db_path() -> Path:
-    return _hermes_home() / "plugins" / "ceo-pack" / DB_NAME
+    return org_home() / "plugins" / "ceo-pack" / DB_NAME
 
 
 def _resolve_db_path(custom_path: Optional[str] = None) -> Path:

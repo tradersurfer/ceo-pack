@@ -53,7 +53,7 @@ def _on_pre_tool_call(tool_name=None, args=None, **kwargs):
     if name.startswith("ceo_") and "approve" in name:
         return {"action": "block",
                 "message": "Type 1 approval is owner-only. Ask the owner to approve in the CEO dashboard or with /task-approve."}
-    if _GATE_OBSERVER is not None:
+    if _GATE_OBSERVER is not None and _org_is_on():
         try:
             _GATE_OBSERVER(tool_name=tool_name, args=args, **kwargs)
         except Exception:
@@ -196,6 +196,8 @@ def _as_turn(build, label):
     to enable it. No injection on this host: the prompt, as before.
     """
     def handler(raw_args, session_key=None, **_session_ctx):
+        if not _org_is_on():
+            return _org().OFF_MESSAGE
         prompt = build(raw_args or "")
         queued = _queue_turn(prompt, session_key)
         if queued:
@@ -207,37 +209,154 @@ def _as_turn(build, label):
     return handler
 
 
-def _ceo_setup():
-    """/ceo setup — give every seat its own Hermes agent, in one command.
-
-    Owner-typed only (a slash command, not a model tool). Seats that already
-    have an agent are left alone; a profile that already has the seat's name
-    is bound, not duplicated.
-    """
+def _org():
     try:
-        try:
-            from . import seat_profiles
-        except ImportError:
-            import seat_profiles
-        results = seat_profiles.provision_all()
-    except Exception as exc:  # noqa: BLE001 -- shown to the owner
-        return "CEO setup couldn't run: %s" % (str(exc)[:200] or exc.__class__.__name__)
-    made = [r["seat"] for r in results if r.get("outcome") == "created"]
-    linked = [r["seat"] for r in results if r.get("outcome") == "bound_existing"]
-    had = [r["seat"] for r in results if r.get("outcome") == "already_bound"]
-    failed = ["%s (%s)" % (r["seat"], r.get("error", "failed")) for r in results if r.get("outcome") == "error"]
-    parts = []
-    if made:
-        parts.append("Created agents for " + ", ".join(made) + ".")
-    if linked:
-        parts.append("Linked existing profiles for " + ", ".join(linked) + ".")
-    if had:
-        parts.append("Already set: " + ", ".join(had) + ".")
+        from . import org_state
+    except ImportError:
+        import org_state
+    return org_state
+
+
+def _seats_mod():
+    try:
+        from . import seat_profiles
+    except ImportError:
+        import seat_profiles
+    return seat_profiles
+
+
+_SETUP_HELP = (
+    "CEO setup: pick how CEO Pack runs your C-suite.\n"
+    "- /ceo setup single — All-in-one: one agent plays every seat. Nothing new is created.\n"
+    "- /ceo setup seats — One profile per seat: each seat becomes its own bot with its own "
+    "memory, model, skills and chats. Links your existing agent profiles first, creates the rest, "
+    "and installs CEO Pack in each.\n"
+    "You can name seats yourself, e.g. /ceo setup seats CRO=orion CFO=cfo-agent."
+)
+
+
+def _ask(question, choices):
+    ask = getattr(_PLUGIN_CTX, "ask_choice", None)
+    if not callable(ask):
+        return None
+    try:
+        return ask(question, choices)
+    except Exception:
+        logger.debug("CEO Pack: ask_choice failed", exc_info=True)
+        return None
+
+
+def _ceo_setup(args=""):
+    """/ceo setup [single|seats] [SEAT=profile ...] — owner-typed only.
+
+    Nothing is created or installed until the owner picks a mode. In
+    one-profile-per-seat mode: named assignments first, then existing agent
+    profiles that clearly match, then the owner is asked about the rest
+    (when the chat can ask); CEO Pack is installed into each seat profile.
+    """
+    org, sp = _org(), _seats_mod()
+    words = (args or "").split()
+    mode = words[0].lower() if words and words[0].lower() in org.MODES else None
+    pairs = [w for w in words if "=" in w]
+    if mode is None and pairs:
+        mode = "seats"
+    if mode is None:
+        mode = org.load()["mode"]
+    if mode is None:
+        picked = _ask("How should CEO Pack run your C-suite?", [
+            {"value": "single", "label": org.MODE_LABELS["single"],
+             "description": "No new profiles. Seats are roles the main agent plays."},
+            {"value": "seats", "label": org.MODE_LABELS["seats"],
+             "description": "Each seat gets its own bot profile (memory, model, skills, chats). "
+                            "Links your existing agents first."},
+        ])
+        mode = picked if picked in org.MODES else None
+    if mode is None:
+        return _SETUP_HELP
+    if mode == "single":
+        org.set_mode("single")
+        org.set_on(True)
+        return ("CEO setup: All-in-one. One agent plays every seat; no profiles were created. "
+                "CEO Pack is on. Switch any time with /ceo setup seats.")
+
+    org.set_mode("seats")
+    orch = sp._orch()
+    notes, failed = [], []
+    for pair in pairs:
+        seat_word, _eq, prof = pair.partition("=")
+        seat = orch.normalize_seat(seat_word.replace("_", " ").replace("-", " ")) or orch.normalize_seat(seat_word)
+        ok, err = sp.bind(seat or seat_word, prof)
+        (notes.append("%s → %s" % (seat, prof)) if ok else failed.append("%s (%s)" % (seat_word, err)))
+    existing = sp._existing_profiles()
+    for seat in orch.SEATS:
+        saved = sp.load()
+        if seat in saved:
+            continue
+        match = sp.match_existing(seat, existing, taken=set(saved.values()))
+        if match:
+            sp.bind(seat, match)
+            notes.append("%s → %s (your existing agent)" % (seat, match))
+            continue
+        usable = [n for n, _d, dflt in existing if not dflt and n not in set(saved.values())]
+        choices = [{"value": n, "label": "Use " + n} for n in usable[:8]]
+        choices.append({"value": "__new__", "label": "Create a new %s profile" % sp.DEFAULT_NAMES[seat]})
+        choices.append({"value": "__main__", "label": "Use the main agent"})
+        picked = _ask("Which agent should be your %s?" % seat, choices)
+        if picked == "__main__" or (picked is None and seat == sp.MAIN_AGENT_SEAT):
+            sp.bind(seat, sp.MAIN_AGENT_PROFILE)
+            notes.append("%s → main agent" % seat)
+        elif picked and picked not in ("__new__",):
+            sp.bind(seat, picked)
+            notes.append("%s → %s" % (seat, picked))
+        else:
+            r = sp.provision(seat)
+            if r.get("outcome") == "error":
+                failed.append("%s (%s)" % (seat, r.get("error", "failed")))
+            else:
+                notes.append("%s → %s (%s)" % (seat, r.get("profile"), r.get("outcome", "").replace("_", " ")))
+    installs = []
+    for seat, prof in sp.load().items():
+        r = sp.install_into(prof)
+        if r["outcome"] == "error":
+            failed.append("CEO Pack in %s (%s)" % (prof, r.get("error", "install failed")))
+        elif r["outcome"] in ("installed", "enabled"):
+            installs.append(prof)
+    org.set_on(True)
+    parts = ["CEO setup: one profile per seat."]
+    if notes:
+        parts.append("Seats: " + "; ".join(notes) + ".")
+    if installs:
+        parts.append("CEO Pack installed and on in: " + ", ".join(sorted(set(installs))) + ".")
     if failed:
-        parts.append("Couldn't set up: " + "; ".join(failed) + ".")
-    if not failed:
-        parts.append("Each seat now answers as itself in the chat bar.")
-    return "CEO setup. " + " ".join(parts)
+        parts.append("Needs attention: " + "; ".join(failed) + ".")
+    else:
+        parts.append("Each seat now answers as itself, and /ceo on|off works across all of them.")
+    return " ".join(parts)
+
+
+def _set_org_on(on):
+    try:
+        _org().set_on(on)
+    except Exception:
+        logger.debug("CEO Pack: org on/off not saved", exc_info=True)
+
+
+def _org_is_on():
+    try:
+        return _org().is_on()
+    except Exception:
+        return True
+
+
+def _when_on(handler):
+    """Tool handler that refuses while CEO Pack is off org-wide."""
+    def wrapped(args, **kwargs):
+        if not _org_is_on():
+            return json.dumps({"status": "error", "error": _org().OFF_MESSAGE})
+        return handler(args, **kwargs)
+    wrapped.__name__ = getattr(handler, "__name__", "ceo_tool")
+    wrapped.__doc__ = getattr(handler, "__doc__", None)
+    return wrapped
 
 
 def _ceo_goal_turn(raw):
@@ -254,18 +373,22 @@ def _ceo_command(raw_args, session_key=None, **_session_ctx):
     wall of text. The flow itself lives in the ceo-pack-usage skill; the
     command only flips the mode and points the agent at the skill."""
     raw = (raw_args or "").strip()
-    if raw.lower() == "setup":
-        return _ceo_setup()
+    first = raw.split()[0].lower() if raw else ""
+    if first == "setup":
+        return _ceo_setup(raw[len("setup"):].strip())
     if raw.lower() == "off":
+        _set_org_on(False)
         return (
-            "CEO OFF. Back to normal chat. "
+            "CEO OFF for your whole org — every seat is back to normal chat. "
             "Use '/ceo on' to turn CEO mode back on."
         )
     if raw.lower() == "on":
+        _set_org_on(True)
         return (
-            "CEO ON. Use '/ceo off' to turn it off. "
+            "CEO ON for your whole org. Use '/ceo off' to turn it off. "
             "Follow the ceo-pack-usage skill for this session."
         )
+    _set_org_on(True)
     if not raw:
         return (
             "CEO ON. Follow the ceo-pack-usage skill. "
@@ -377,87 +500,87 @@ def register(ctx):
     # --- Core tools (14) ---
     ctx.register_tool(
         name="ceo_brief", toolset="ceo-pack",
-        schema=schemas.CEO_BRIEF, handler=tools.ceo_brief,
+        schema=schemas.CEO_BRIEF, handler=_when_on(tools.ceo_brief),
     )
     ctx.register_tool(
         name="ceo_assign", toolset="ceo-pack",
-        schema=schemas.CEO_ASSIGN, handler=tools.ceo_assign,
+        schema=schemas.CEO_ASSIGN, handler=_when_on(tools.ceo_assign),
     )
     ctx.register_tool(
         name="ceo_decision_log", toolset="ceo-pack",
-        schema=schemas.CEO_DECISION_LOG, handler=tools.ceo_decision_log,
+        schema=schemas.CEO_DECISION_LOG, handler=_when_on(tools.ceo_decision_log),
     )
     ctx.register_tool(
         name="ceo_route", toolset="ceo-pack",
-        schema=schemas.CEO_ROUTE, handler=tools.ceo_route,
+        schema=schemas.CEO_ROUTE, handler=_when_on(tools.ceo_route),
     )
     ctx.register_tool(
         name="q4_closeout_checklist", toolset="ceo-pack",
-        schema=schemas.Q4_CLOSEOUT_CHECKLIST, handler=tools.q4_closeout_checklist,
+        schema=schemas.Q4_CLOSEOUT_CHECKLIST, handler=_when_on(tools.q4_closeout_checklist),
     )
     ctx.register_tool(
         name="ceo_orchestrate", toolset="ceo-pack",
-        schema=schemas.CEO_ORCHESTRATE, handler=tools.ceo_orchestrate,
+        schema=schemas.CEO_ORCHESTRATE, handler=_when_on(tools.ceo_orchestrate),
     )
     ctx.register_tool(
         name="ceo_choose_model", toolset="ceo-pack",
-        schema=schemas.CEO_CHOOSE_MODEL, handler=tools.ceo_choose_model,
+        schema=schemas.CEO_CHOOSE_MODEL, handler=_when_on(tools.ceo_choose_model),
     )
     ctx.register_tool(
         name="ceo_tool_call", toolset="ceo-pack",
-        schema=schemas.CEO_TOOL_CALL, handler=tools.ceo_tool_call,
+        schema=schemas.CEO_TOOL_CALL, handler=_when_on(tools.ceo_tool_call),
     )
     ctx.register_tool(
         name="ceo_verify", toolset="ceo-pack",
-        schema=schemas.CEO_VERIFY, handler=tools.ceo_verify,
+        schema=schemas.CEO_VERIFY, handler=_when_on(tools.ceo_verify),
     )
     ctx.register_tool(
         name="ceo_closeout_checklist", toolset="ceo-pack",
-        schema=schemas.CEO_CLOSEOUT_CHECKLIST, handler=tools.ceo_closeout_checklist,
+        schema=schemas.CEO_CLOSEOUT_CHECKLIST, handler=_when_on(tools.ceo_closeout_checklist),
     )
     ctx.register_tool(
         name="ceo_daily_check", toolset="ceo-pack",
-        schema=schemas.CEO_DAILY_CHECK, handler=tools.ceo_daily_check,
+        schema=schemas.CEO_DAILY_CHECK, handler=_when_on(tools.ceo_daily_check),
     )
     ctx.register_tool(
         name="ceo_performance_check", toolset="ceo-pack",
-        schema=schemas.CEO_PERFORMANCE_CHECK, handler=tools.ceo_performance_check,
+        schema=schemas.CEO_PERFORMANCE_CHECK, handler=_when_on(tools.ceo_performance_check),
     )
     ctx.register_tool(
         name="ceo_status_check", toolset="ceo-pack",
-        schema=schemas.CEO_STATUS_CHECK, handler=tools.ceo_status_check,
+        schema=schemas.CEO_STATUS_CHECK, handler=_when_on(tools.ceo_status_check),
     )
     ctx.register_tool(
         name="ceo_roster", toolset="ceo-pack",
-        schema=schemas.CEO_ROSTER, handler=tools.ceo_roster,
+        schema=schemas.CEO_ROSTER, handler=_when_on(tools.ceo_roster),
     )    # --- v0.5.0: Task persistence tools (new) ---
     ctx.register_tool(
         name="ceo_task_create", toolset="ceo-pack",
-        schema=schemas.CEO_TASK_CREATE, handler=tools.ceo_task_create,
+        schema=schemas.CEO_TASK_CREATE, handler=_when_on(tools.ceo_task_create),
     )
     ctx.register_tool(
         name="ceo_task_status", toolset="ceo-pack",
-        schema=schemas.CEO_TASK_STATUS, handler=tools.ceo_task_status,
+        schema=schemas.CEO_TASK_STATUS, handler=_when_on(tools.ceo_task_status),
     )
     ctx.register_tool(
         name="ceo_task_list", toolset="ceo-pack",
-        schema=schemas.CEO_TASK_LIST, handler=tools.ceo_task_list,
+        schema=schemas.CEO_TASK_LIST, handler=_when_on(tools.ceo_task_list),
     )
     ctx.register_tool(
         name="ceo_task_assign", toolset="ceo-pack",
-        schema=schemas.CEO_TASK_ASSIGN, handler=tools.ceo_task_assign,
+        schema=schemas.CEO_TASK_ASSIGN, handler=_when_on(tools.ceo_task_assign),
     )
     ctx.register_tool(
         name="ceo_task_complete", toolset="ceo-pack",
-        schema=schemas.CEO_TASK_COMPLETE, handler=tools.ceo_task_complete,
+        schema=schemas.CEO_TASK_COMPLETE, handler=_when_on(tools.ceo_task_complete),
     )
     ctx.register_tool(
         name="ceo_run_create", toolset="ceo-pack",
-        schema=schemas.CEO_RUN_CREATE, handler=tools.ceo_run_create,
+        schema=schemas.CEO_RUN_CREATE, handler=_when_on(tools.ceo_run_create),
     )
     ctx.register_tool(
         name="ceo_run_status", toolset="ceo-pack",
-        schema=schemas.CEO_RUN_STATUS, handler=tools.ceo_run_status,
+        schema=schemas.CEO_RUN_STATUS, handler=_when_on(tools.ceo_run_status),
     )
 
     ctx.register_hook("post_tool_call", _on_post_tool_call)

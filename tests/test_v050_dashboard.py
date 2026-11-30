@@ -445,6 +445,8 @@ class TestErrorsVisible(DashboardBase):
         posts = sorted(p for m, p in _routes() if m == {"POST"})
         self.assertEqual(posts, [
             "/chat/turn",
+            "/org/mode",
+            "/org/on",
             "/seats/{seat}/profile",
             "/tasks",
             "/tasks/{task_id}/approve",

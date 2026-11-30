@@ -38,6 +38,22 @@ The full list of changes per version lives in the [changelog](./CHANGELOG.md).
 
 ## What's new in v0.6.0
 
+### Choose how your C-suite runs
+
+On first setup (the org chart, or `/ceo setup` in any chat) you pick one of two modes. Nothing is created, installed or changed in other profiles until you pick.
+
+| | **All-in-one** | **One profile per seat** |
+|---|---|---|
+| Who answers | One agent plays every seat | Each seat is its own Hermes bot |
+| New profiles on your machine | None | Only for seats with no matching agent; your existing agent profiles are linked first |
+| Each seat's own memory, model, skills, chats | No (shared) | Yes |
+| CEO Pack installed in | The profile you installed it in | Also each seat profile, via `hermes -p <seat> plugins install … --enable` |
+| Switch later | `/ceo setup seats` | `/ceo setup single` |
+
+Either way it is **one org with one registry**: every seat, in any profile and on any gateway (CLI, Desktop, Telegram, Discord…), works off the same task board in your main Hermes home. **`/ceo on` / `/ceo off` are org-wide**: off puts CEO Pack to sleep in every seat (its tools refuse, the approval gate stops watching, commands say it's off).
+
+When a seat has no clear match, `/ceo setup` asks you which agent to use. You can also name them: `/ceo setup seats CRO=orion CFO=cfo-agent`.
+
 - **Chat bin** — a docked chat panel beside the board on all four dashboard tabs. Pick a seat, chat with its Hermes profile while you watch the work, and resume recent sessions with earlier history paged in. A seat with no profile falls back to the main agent wearing that seat's hat, and the panel says so in plain words.
 - **Dashboard redesign** — a command-center look with KPI cards, gold active tabs, a live agent activity panel, and board filter chips. Same API and same writes as before; the Desktop page matches the web view.
 - **Org chart on both surfaces** — the chart renders the full recursive tree from the roster, so new departments plug in without another redesign.

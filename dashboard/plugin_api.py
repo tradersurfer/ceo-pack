@@ -78,6 +78,7 @@ try:
         import orchestration as _orch
         import tasks as _tasks
         import seat_profiles as _seats
+        import org_state as _org
     finally:
         sys.path.remove(str(_PLUGIN_ROOT))
 except Exception:
@@ -85,6 +86,7 @@ except Exception:
     _orch = None  # type: ignore[assignment]
     _tasks = None  # type: ignore[assignment]
     _seats = None  # type: ignore[assignment]
+    _org = None  # type: ignore[assignment]
 
 router = APIRouter()
 
@@ -686,6 +688,42 @@ def complete_task_route(task_id: str, body: Optional[dict] = None):
     return _public_task(_tasks.get_task(task_id))
 
 
+@router.get("/org")
+def org_route():
+    """Org setup: mode (single / seats / not chosen) and the org-wide switch."""
+    if _org is None:
+        raise HTTPException(status_code=503, detail="org state unavailable")
+    state = _org.load()
+    return {"status": "success", "mode": state["mode"], "ceo_on": state["ceo_on"],
+            "mode_labels": dict(_org.MODE_LABELS)}
+
+
+@router.post("/org/mode")
+def org_mode_route(body: dict):
+    """Owner picks how CEO Pack runs the C-suite. ``single`` creates and
+    installs nothing. ``seats`` only records the choice; the org chart then
+    sets up each seat with POST /seats/{seat}/profile, one at a time."""
+    if _org is None:
+        raise HTTPException(status_code=503, detail="org state unavailable")
+    mode = (body or {}).get("mode") if isinstance(body, dict) else None
+    if mode not in _org.MODES:
+        raise HTTPException(status_code=400, detail="mode must be 'single' or 'seats'.")
+    state = _org.set_mode(mode)
+    return {"status": "success", "mode": state["mode"], "ceo_on": state["ceo_on"]}
+
+
+@router.post("/org/on")
+def org_on_route(body: dict):
+    """The org-wide CEO switch, same as /ceo on|off in any seat."""
+    if _org is None:
+        raise HTTPException(status_code=503, detail="org state unavailable")
+    on = (body or {}).get("on") if isinstance(body, dict) else None
+    if not isinstance(on, bool):
+        raise HTTPException(status_code=400, detail="on must be true or false.")
+    state = _org.set_on(on)
+    return {"status": "success", "mode": state["mode"], "ceo_on": state["ceo_on"]}
+
+
 @router.get("/seats/profiles")
 def seat_profiles_route():
     """Which seats have their own Hermes agent, and the name each would get."""
@@ -706,6 +744,10 @@ def seat_profile_route(seat: str, body: Optional[dict] = None):
     """
     if _seats is None or _orch is None:
         raise HTTPException(status_code=503, detail="roster unavailable")
+    if _org is not None and _org.load()["mode"] != "seats":
+        raise HTTPException(status_code=409, detail=(
+            "Seat profiles are only for 'One profile per seat'. Pick that option first; "
+            "All-in-one never creates or changes profiles."))
     _seed_roster()
     canon = _orch.normalize_seat(seat)
     if canon is None:
@@ -715,10 +757,14 @@ def seat_profile_route(seat: str, body: Optional[dict] = None):
         ok, err = _seats.bind(canon, wanted.strip())
         if not ok:
             raise HTTPException(status_code=400, detail=err)
-        return {"status": "success", "seat": canon, "outcome": "bound", "profile": wanted.strip()}
-    result = _seats.provision(canon)
-    if result.get("outcome") == "error":
-        raise HTTPException(status_code=502, detail=result.get("error") or "profile creation failed")
+        result = {"seat": canon, "outcome": "bound", "profile": wanted.strip()}
+    else:
+        result = _seats.provision(canon)
+        if result.get("outcome") == "error":
+            raise HTTPException(status_code=502, detail=result.get("error") or "profile creation failed")
+    # Each profile keeps its own plugins: install + enable CEO Pack in the
+    # seat's profile so its /ceo commands, tools and gate work there too.
+    result["install"] = _seats.install_into(result.get("profile") or "")
     return {"status": "success", **result}
 
 

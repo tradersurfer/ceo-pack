@@ -1681,6 +1681,7 @@ function createCeoChatWire(deps) {
         activity: fetchJSON(API + "/activity"),
         approvals: fetchJSON(API + "/approvals"),
         runs: fetchJSON(API + "/runs?limit=20"),
+        org: fetchJSON(API + "/org"),
       };
       var keys = Object.keys(jobs);
       Promise.all(keys.map(function (k) {
@@ -1758,6 +1759,7 @@ function createCeoChatWire(deps) {
 
     var summary = (data && data.summary) || null;
     var roster = (data && data.roster) || null;
+    var org = (data && data.org) || null;
     var tasks = ((data && data.tasks) || {}).tasks || [];
     var activity = (data && data.activity) || null;
     var approvals = (data && data.approvals) || null;
@@ -1811,7 +1813,9 @@ function createCeoChatWire(deps) {
         var seat = queue.shift();
         if (!seat) { setSeatSetup({ current: null, errors: errs }); load(); return; }
         setSeatSetup({ current: seat, errors: errs.slice() });
-        postJSON("/seats/" + encodeURIComponent(seat) + "/profile", {}).then(function () {
+        postJSON("/seats/" + encodeURIComponent(seat) + "/profile", {}).then(function (res) {
+          var inst = res && res.install;
+          if (inst && inst.outcome === "error") errs.push("CEO Pack in " + (inst.profile || seat) + " (" + (inst.error || "install failed") + ")");
           load();
           next();
         }, function (err) {
@@ -1891,24 +1895,68 @@ function createCeoChatWire(deps) {
         return tb - ta;
       });
       var unboundSeats = (roster.seats || []).filter(function (n) { return !n.bound; });
+      var mode = org ? org.mode : null;
+      var allSeats = (roster.seats || []).map(function (n) { return n.seat; });
       return h("div", null,
-        unboundSeats.length || seatSetup.errors.length
+        org && !mode
+          ? h("div", { className: "ceo-setup-banner ceo-setup-choice", role: "region", "aria-label": "Choose how CEO Pack runs your C-suite" },
+              h("h3", null, "How should CEO Pack run your C-suite?"),
+              h("div", { className: "ceo-setup-options" },
+                h("div", { className: "ceo-setup-option" },
+                  h("strong", null, "All-in-one"),
+                  h("p", { className: "ceo-note" }, "One agent plays every seat. Nothing new is installed or created on your machine."),
+                  h(Button, {
+                    disabled: !!seatSetup.current || writeBusy === "org-mode",
+                    onClick: function () { doWrite("org-mode", postJSON("/org/mode", { mode: "single" })); },
+                  }, "Use all-in-one")),
+                h("div", { className: "ceo-setup-option" },
+                  h("strong", null, "One profile per seat"),
+                  h("p", { className: "ceo-note" },
+                    "Each seat is promoted to its own Hermes bot profile, with its own memory, model, skills and chats. ",
+                    "Your existing agent profiles are linked first; only missing seats get new profiles. CEO Pack is installed in each seat profile."),
+                  h(Button, {
+                    disabled: !!seatSetup.current || writeBusy === "org-mode",
+                    onClick: function () {
+                      postJSON("/org/mode", { mode: "seats" }).then(function () {
+                        load();
+                        createSeatAgents(allSeats);
+                      }, function (err) { setWriteError(parseApiErrorMessage(err)); });
+                    },
+                  }, "Give each seat its own profile"))))
+          : null,
+        mode === "seats" && (unboundSeats.length || seatSetup.current || seatSetup.errors.length)
           ? h("div", { className: "ceo-setup-banner", role: "status" },
-              unboundSeats.length
-                ? h("span", null,
-                    unboundSeats.length + " of " + (roster.seats || []).length +
-                    " seats aren't linked to an agent yet, so the main Hermes agent answers for them. " +
-                    "Setup links your existing agent profiles first and only creates the ones you don't have. ")
-                : null,
-              unboundSeats.length
-                ? h(Button, {
-                    disabled: !!seatSetup.current,
-                    onClick: function () { createSeatAgents(unboundSeats.map(function (n) { return n.seat; })); },
-                  }, seatSetup.current ? ("Creating " + seatSetup.current + "…") : "Give every seat its own agent")
+              seatSetup.current
+                ? h("span", null, "Setting up " + seatSetup.current + " (linking its profile and installing CEO Pack)…")
+                : unboundSeats.length
+                  ? h("span", null, unboundSeats.length + " of " + allSeats.length + " seats still need a profile. ")
+                  : null,
+              !seatSetup.current && unboundSeats.length
+                ? h(Button, { onClick: function () { createSeatAgents(unboundSeats.map(function (n) { return n.seat; })); } }, "Finish seat setup")
                 : null,
               seatSetup.errors.length
-                ? h("p", { className: "ceo-note ceo-setup-errors" }, "Couldn't set up: " + seatSetup.errors.join("; "))
+                ? h("p", { className: "ceo-note ceo-setup-errors" }, "Needs attention: " + seatSetup.errors.join("; "))
                 : null)
+          : null,
+        mode === "seats" && !unboundSeats.length && !seatSetup.current && !seatSetup.errors.length
+          ? h("p", { className: "ceo-note" },
+              "One profile per seat: each seat is its own Hermes bot. ",
+              h("button", {
+                type: "button", className: "ceo-linklike",
+                title: "Re-link seat profiles and install or enable CEO Pack in each one",
+                onClick: function () { createSeatAgents(allSeats); },
+              }, "Re-run seat setup"))
+          : null,
+        mode === "single"
+          ? h("p", { className: "ceo-note" },
+              "All-in-one: one agent plays every seat. ",
+              h("button", {
+                type: "button", className: "ceo-linklike",
+                onClick: function () {
+                  postJSON("/org/mode", { mode: "seats" }).then(function () { load(); createSeatAgents(allSeats); },
+                    function (err) { setWriteError(parseApiErrorMessage(err)); });
+                },
+              }, "Switch to one profile per seat"))
           : null,
         h("p", { className: "ceo-note" },
           "Reporting shown by the plugin's accountability model — the head seat holds priorities. ",
@@ -1919,7 +1967,7 @@ function createCeoChatWire(deps) {
         h("div", { className: "ceo-org-layout" },
           h("div", null,
             root ? h(OrgNode, { node: root, selectedSeat: selectedSeat, onSelectSeat: setSelectedSeat, changedSeats: changed.seats,
-              onCreateAgent: function (seat) { createSeatAgents([seat]); }, creatingSeat: seatSetup.current }) : null,
+              onCreateAgent: mode === "seats" ? function (seat) { createSeatAgents([seat]); } : null, creatingSeat: seatSetup.current }) : null,
             selectedSeat ? h("div", { className: "ceo-seat-tasks" },
               h("h3", null, "Assignments: " + selectedSeat + " (" + seatTasks.length + ")"),
               seatTasks.length
@@ -2104,6 +2152,14 @@ function createCeoChatWire(deps) {
             h("p", { className: "ceo-subtitle" },
               "Your AI C-suite at a glance. Every number below is a live read of the task registry — nothing is invented."))),
         h("div", { className: "ceo-header-actions" },
+          org
+            ? h(Button, {
+                className: org.ceo_on ? "ceo-org-on" : "ceo-org-off",
+                title: org.ceo_on ? "CEO Pack is on in every seat. Click to turn it off everywhere." : "CEO Pack is off in every seat. Click to turn it on everywhere.",
+                disabled: writeBusy === "org-on",
+                onClick: function () { doWrite("org-on", postJSON("/org/on", { on: !org.ceo_on })); },
+              }, org.ceo_on ? "CEO: On" : "CEO: Off")
+            : null,
           h(Button, { onClick: function () { setChatOpen(!chatOpen); } }, chatOpen ? "Hide chat" : "Chat"),
           h(Button, { onClick: load }, "Refresh"),
           h("span", { className: "ceo-updated" },

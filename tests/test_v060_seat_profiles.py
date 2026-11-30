@@ -122,17 +122,17 @@ class TestProvision(SeatProfileBase):
 
 
 # The owner's real profile list (names + descriptions), Nov 29.
-OWNER_PROFILES = [
+SAMPLE_PROFILES = [
     ("default", "", True),
-    ("axiom---chief-of-staff", "CoS of The Dynasty. Calm and central, runs the Command Floor", False),
+    ("ops-helper---chief-of-staff", "CoS of Example Co. Calm and central, runs the team", False),
     ("ceo-agent", "CEO Agent — Executive intelligence and orchestration.", False),
     ("cfo-agent", "CFO Agent — Financial stewardship, FP&A, treasury, controls.", False),
     ("clo-agent", "CLO Agent — Legal risk steward, contracts, compliance, IP.", False),
     ("cmo-agent", "CMO Agent — Market and customer steward, brand, demand.", False),
     ("cto-agent", "CTO Agent — Repos and builds.", False),
     ("echo", "A test bot", False),
-    ("orion", "ORION — Chief Revenue Officer. Warm, numbers-first", False),
-    ("xcontentbot", "Generates X.com posts and threads with brand voice", False),
+    ("sales-bot", "Sales Bot — Chief Revenue Officer. Warm, numbers-first", False),
+    ("social-poster", "Writes social posts and threads in a brand voice", False),
 ]
 
 
@@ -140,31 +140,31 @@ class TestMatchExisting(SeatProfileBase):
     def setUp(self):
         super().setUp()
         self.fake.profiles.list_profiles = lambda **kw: [
-            types.SimpleNamespace(name=n, description=d, is_default=dflt) for n, d, dflt in OWNER_PROFILES]
-        self.fake.existing.update(n for n, _d, _x in OWNER_PROFILES)
+            types.SimpleNamespace(name=n, description=d, is_default=dflt) for n, d, dflt in SAMPLE_PROFILES]
+        self.fake.existing.update(n for n, _d, _x in SAMPLE_PROFILES)
 
     def test_owner_profiles_map_to_seats(self):
         want = {"CEO": "ceo-agent", "CFO": "cfo-agent", "CTO": "cto-agent", "CMO": "cmo-agent",
-                "CLO": "clo-agent", "Chief of Staff": "axiom---chief-of-staff", "CRO": "orion"}
+                "CLO": "clo-agent", "Chief of Staff": "ops-helper---chief-of-staff", "CRO": "sales-bot"}
         for seat, name in want.items():
-            self.assertEqual(seat_profiles.match_existing(seat, OWNER_PROFILES), name, seat)
-        self.assertIsNone(seat_profiles.match_existing("COO", OWNER_PROFILES))
+            self.assertEqual(seat_profiles.match_existing(seat, SAMPLE_PROFILES), name, seat)
+        self.assertIsNone(seat_profiles.match_existing("COO", SAMPLE_PROFILES))
 
     def test_setup_links_existing_agents_and_creates_nothing(self):
         results = {r["seat"]: r for r in seat_profiles.provision_all()}
         self.assertEqual(self.fake.created, [], "existing agents must be linked, not duplicated")
         self.assertEqual(results["CFO"]["profile"], "cfo-agent")
-        self.assertEqual(results["CRO"]["profile"], "orion")
+        self.assertEqual(results["CRO"]["profile"], "sales-bot")
         self.assertEqual(results["COO"]["outcome"], "bound_main_agent")
         self.assertEqual(results["COO"]["profile"], "default")
         self.assertEqual(len(seat_profiles.load()), len(orchestration.SEATS))
 
     def test_a_profile_is_never_linked_to_two_seats(self):
-        self.assertIsNone(seat_profiles.match_existing("CFO", OWNER_PROFILES, taken={"cfo-agent"}))
+        self.assertIsNone(seat_profiles.match_existing("CFO", SAMPLE_PROFILES, taken={"cfo-agent"}))
 
     def test_status_shows_the_match_before_setup(self):
         rows = {r["seat"]: r for r in seat_profiles.status()}
-        self.assertEqual(rows["CRO"]["suggested"], "orion")
+        self.assertEqual(rows["CRO"]["suggested"], "sales-bot")
         self.assertTrue(rows["CRO"]["matches_existing"])
         self.assertFalse(rows["CRO"]["bound"])
 
@@ -246,10 +246,10 @@ class TestCeoSetupCommand(SeatProfileBase):
         sp = sys.modules.get("ceo_pack_seat_setup_test.seat_profiles") or seat_profiles
         sp._hermes = lambda: (self.fake.provision, self.fake.profiles)
         out = ctx.commands["ceo"]["fn"]("setup seats")
-        self.assertIn("one profile per seat", out)
-        self.assertIn("Last step", out)
-        self.assertIn("plugins install", out)
-        self.assertIn("PowerShell", out)
+        self.assertIn("every job has its own agent", out)
+        self.assertIn("still need CEO Pack", out)
+        self.assertIn("Yes, set them up", out)
+        self.assertNotIn("PowerShell", out)
 
 
 class TestOrgChartStatic(unittest.TestCase):
@@ -259,8 +259,11 @@ class TestOrgChartStatic(unittest.TestCase):
         self.assertIn("Use all-in-one", js)
         self.assertIn('"/seats/" + encodeURIComponent(seat) + "/profile"', js)
         self.assertNotIn("has no profile yet", js)
-        self.assertIn('"/api/dashboard/plugins?profile="', js)   # per-seat install check
-        self.assertIn("CEO Pack never installs itself into other profiles", js)
+        self.assertIn("function SeatSetupCard", js)            # ask first, then install
+        self.assertIn('"Yes, set them up"', js)
+        self.assertIn('postJSON("/seats/install"', js)
+        self.assertIn('"Add anyway"', js)                      # safety-check findings need a yes
+        self.assertIn('"aria-label": "Close"', js)             # the card can be closed
 
 
 if __name__ == "__main__":

@@ -1150,3 +1150,43 @@
 .ceo-seat-install-mark { display: inline-block; width: 1.2em; text-align: center; font-weight: 700; }
 .ceo-shell-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
 .ceo-install-cmd { white-space: pre-wrap; word-break: break-all; margin: 0; }
+
+/* "Get your team ready" card (one profile per seat) */
+.ceo-team-card {
+  position: relative;
+  margin: 12px 0;
+  padding: 18px 20px 16px;
+  border: 1px solid var(--color-border, rgba(127,127,127,.25));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--color-card, transparent) 92%, var(--color-primary, #6b8afd) 8%);
+  box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 8px 24px rgba(0,0,0,.06);
+}
+.ceo-team-card h3 { margin: 0 32px 6px 0; font-size: 1.05rem; font-weight: 600; }
+.ceo-team-card p { margin: 0 0 12px; line-height: 1.5; color: var(--color-muted-foreground, inherit); }
+.ceo-team-close {
+  position: absolute; top: 10px; right: 10px;
+  width: 28px; height: 28px; border-radius: 50%;
+  border: 0; background: transparent; cursor: pointer;
+  font-size: 18px; line-height: 28px; color: var(--color-muted-foreground, inherit);
+}
+.ceo-team-close:hover { background: color-mix(in srgb, var(--color-foreground, #000) 8%, transparent); }
+.ceo-team-list { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.ceo-team-item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px;
+  background: color-mix(in srgb, var(--color-foreground, #000) 4%, transparent); }
+.ceo-team-mark { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center;
+  justify-content: center; font-size: 12px; font-weight: 700; flex: none;
+  background: color-mix(in srgb, var(--color-foreground, #000) 10%, transparent); }
+.ceo-team-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.ceo-team-state { font-size: .8rem; color: var(--color-muted-foreground, inherit); }
+.ceo-team-done .ceo-team-mark { background: var(--ui-green, #2e9d5b); color: #fff; }
+.ceo-team-working .ceo-team-mark { animation: ceo-team-spin 1s linear infinite; }
+.ceo-team-needs_ok .ceo-team-mark { background: var(--ui-yellow, #d9a400); color: #000; }
+.ceo-team-failed .ceo-team-mark { background: var(--ui-red, #d9534f); color: #fff; }
+@keyframes ceo-team-spin { to { transform: rotate(360deg); } }
+.ceo-team-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.ceo-team-primary { background: var(--color-primary, #4f6bed) !important; color: var(--color-primary-foreground, #fff) !important; }
+.ceo-team-ask { padding: 12px; border-radius: 10px; margin-bottom: 12px;
+  background: color-mix(in srgb, var(--ui-yellow, #d9a400) 12%, transparent); }
+.ceo-team-ask details { margin: 0 0 10px; font-size: .85rem; }
+.ceo-team-diy { margin-top: 10px; font-size: .85rem; }

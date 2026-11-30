@@ -111,10 +111,10 @@ class TestRegistryCarryOver(unittest.TestCase):
 
 class TestSeatInstallCommands(OrgBase):
     def test_commands_cover_each_seat_profile_on_both_shells(self):
-        cmds = seat_profiles.install_commands(["cfo-agent", "orion"], source="https://example.com/ceo-pack.git")
+        cmds = seat_profiles.install_commands(["cfo-agent", "sales-bot"], source="https://example.com/ceo-pack.git")
         for shell in ("powershell", "bash"):
             self.assertIn("cfo-agent", cmds[shell])
-            self.assertIn("orion", cmds[shell])
+            self.assertIn("sales-bot", cmds[shell])
             self.assertIn("plugins install https://example.com/ceo-pack.git --enable", cmds[shell])
             self.assertIn("plugins.entries.ceo-pack.allow_gateway_injection true", cmds[shell])
         self.assertIn("foreach ($p in", cmds["powershell"])
@@ -154,7 +154,7 @@ class PluginBase(OrgBase):
         self.sp = importlib.import_module(self.pkg.__name__ + ".seat_profiles")
         self.org = importlib.import_module(self.pkg.__name__ + ".org_state")
         self.calls = []
-        profiles = [("default", "", True), ("cfo-agent", "CFO Agent", False), ("orion", "ORION — Chief Revenue Officer", False),
+        profiles = [("default", "", True), ("cfo-agent", "CFO Agent", False), ("sales-bot", "Sales Bot — Chief Revenue Officer", False),
                     ("helper", "General helper", False)]
         created = []
 
@@ -186,7 +186,7 @@ class TestSetupFlow(PluginBase):
 
     def test_all_in_one_creates_and_installs_nothing(self):
         out = self.cmd("ceo", "setup single")
-        self.assertIn("All-in-one", out)
+        self.assertIn("One agent will do every job", out)
         self.assertEqual(self.org.load()["mode"], "single")
         self.assertEqual(self.created, [])
         self.assertEqual(self.calls, [])
@@ -196,13 +196,13 @@ class TestSetupFlow(PluginBase):
 
         def ask(question, choices):
             asked.append(question)
-            if question.startswith("How should"):
+            if question.startswith("How do you want"):
                 return "single"
             return None
         self.ctx.ask_choice = ask
         self.pkg._PLUGIN_CTX = self.ctx
         out = self.cmd("ceo", "setup")
-        self.assertIn("All-in-one", out)
+        self.assertIn("One agent will do every job", out)
         self.assertTrue(asked)
 
     def test_seats_links_named_and_matched_agents_asks_for_the_rest(self):
@@ -219,12 +219,13 @@ class TestSetupFlow(PluginBase):
         saved = self.sp.load()
         self.assertEqual(saved["CLO"], "helper2")          # named by the owner
         self.assertEqual(saved["CFO"], "cfo-agent")       # matched by name
-        self.assertEqual(saved["CRO"], "orion")           # matched by description
+        self.assertEqual(saved["CRO"], "sales-bot")           # matched by description
         self.assertEqual(saved["CTO"], "helper")          # owner picked when asked
         self.assertTrue(any("CTO" in q for q in questions))
         self.assertNotIn("CFO", " ".join(questions))      # clear matches are not asked
-        self.assertIn("one profile per seat", out)
-        self.assertIn("hermes -p $p plugins install", out)   # the owner's last step, not done for them
+        self.assertIn("every job has its own agent", out)
+        self.assertIn("Yes, set them up", out)        # points to the permission card
+        self.assertNotIn("plugins install", out)      # no terminal commands in chat
         self.assertNotIn("'default'", out)
         self.assertTrue(self.org.load()["ceo_on"])
 

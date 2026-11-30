@@ -70,6 +70,9 @@ commands for the owner to run once); `mode` is `single`,
 only (`single` creates/installs nothing). `POST /org/on` `{on: bool}` — the
 org-wide CEO switch, same as `/ceo on|off`. 400 on bad input.
 
+`GET /seats/install` — `{profiles, installed: {profile: true|false|null}, busy, jobs: {profile: {state, message, findings}}}`. States: `waiting`, `working`, `done`, `needs_ok` (Hermes' safety check flagged something; `findings` says what), `failed`.
+`POST /seats/install` `{profiles?: [..], accept_caution?: bool}` — the owner said yes: queue Hermes' own installer for those seat profiles (default: every seat profile without CEO Pack), one at a time in the background. Seats mode only (409 otherwise). `accept_caution: true` is sent only from the "Add anyway" button after a caution verdict; a dangerous verdict is never forced. The main agent's profile is never touched.
+
 ## Seat agents (v0.6.x)
 
 `GET /seats/profiles` — per seat: `{seat, profile, suggested, exists, bound}`.

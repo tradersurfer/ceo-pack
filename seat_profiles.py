@@ -211,7 +211,7 @@ def match_existing(seat: str, profiles: list, taken=()) -> Optional[str]:
     """The user's existing profile for *seat*, if one is clearly it.
 
     Name first (``cfo``, ``cfo-agent``, ``agent-cfo``), then a description
-    that names the seat ("CFO Agent — ...", "ORION — Chief Revenue
+    that names the seat ("CFO Agent — ...", "Sales Bot — Chief Revenue
     Officer"). The main agent and profiles already bound to another seat
     are never matched.
     """

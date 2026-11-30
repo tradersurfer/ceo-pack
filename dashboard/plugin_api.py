@@ -79,6 +79,7 @@ try:
         import tasks as _tasks
         import seat_profiles as _seats
         import org_state as _org
+        import seat_install as _install
     finally:
         sys.path.remove(str(_PLUGIN_ROOT))
 except Exception:
@@ -87,6 +88,7 @@ except Exception:
     _tasks = None  # type: ignore[assignment]
     _seats = None  # type: ignore[assignment]
     _org = None  # type: ignore[assignment]
+    _install = None  # type: ignore[assignment]
 
 router = APIRouter()
 
@@ -729,6 +731,41 @@ def org_on_route(body: dict):
         raise HTTPException(status_code=400, detail="on must be true or false.")
     state = _org.set_on(on)
     return {"status": "success", "mode": state["mode"], "ceo_on": state["ceo_on"]}
+
+
+@router.get("/seats/install")
+def seat_install_status_route():
+    """Which seat profiles have CEO Pack, and how a running setup is going."""
+    if _seats is None or _install is None:
+        raise HTTPException(status_code=503, detail="setup unavailable")
+    profiles = _seats.seat_install_profiles()
+    return {"status": "success", "profiles": profiles,
+            "installed": _install.check_installed(profiles), **_install.status()}
+
+
+@router.post("/seats/install")
+def seat_install_start_route(body: Optional[dict] = None):
+    """Owner said yes: add CEO Pack to the seat profiles, in the background.
+
+    Body: ``{"profiles": [...]?, "accept_caution": bool?}``. ``profiles``
+    defaults to every seat profile that doesn't have it yet. ``accept_caution``
+    is the owner's "install anyway" after Hermes' safety check flagged
+    something; it is only ever sent from that explicit button.
+    """
+    if _seats is None or _install is None or _org is None:
+        raise HTTPException(status_code=503, detail="setup unavailable")
+    if _org.load()["mode"] != "seats":
+        raise HTTPException(status_code=409, detail="This is only for 'One profile per seat'.")
+    body = body if isinstance(body, dict) else {}
+    known = set(_seats.seat_install_profiles())
+    wanted = body.get("profiles")
+    if isinstance(wanted, list) and wanted:
+        profiles = [p for p in wanted if isinstance(p, str) and p in known]
+    else:
+        have = _install.check_installed(sorted(known))
+        profiles = [p for p in sorted(known) if have.get(p) is not True]
+    accept = body.get("accept_caution") is True
+    return {"status": "success", "started": profiles, **_install.start(profiles, accept_caution=accept)}
 
 
 @router.get("/seats/profiles")

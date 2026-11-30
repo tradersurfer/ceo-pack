@@ -226,12 +226,11 @@ def _seats_mod():
 
 
 _SETUP_HELP = (
-    "CEO setup: pick how CEO Pack runs your C-suite.\n"
-    "- /ceo setup single — All-in-one: one agent plays every seat. Nothing new is created.\n"
-    "- /ceo setup seats — One profile per seat: each seat becomes its own bot with its own "
-    "memory, model, skills and chats. Links your existing agent profiles first, creates the rest, "
-    "and installs CEO Pack in each.\n"
-    "You can name seats yourself, e.g. /ceo setup seats CRO=orion CFO=cfo-agent."
+    "How do you want your team to work?\n"
+    "- /ceo setup single — One agent does every job. Simple, nothing new gets made.\n"
+    "- /ceo setup seats — Every job gets its own agent, with its own memory and chats. "
+    "We use agents you already have first and only make new ones for empty seats.\n"
+    "Want to pick who sits where? Example: /ceo setup seats CRO=sales-bot CFO=cfo-agent"
 )
 
 
@@ -263,12 +262,12 @@ def _ceo_setup(args=""):
     if mode is None:
         mode = org.load()["mode"]
     if mode is None:
-        picked = _ask("How should CEO Pack run your C-suite?", [
+        picked = _ask("How do you want your team to work?", [
             {"value": "single", "label": org.MODE_LABELS["single"],
-             "description": "No new profiles. Seats are roles the main agent plays."},
+             "description": "One agent does every job. Nothing new gets made."},
             {"value": "seats", "label": org.MODE_LABELS["seats"],
-             "description": "Each seat gets its own bot profile (memory, model, skills, chats). "
-                            "Links your existing agents first."},
+             "description": "Every job gets its own agent with its own memory and chats. "
+                            "Uses the agents you already have first."},
         ])
         mode = picked if picked in org.MODES else None
     if mode is None:
@@ -276,8 +275,8 @@ def _ceo_setup(args=""):
     if mode == "single":
         org.set_mode("single")
         org.set_on(True)
-        return ("CEO setup: All-in-one. One agent plays every seat; no profiles were created. "
-                "CEO Pack is on. Switch any time with /ceo setup seats.")
+        return ("Done. One agent will do every job on your team. Nothing new was made. "
+                "Change your mind any time with /ceo setup seats.")
 
     org.set_mode("seats")
     orch = sp._orch()
@@ -316,21 +315,18 @@ def _ceo_setup(args=""):
                 notes.append("%s → %s (%s)" % (seat, r.get("profile"), r.get("outcome", "").replace("_", " ")))
     org.set_on(True)
     need = sp.seat_install_profiles()
-    parts = ["CEO setup: one profile per seat."]
+    parts = ["Your team is set: every job has its own agent."]
     if notes:
-        parts.append("Seats: " + "; ".join(notes) + ".")
+        parts.append("Who sits where: " + "; ".join(notes) + ".")
     if failed:
-        parts.append("Needs attention: " + "; ".join(failed) + ".")
+        parts.append("These need a look: " + "; ".join(failed) + ".")
     if need:
-        cmds = sp.install_commands(need)
         parts.append(
-            "Last step — each seat profile needs its own copy of CEO Pack. Run this once in a terminal "
-            "(Hermes asks you to confirm each install):\n"
-            "PowerShell:\n" + cmds["powershell"] + "\n"
-            "macOS/Linux:\n" + cmds["bash"] + "\n"
-            "The CEO Pack dashboard shows a check next to each seat once it's in.")
+            "One last thing: %s still need CEO Pack. Open CEO Pack in your Hermes dashboard and tap "
+            "\"Yes, set them up\". We'll add it for you in the background." % (
+                "1 of your agents" if len(need) == 1 else "%d of your agents" % len(need)))
     elif not failed:
-        parts.append("Each seat now answers as itself, and /ceo on|off works across all of them.")
+        parts.append("Each agent now answers as itself, and /ceo on or /ceo off switches the whole team at once.")
     return " ".join(parts)
 
 

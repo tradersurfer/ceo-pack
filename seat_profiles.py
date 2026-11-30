@@ -19,9 +19,6 @@ names only, never keys.
 import json
 import logging
 import re
-import shutil
-import subprocess
-import sys
 from pathlib import Path
 from typing import Optional
 
@@ -308,101 +305,72 @@ def provision(seat: str, display_name: str = "", business_name: str = "",
             "warnings": list(getattr(result, "warnings", []) or [])[:5]}
 
 
-def provision_all(business_name: str = "", db_path: Optional[str] = None, install: bool = True) -> list:
-    results = []
-    for seat in _orch().SEATS:
-        r = provision(seat, business_name=business_name, db_path=db_path)
-        if install and r.get("outcome") != "error" and r.get("profile"):
-            r["install"] = install_into(r["profile"])
-        results.append(r)
-    return results
+def provision_all(business_name: str = "", db_path: Optional[str] = None) -> list:
+    return [provision(seat, business_name=business_name, db_path=db_path) for seat in _orch().SEATS]
 
 
-# --- Installing CEO Pack into a seat profile -------------------------------
+# --- CEO Pack in each seat profile ----------------------------------------
 # Each Hermes profile keeps its own plugins, so a seat's own bot only gets
 # CEO Pack (its /ceo commands, tools and approval gate) if CEO Pack is
-# installed and enabled in that profile too. This uses Hermes' own CLI
-# (``hermes -p <profile> plugins install <source> --enable``) from the same
-# source the owner installed from, so it works the same on Windows, macOS
-# and Linux and never edits another profile's files by hand.
+# installed and enabled in that profile too.
+#
+# CEO Pack does NOT install itself into other profiles. A public plugin that
+# shells out to install code elsewhere would trip Hermes' install security
+# scan (whose "install anyway?" prompt needs a person at a terminal), behave
+# differently per OS, and sidestep the owner's own consent. Instead setup
+# hands the owner Hermes' own command for each seat, ready to paste, and the
+# dashboard checks each seat until it's there.
 
 PLUGIN_NAME = "ceo-pack"
-DEFAULT_SOURCE = "https://github.com/tradersurfer/ceo-pack.git#main"
-INSTALL_TIMEOUT_S = 240
-
-
-def _hermes_cmd() -> list:
-    exe = shutil.which("hermes")
-    return [exe] if exe else [sys.executable, "-m", "hermes_cli.main"]
+DEFAULT_SOURCE = "https://github.com/tradersurfer/ceo-pack.git"
 
 
 def install_source() -> str:
-    """Where this CEO Pack came from: its git remote and branch, else the
-    public repo's main branch."""
+    """Where this CEO Pack came from: its git remote (and branch, if not
+    main), read from the .git files — no subprocess. Falls back to the
+    public repo."""
     here = Path(__file__).resolve().parent
+    git = here / ".git"
     try:
-        url = subprocess.run(["git", "-C", str(here), "remote", "get-url", "origin"],
-                             capture_output=True, text=True, timeout=15).stdout.strip()
-        ref = subprocess.run(["git", "-C", str(here), "rev-parse", "--abbrev-ref", "HEAD"],
-                             capture_output=True, text=True, timeout=15).stdout.strip()
+        if git.is_file():  # worktree / submodule pointer: "gitdir: <path>"
+            line = git.read_text(encoding="utf-8").strip()
+            if line.startswith("gitdir:"):
+                git = (here / line.split(":", 1)[1].strip()).resolve()
+        cfg = (git / "config").read_text(encoding="utf-8")
+        m = re.search(r'\[remote "origin"\][^\[]*?url\s*=\s*(\S+)', cfg, re.S)
+        url = m.group(1).strip() if m else ""
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+        branch = head.split("refs/heads/", 1)[1] if "refs/heads/" in head else ""
+        # Never show credentials a remote URL may carry (https://user:token@host/...).
+        url = re.sub(r"^(https://)[^@/]+@", r"\1", url)
         if url.startswith(("https://", "git@")):
-            return url + ("#" + ref if ref and ref != "HEAD" else "")
-    except Exception:
+            return url + ("#" + branch if branch and branch != "main" else "")
+    except (OSError, ValueError, IndexError):
         pass
     return DEFAULT_SOURCE
 
 
-def _profile_has_plugin(profile: str) -> Optional[bool]:
-    host = _hermes()
-    if host is None:
-        return None
-    try:
-        d = Path(host[1].get_profile_dir(profile)) / "plugins"
-    except Exception:
-        return None
-    if not d.is_dir():
-        return False
-    for child in d.iterdir():
-        if child.is_dir() and (child / "plugin.yaml").is_file():
-            try:
-                if re.search(r"^name:\s*ceo-pack\s*$", (child / "plugin.yaml").read_text(encoding="utf-8"), re.M):
-                    return True
-            except OSError:
-                continue
-    return False
+def seat_install_profiles(db_path: Optional[str] = None) -> list:
+    """Linked seat profiles that need their own CEO Pack (the main agent
+    already has it)."""
+    return sorted({p for p in load(db_path).values() if p and p != MAIN_AGENT_PROFILE})
 
 
-def _run(args: list) -> tuple:
-    try:
-        proc = subprocess.run(_hermes_cmd() + args, capture_output=True, text=True,
-                              timeout=INSTALL_TIMEOUT_S, stdin=subprocess.DEVNULL)
-    except Exception as exc:  # noqa: BLE001 -- reported, never raised
-        return False, str(exc)[:300] or exc.__class__.__name__
-    tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-1:] or [""]
-    return proc.returncode == 0, tail[0][:300]
-
-
-def install_into(profile: str) -> dict:
-    """Install and enable CEO Pack in *profile*. Never raises.
-
-    The main agent (``default``) already runs CEO Pack, so it is skipped.
-    Outcomes: ``skipped_main``, ``installed``, ``enabled`` (already there,
-    now enabled), or ``error`` with the last line Hermes printed.
-    """
-    if not profile or profile == MAIN_AGENT_PROFILE:
-        return {"profile": profile, "outcome": "skipped_main"}
-    has = _profile_has_plugin(profile)
-    if has:
-        ok, msg = _run(["-p", profile, "plugins", "enable", PLUGIN_NAME])
-        outcome = "enabled" if ok else "error"
-    else:
-        ok, msg = _run(["-p", profile, "plugins", "install", install_source(), "--enable"])
-        outcome = "installed" if ok else "error"
-    if ok:
-        # Slash commands start real replies only with this per-profile flag.
-        _run(["-p", profile, "config", "set",
-              "plugins.entries.%s.allow_gateway_injection" % PLUGIN_NAME, "true"])
-    result = {"profile": profile, "outcome": outcome}
-    if not ok:
-        result["error"] = msg or "hermes plugins install failed"
-    return result
+def install_commands(profiles: list, source: Optional[str] = None) -> dict:
+    """Hermes' own commands to put CEO Pack in each seat profile, for
+    PowerShell and for bash/zsh. Each installs + enables CEO Pack and turns
+    on slash-command replies (allow_gateway_injection) for that profile."""
+    src = source or install_source()
+    key = "plugins.entries.%s.allow_gateway_injection" % PLUGIN_NAME
+    if not profiles:
+        return {"powershell": "", "bash": "", "source": src}
+    names = ", ".join("'%s'" % p for p in profiles)
+    ps = ("foreach ($p in @(%s)) {\n"
+          "  hermes -p $p plugins install %s --enable\n"
+          "  hermes -p $p config set %s true\n"
+          "}") % (names, src, key)
+    sh = ("for p in %s; do\n"
+          "  hermes -p \"$p\" plugins install %s --enable\n"
+          "  hermes -p \"$p\" config set %s true\n"
+          "done") % (" ".join(profiles), src, key)
+    return {"powershell": ps, "bash": sh, "source": src}

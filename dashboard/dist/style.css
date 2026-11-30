@@ -1142,3 +1142,11 @@
 .ceo-setup-option .ceo-note { margin: 0; flex: 1; }
 .ceo-linklike { background: none; border: 0; padding: 0; color: var(--color-primary, inherit); text-decoration: underline; cursor: pointer; font: inherit; }
 .ceo-org-off { opacity: 0.75; }
+
+/* CEO Pack in each seat profile: ticks + ready-to-paste Hermes commands. */
+.ceo-seat-installs { flex-direction: column; align-items: stretch; }
+.ceo-seat-installs h3 { margin: 0; }
+.ceo-seat-install-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 4px 12px; }
+.ceo-seat-install-mark { display: inline-block; width: 1.2em; text-align: center; font-weight: 700; }
+.ceo-shell-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.ceo-install-cmd { white-space: pre-wrap; word-break: break-all; margin: 0; }

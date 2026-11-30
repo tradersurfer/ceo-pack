@@ -1655,6 +1655,10 @@ function createCeoChatWire(deps) {
     var selectedSeat = _ss[0], setSelectedSeat = _ss[1];
     var _sset = useState({ current: null, errors: [] });
     var seatSetup = _sset[0], setSeatSetup = _sset[1];
+    var _sins = useState({});
+    var seatInstalls = _sins[0], setSeatInstalls = _sins[1];
+    var _shell = useState(/win/i.test((navigator.platform || "") + (navigator.userAgent || "")) ? "powershell" : "bash");
+    var shell = _shell[0], setShell = _shell[1];
     var _st = useState(null);
     var selectedTaskId = _st[0], setSelectedTaskId = _st[1];
     var _sd = useState(null);
@@ -1760,6 +1764,10 @@ function createCeoChatWire(deps) {
     var summary = (data && data.summary) || null;
     var roster = (data && data.roster) || null;
     var org = (data && data.org) || null;
+    var seatProfileKey = org && org.seat_profiles ? org.seat_profiles.join(",") : "";
+    useEffect(function () {
+      if (seatProfileKey) checkSeatInstalls(seatProfileKey.split(","));
+    }, [seatProfileKey]);
     var tasks = ((data && data.tasks) || {}).tasks || [];
     var activity = (data && data.activity) || null;
     var approvals = (data && data.approvals) || null;
@@ -1805,6 +1813,22 @@ function createCeoChatWire(deps) {
     // Seat agents: one Hermes profile per seat, created through Hermes' own
     // profile tools (POST /seats/{seat}/profile), one seat at a time so the
     // banner can show which one is in progress.
+    // CEO Pack in each seat profile: the owner installs it with Hermes' own
+    // command (GET /org gives it); this checks each profile through Hermes'
+    // profile-scoped plugin list and shows a tick when it's there.
+    function checkSeatInstalls(profiles) {
+      if (!profiles || !profiles.length || !SDK.fetchJSON) return;
+      profiles.forEach(function (p) {
+        SDK.fetchJSON("/api/dashboard/plugins?profile=" + encodeURIComponent(p)).then(function (r) {
+          var list = Array.isArray(r) ? r : ((r && r.plugins) || []);
+          var has = list.some(function (x) { return x && x.name === "ceo-pack"; });
+          setSeatInstalls(function (cur) { var n = Object.assign({}, cur); n[p] = has; return n; });
+        }, function () {
+          setSeatInstalls(function (cur) { var n = Object.assign({}, cur); n[p] = null; return n; });
+        });
+      });
+    }
+
     function createSeatAgents(seatList) {
       if (seatSetup.current || !seatList.length) return;
       var queue = seatList.slice();
@@ -1813,9 +1837,7 @@ function createCeoChatWire(deps) {
         var seat = queue.shift();
         if (!seat) { setSeatSetup({ current: null, errors: errs }); load(); return; }
         setSeatSetup({ current: seat, errors: errs.slice() });
-        postJSON("/seats/" + encodeURIComponent(seat) + "/profile", {}).then(function (res) {
-          var inst = res && res.install;
-          if (inst && inst.outcome === "error") errs.push("CEO Pack in " + (inst.profile || seat) + " (" + (inst.error || "install failed") + ")");
+        postJSON("/seats/" + encodeURIComponent(seat) + "/profile", {}).then(function () {
           load();
           next();
         }, function (err) {
@@ -1927,7 +1949,7 @@ function createCeoChatWire(deps) {
         mode === "seats" && (unboundSeats.length || seatSetup.current || seatSetup.errors.length)
           ? h("div", { className: "ceo-setup-banner", role: "status" },
               seatSetup.current
-                ? h("span", null, "Setting up " + seatSetup.current + " (linking its profile and installing CEO Pack)…")
+                ? h("span", null, "Setting up " + seatSetup.current + " (linking its profile)…")
                 : unboundSeats.length
                   ? h("span", null, unboundSeats.length + " of " + allSeats.length + " seats still need a profile. ")
                   : null,
@@ -1946,6 +1968,39 @@ function createCeoChatWire(deps) {
                 title: "Re-link seat profiles and install or enable CEO Pack in each one",
                 onClick: function () { createSeatAgents(allSeats); },
               }, "Re-run seat setup"))
+          : null,
+        mode === "seats" && org && org.seat_profiles && org.seat_profiles.length
+          ? (function () {
+              var profs = org.seat_profiles;
+              var missing = profs.filter(function (p) { return seatInstalls[p] !== true; });
+              var cmds = missing.length ? {
+                powershell: "foreach ($p in @(" + missing.map(function (p) { return "'" + p + "'"; }).join(", ") + ")) {\n  hermes -p $p plugins install " + org.install.source + " --enable\n  hermes -p $p config set plugins.entries.ceo-pack.allow_gateway_injection true\n}",
+                bash: "for p in " + missing.join(" ") + "; do\n  hermes -p \"$p\" plugins install " + org.install.source + " --enable\n  hermes -p \"$p\" config set plugins.entries.ceo-pack.allow_gateway_injection true\ndone",
+              } : null;
+              return h("div", { className: "ceo-setup-banner ceo-seat-installs", role: "region", "aria-label": "CEO Pack in each seat profile" },
+                h("h3", null, "CEO Pack in each seat"),
+                h("ul", { className: "ceo-seat-install-list" },
+                  profs.map(function (p) {
+                    var st = seatInstalls[p];
+                    return h("li", { key: p },
+                      h("span", { className: "ceo-seat-install-mark" }, st === true ? "✓" : st === false ? "○" : "?"),
+                      " " + p + (st === true ? " — installed" : st === false ? " — not yet" : " — checking…"));
+                  })),
+                cmds
+                  ? h("div", null,
+                      h("p", { className: "ceo-note" },
+                        "Each seat profile needs its own copy of CEO Pack. Run this once in a terminal; Hermes asks you to confirm each install. ",
+                        "CEO Pack never installs itself into other profiles."),
+                      h("div", { className: "ceo-shell-tabs" },
+                        h(Button, { className: shell === "powershell" ? "ceo-tab-active" : "", onClick: function () { setShell("powershell"); } }, "Windows (PowerShell)"),
+                        h(Button, { className: shell === "bash" ? "ceo-tab-active" : "", onClick: function () { setShell("bash"); } }, "macOS / Linux")),
+                      h("pre", { className: "ceo-chat-code ceo-install-cmd" }, cmds[shell]),
+                      h("div", { className: "ceo-shell-tabs" },
+                        h(Button, { onClick: function () { try { navigator.clipboard.writeText(cmds[shell]); } catch (_e) {} } }, "Copy"),
+                        h(Button, { onClick: function () { checkSeatInstalls(profs); } }, "Check again")),
+                      h("p", { className: "ceo-note" }, "Then restart the gateway (hermes gateway restart) so each seat loads it."))
+                  : h("p", { className: "ceo-note" }, "All seat profiles have CEO Pack. /ceo on and /ceo off now reach every seat."));
+            })()
           : null,
         mode === "single"
           ? h("p", { className: "ceo-note" },

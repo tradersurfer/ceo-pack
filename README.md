@@ -47,7 +47,7 @@ On first setup (the org chart, or `/ceo setup` in any chat) you pick one of two 
 | Who answers | One agent plays every seat | Each seat is its own Hermes bot |
 | New profiles on your machine | None | Only for seats with no matching agent; your existing agent profiles are linked first |
 | Each seat's own memory, model, skills, chats | No (shared) | Yes |
-| CEO Pack installed in | The profile you installed it in | Also each seat profile, via `hermes -p <seat> plugins install … --enable` |
+| CEO Pack installed in | The profile you installed it in | Also each seat profile: setup gives you Hermes' own command to run once (`hermes -p <seat> plugins install … --enable`), and the dashboard ticks each seat when it's in |
 | Switch later | `/ceo setup seats` | `/ceo setup single` |
 
 Either way it is **one org with one registry**: every seat, in any profile and on any gateway (CLI, Desktop, Telegram, Discord…), works off the same task board in your main Hermes home. **`/ceo on` / `/ceo off` are org-wide**: off puts CEO Pack to sleep in every seat (its tools refuse, the approval gate stops watching, commands say it's off).

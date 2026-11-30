@@ -694,8 +694,15 @@ def org_route():
     if _org is None:
         raise HTTPException(status_code=503, detail="org state unavailable")
     state = _org.load()
-    return {"status": "success", "mode": state["mode"], "ceo_on": state["ceo_on"],
-            "mode_labels": dict(_org.MODE_LABELS)}
+    out = {"status": "success", "mode": state["mode"], "ceo_on": state["ceo_on"],
+           "mode_labels": dict(_org.MODE_LABELS)}
+    if _seats is not None and state["mode"] == "seats":
+        # Seat profiles that need their own CEO Pack, and Hermes' own command
+        # to do it. The page checks each profile and shows what's missing.
+        need = _seats.seat_install_profiles()
+        out["seat_profiles"] = need
+        out["install"] = _seats.install_commands(need)
+    return out
 
 
 @router.post("/org/mode")
@@ -762,9 +769,9 @@ def seat_profile_route(seat: str, body: Optional[dict] = None):
         result = _seats.provision(canon)
         if result.get("outcome") == "error":
             raise HTTPException(status_code=502, detail=result.get("error") or "profile creation failed")
-    # Each profile keeps its own plugins: install + enable CEO Pack in the
-    # seat's profile so its /ceo commands, tools and gate work there too.
-    result["install"] = _seats.install_into(result.get("profile") or "")
+    # Installing CEO Pack into the seat's profile is the owner's step, with
+    # Hermes' own command (GET /org lists it): CEO Pack never installs
+    # itself into other profiles.
     return {"status": "success", **result}
 
 

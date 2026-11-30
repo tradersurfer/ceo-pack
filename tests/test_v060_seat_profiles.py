@@ -61,16 +61,8 @@ class SeatProfileBase(unittest.TestCase):
         self.fake = FakeHermes()
         self._old_hermes = seat_profiles._hermes
         seat_profiles._hermes = lambda: (self.fake.provision, self.fake.profiles)
-        # Never shell out to a real `hermes` from tests: record instead.
-        self.cli_calls = []
-        self._old_run = seat_profiles._run
-        self._old_has = seat_profiles._profile_has_plugin
-        seat_profiles._run = lambda args: (self.cli_calls.append(args) or (True, "ok"))
-        seat_profiles._profile_has_plugin = lambda profile: False
 
     def tearDown(self):
-        seat_profiles._run = self._old_run
-        seat_profiles._profile_has_plugin = self._old_has
         seat_profiles._hermes = self._old_hermes
         orchestration.SEAT_BINDINGS.clear()
         orchestration.SEAT_BINDINGS.update(self._saved_bindings)
@@ -216,7 +208,7 @@ class TestSeatRoutes(SeatProfileBase):
     def test_create_route_creates_and_status_shows_it(self):
         out = self.api.seat_profile_route("CFO")
         self.assertEqual(out["outcome"], "created")
-        self.assertEqual(out["install"]["outcome"], "installed")
+        self.assertNotIn("install", out, "CEO Pack never installs itself into other profiles")
         rows = {r["seat"]: r for r in self.api.seat_profiles_route()["seats"]}
         self.assertTrue(rows["CFO"]["bound"])
         self.assertFalse(rows["CMO"]["bound"])
@@ -253,12 +245,11 @@ class TestCeoSetupCommand(SeatProfileBase):
         pkg.register(ctx)
         sp = sys.modules.get("ceo_pack_seat_setup_test.seat_profiles") or seat_profiles
         sp._hermes = lambda: (self.fake.provision, self.fake.profiles)
-        sp._run = lambda args: (True, "ok")
-        sp._profile_has_plugin = lambda profile: False
         out = ctx.commands["ceo"]["fn"]("setup seats")
         self.assertIn("one profile per seat", out)
-        self.assertIn("CEO Pack installed and on in", out)
-        self.assertIn("answers as itself", out)
+        self.assertIn("Last step", out)
+        self.assertIn("plugins install", out)
+        self.assertIn("PowerShell", out)
 
 
 class TestOrgChartStatic(unittest.TestCase):
@@ -268,6 +259,8 @@ class TestOrgChartStatic(unittest.TestCase):
         self.assertIn("Use all-in-one", js)
         self.assertIn('"/seats/" + encodeURIComponent(seat) + "/profile"', js)
         self.assertNotIn("has no profile yet", js)
+        self.assertIn('"/api/dashboard/plugins?profile="', js)   # per-seat install check
+        self.assertIn("CEO Pack never installs itself into other profiles", js)
 
 
 if __name__ == "__main__":

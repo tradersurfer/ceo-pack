@@ -314,22 +314,22 @@ def _ceo_setup(args=""):
                 failed.append("%s (%s)" % (seat, r.get("error", "failed")))
             else:
                 notes.append("%s → %s (%s)" % (seat, r.get("profile"), r.get("outcome", "").replace("_", " ")))
-    installs = []
-    for seat, prof in sp.load().items():
-        r = sp.install_into(prof)
-        if r["outcome"] == "error":
-            failed.append("CEO Pack in %s (%s)" % (prof, r.get("error", "install failed")))
-        elif r["outcome"] in ("installed", "enabled"):
-            installs.append(prof)
     org.set_on(True)
+    need = sp.seat_install_profiles()
     parts = ["CEO setup: one profile per seat."]
     if notes:
         parts.append("Seats: " + "; ".join(notes) + ".")
-    if installs:
-        parts.append("CEO Pack installed and on in: " + ", ".join(sorted(set(installs))) + ".")
     if failed:
         parts.append("Needs attention: " + "; ".join(failed) + ".")
-    else:
+    if need:
+        cmds = sp.install_commands(need)
+        parts.append(
+            "Last step — each seat profile needs its own copy of CEO Pack. Run this once in a terminal "
+            "(Hermes asks you to confirm each install):\n"
+            "PowerShell:\n" + cmds["powershell"] + "\n"
+            "macOS/Linux:\n" + cmds["bash"] + "\n"
+            "The CEO Pack dashboard shows a check next to each seat once it's in.")
+    elif not failed:
         parts.append("Each seat now answers as itself, and /ceo on|off works across all of them.")
     return " ".join(parts)
 

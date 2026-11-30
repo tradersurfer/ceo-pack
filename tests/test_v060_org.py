@@ -109,43 +109,40 @@ class TestRegistryCarryOver(unittest.TestCase):
                 tasks._hermes_home = orig_home
 
 
-class TestInstallInto(OrgBase):
-    def setUp(self):
-        super().setUp()
-        self.calls = []
-        self._run, self._has = seat_profiles._run, seat_profiles._profile_has_plugin
-        seat_profiles._run = lambda args: (self.calls.append(args) or (True, "ok"))
+class TestSeatInstallCommands(OrgBase):
+    def test_commands_cover_each_seat_profile_on_both_shells(self):
+        cmds = seat_profiles.install_commands(["cfo-agent", "orion"], source="https://example.com/ceo-pack.git")
+        for shell in ("powershell", "bash"):
+            self.assertIn("cfo-agent", cmds[shell])
+            self.assertIn("orion", cmds[shell])
+            self.assertIn("plugins install https://example.com/ceo-pack.git --enable", cmds[shell])
+            self.assertIn("plugins.entries.ceo-pack.allow_gateway_injection true", cmds[shell])
+        self.assertIn("foreach ($p in", cmds["powershell"])
+        self.assertIn("for p in", cmds["bash"])
 
-    def tearDown(self):
-        seat_profiles._run, seat_profiles._profile_has_plugin = self._run, self._has
-        super().tearDown()
+    def test_main_agent_is_never_listed(self):
+        seat_profiles.save({"CFO": "cfo-agent", "COO": "default"})
+        self.assertEqual(seat_profiles.seat_install_profiles(), ["cfo-agent"])
 
-    def test_main_agent_is_skipped(self):
-        self.assertEqual(seat_profiles.install_into("default")["outcome"], "skipped_main")
-        self.assertEqual(self.calls, [])
+    def test_source_url_never_carries_credentials(self):
+        with tempfile.TemporaryDirectory() as d:
+            git = Path(d) / ".git"
+            git.mkdir()
+            (git / "config").write_text('[remote "origin"]\n\turl = https://bob:ghp_SECRET@github.com/x/ceo-pack.git\n')
+            (git / "HEAD").write_text("ref: refs/heads/feature\n")
+            orig = seat_profiles.__file__
+            seat_profiles.__file__ = str(Path(d) / "seat_profiles.py")
+            try:
+                src = seat_profiles.install_source()
+            finally:
+                seat_profiles.__file__ = orig
+        self.assertEqual(src, "https://github.com/x/ceo-pack.git#feature")
+        self.assertNotIn("SECRET", src)
 
-    def test_installs_with_hermes_own_cli_into_that_profile(self):
-        seat_profiles._profile_has_plugin = lambda p: False
-        out = seat_profiles.install_into("cfo-agent")
-        self.assertEqual(out["outcome"], "installed")
-        first = self.calls[0]
-        self.assertEqual(first[:4], ["-p", "cfo-agent", "plugins", "install"])
-        self.assertIn("--enable", first)
-        self.assertIn(["-p", "cfo-agent", "config", "set",
-                       "plugins.entries.ceo-pack.allow_gateway_injection", "true"], self.calls)
-
-    def test_already_installed_is_just_enabled(self):
-        seat_profiles._profile_has_plugin = lambda p: True
-        out = seat_profiles.install_into("orion")
-        self.assertEqual(out["outcome"], "enabled")
-        self.assertEqual(self.calls[0], ["-p", "orion", "plugins", "enable", "ceo-pack"])
-
-    def test_failure_is_reported_with_hermes_message(self):
-        seat_profiles._profile_has_plugin = lambda p: False
-        seat_profiles._run = lambda args: (False, "network unreachable")
-        out = seat_profiles.install_into("cmo-agent")
-        self.assertEqual(out["outcome"], "error")
-        self.assertIn("network unreachable", out["error"])
+    def test_plugin_code_never_shells_out(self):
+        for name in ("seat_profiles.py", "org_state.py", "__init__.py"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            self.assertNotIn("import subprocess", text, name)
 
 
 class PluginBase(OrgBase):
@@ -157,8 +154,6 @@ class PluginBase(OrgBase):
         self.sp = importlib.import_module(self.pkg.__name__ + ".seat_profiles")
         self.org = importlib.import_module(self.pkg.__name__ + ".org_state")
         self.calls = []
-        self.sp._run = lambda args: (self.calls.append(args) or (True, "ok"))
-        self.sp._profile_has_plugin = lambda p: False
         profiles = [("default", "", True), ("cfo-agent", "CFO Agent", False), ("orion", "ORION — Chief Revenue Officer", False),
                     ("helper", "General helper", False)]
         created = []
@@ -228,10 +223,9 @@ class TestSetupFlow(PluginBase):
         self.assertEqual(saved["CTO"], "helper")          # owner picked when asked
         self.assertTrue(any("CTO" in q for q in questions))
         self.assertNotIn("CFO", " ".join(questions))      # clear matches are not asked
-        installed = {c[1] for c in self.calls if c[2:4] == ["plugins", "install"]}
-        self.assertIn("cfo-agent", installed)
-        self.assertNotIn("default", installed)
         self.assertIn("one profile per seat", out)
+        self.assertIn("hermes -p $p plugins install", out)   # the owner's last step, not done for them
+        self.assertNotIn("'default'", out)
         self.assertTrue(self.org.load()["ceo_on"])
 
 

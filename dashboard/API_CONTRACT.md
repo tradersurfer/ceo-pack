@@ -63,7 +63,9 @@ timeout; a still-contended write surfaces as 503, never a hang or a 500.
 
 ## Org setup (v0.6.x)
 
-`GET /org` — `{status, mode, ceo_on, mode_labels}`; `mode` is `single`,
+`GET /org` — `{status, mode, ceo_on, mode_labels}` (in `seats` mode also
+`seat_profiles` and `install: {powershell, bash, source}`, Hermes' own
+commands for the owner to run once); `mode` is `single`,
 `seats` or null (not chosen). `POST /org/mode` `{mode}` — records the choice
 only (`single` creates/installs nothing). `POST /org/on` `{on: bool}` — the
 org-wide CEO switch, same as `/ceo on|off`. 400 on bad input.
@@ -75,9 +77,9 @@ org-wide CEO switch, same as `/ceo on|off`. 400 on bad input.
 through Hermes' own `provision_profile` (or binds an existing profile with
 the seat's name) and binds it; body `{profile}` binds that existing profile.
 Returns `{status, seat, outcome, profile}`; `outcome` is `created`,
-`bound_existing`, `bound_main_agent`, `already_bound` or `bound`, plus
-`install: {profile, outcome}` (`installed`, `enabled`, `skipped_main`, `error`).
-409 unless the org mode is `seats`. 400 unknown seat or bad name,
+`bound_existing`, `bound_main_agent`, `already_bound` or `bound`.
+409 unless the org mode is `seats`. It never installs CEO Pack into the
+profile; see `GET /org` for the owner's command. 400 unknown seat or bad name,
 502 when Hermes refused the create (reason in `detail`).
 
 ## Chat turns into the registry (v0.6.0)

@@ -148,7 +148,7 @@ CREATE INDEX IF NOT EXISTS idx_intents_tool_hash ON tool_intents(tool_name, args
 """
 
 def _hermes_home() -> Path:
-    """Active profile's Hermes home, so each profile keeps its own registry."""
+    """Active profile's Hermes home (the registry uses org_home() instead)."""
     try:
         from hermes_constants import get_hermes_home
         return Path(get_hermes_home())
@@ -157,8 +157,30 @@ def _hermes_home() -> Path:
         return Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
 
 
+def org_home() -> Path:
+    """The org's home: the ROOT Hermes home, shared by every profile.
+
+    One org, one registry (v0.6.x): when a seat runs in its own profile
+    (one-profile-per-seat mode), its tasks must land on the same board as
+    everyone else's, so the registry follows the root home, not the active
+    profile. With no profiles in use this is the same folder as before.
+    Uses Hermes' own resolver when available (it also handles Docker and
+    custom HERMES_HOME deployments); otherwise a profile home
+    ``<root>/profiles/<name>`` maps back to ``<root>``.
+    """
+    try:
+        from hermes_constants import get_default_hermes_root
+        return Path(get_default_hermes_root())
+    except Exception:
+        pass
+    home = _hermes_home()
+    if home.parent.name == "profiles":
+        return home.parent.parent
+    return home
+
+
 def default_db_path() -> Path:
-    return _hermes_home() / "plugins" / "ceo-pack" / DB_NAME
+    return org_home() / "plugins" / "ceo-pack" / DB_NAME
 
 
 def _resolve_db_path(custom_path: Optional[str] = None) -> Path:
@@ -214,8 +236,33 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("INSERT INTO schema_version (version) VALUES (2)")
 
 
+def _carry_over_profile_registry(target: Path) -> Optional[Path]:
+    """One-time move to the org registry (v0.6.x).
+
+    Before one-org, each profile kept its own registry. If CEO Pack ran in a
+    non-root profile, its tasks live in that profile's home. When the org
+    registry doesn't exist yet and that old one does, copy it over so the
+    board isn't empty. Never overwrites an existing org registry; the old
+    file is left in place. Returns the source copied, or None.
+    """
+    try:
+        old = _hermes_home() / "plugins" / "ceo-pack" / DB_NAME
+        if target.exists() or not old.is_file() or old.resolve() == target.resolve():
+            return None
+        import shutil
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(old, target)
+        return old
+    except Exception:
+        return None
+
+
 def init_db(db_path: Optional[str] = None) -> None:
     """Initialize the task database. Idempotent."""
+    if db_path is None:
+        import os
+        if not os.environ.get("CEO_PACK_TASK_DB"):
+            _carry_over_profile_registry(default_db_path())
     with _connect(db_path) as conn:
         conn.executescript(SCHEMA)
         # Ensure exactly one schema_version row exists; the migration
@@ -939,8 +986,84 @@ def get_seat_last_activity(db_path: Optional[str] = None) -> dict:
     return {r["seat"]: r["last_activity"] for r in rows}
 
 
+CHAT_TITLE_MAX = 80
+_CHAT_PHASES = ("submit", "done")
+
+
+def _chat_title(text: str) -> str:
+    line = " ".join(str(text or "").split())
+    if not line:
+        return "Chat"
+    return line if len(line) <= CHAT_TITLE_MAX else line[:CHAT_TITLE_MAX - 1].rstrip() + "…"
+
+
+def record_chat_turn(
+    seat: str,
+    session_id: str,
+    text: str = "",
+    phase: str = "submit",
+    actor: str = "owner (chat)",
+    db_path: Optional[str] = None,
+) -> Optional[dict]:
+    """Record one chat turn with a seat in the registry. Returns the task.
+
+    One chat session is one task, keyed ``chat:<session_id>``. The first
+    message the owner sends opens it: a run is created for it, the task
+    is assigned to the seat and moves to running. Every later turn is a
+    history event on that task, which is what lights the seat's Live dot
+    (``get_seat_last_activity`` reads task history). ``phase`` is
+    ``submit`` when the owner sends a message and ``done`` when the
+    agent's reply finishes.
+
+    A finished task (completed, verified, rejected) is not reopened by
+    chat; the turn is still logged so the seat shows activity. A blocked
+    or failed task moves back to running when the owner writes again.
+    The owner closes a chat task with Mark complete, as with any task.
+    """
+    if phase not in _CHAT_PHASES:
+        raise ValueError(f"Invalid chat phase: {phase}. Valid: {_CHAT_PHASES}")
+    if not seat or not session_id:
+        raise ValueError("seat and session_id are required")
+    key = "chat:" + str(session_id)
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, status FROM tasks WHERE task_key = ? ORDER BY created_at LIMIT 1",
+            (key,),
+        ).fetchone()
+    if row is None:
+        if phase != "submit":
+            return None   # a reply with no opening message has nothing to attach to
+        title = _chat_title(text)
+        run_id = create_task_run(title, seat, db_path=db_path)
+        task_id = create_task(
+            run_id, seat, title,
+            description=str(text or ""),
+            task_key=key,
+            owner=seat,
+            metadata={"source": "chat", "chat_session_id": str(session_id)},
+            db_path=db_path,
+        )
+        move_to_assigned(task_id, actor=actor, note="Assigned to %s from chat" % seat, db_path=db_path)
+        update_task_status(task_id, "running", actor=actor, note="Owner started a chat", db_path=db_path)
+        update_task_run_status(run_id, "running", db_path=db_path)
+        return get_task(task_id, db_path=db_path)
+
+    task_id, status = row["id"], row["status"]
+    if phase == "submit" and status in ("assigned", "blocked", "failed"):
+        update_task_status(task_id, "running", actor=actor, note="Owner sent a message", db_path=db_path)
+    else:
+        note = "Owner sent a message" if phase == "submit" else "Agent replied"
+        now = datetime.now(timezone.utc).isoformat()
+        with _connect(db_path) as conn:
+            conn.execute("UPDATE tasks SET updated_at = ? WHERE id = ?", (now, task_id))
+            _log_history(conn, task_id, status, status,
+                         actor if phase == "submit" else "agent (%s)" % seat, note)
+    return get_task(task_id, db_path=db_path)
+
+
 def get_approval_history(limit: int = 50, db_path: Optional[str] = None) -> list[dict]:
-    """History events where a task moved to approved — the approval record.
+    """History events where a task moved to approved or rejected — the
+    owner's decision record.
 
     The approval center reads this; it is registry evidence, not a
     separate log the dashboard could drift from.
@@ -951,7 +1074,7 @@ def get_approval_history(limit: int = 50, db_path: Optional[str] = None) -> list
                       h.note, h.at, t.title, t.seat
                FROM task_history h
                JOIN tasks t ON t.id = h.task_id
-               WHERE h.to_status = 'approved'
+               WHERE h.to_status IN ('approved', 'rejected')
                ORDER BY h.at DESC, h.id DESC LIMIT ?""",
             (max(0, int(limit)),)
         ).fetchall()

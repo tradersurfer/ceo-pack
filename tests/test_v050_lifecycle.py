@@ -289,8 +289,7 @@ class TestOverdueDerived(LifecycleBase):
         self.assertIn("t.overdue", web)
         self.assertNotIn("isOverdue", web)
         desk = (ROOT / "desktop" / "plugin.js").read_text()
-        self.assertIn("task.overdue", desk)
-        self.assertNotIn("isOverdue", desk)
+        self.assertIn(web, desk)  # Desktop runs the same page
 
 
 class TestCostModelPrecedence(LifecycleBase):
@@ -395,11 +394,11 @@ class TestCompleteButton(LifecycleBase):
         self.assertIn("Completed, not verified", js)
 
     def test_desktop_task_card_has_mark_complete(self):
+        web = (ROOT / "dashboard" / "dist" / "index.js").read_text()
         js = (ROOT / "desktop" / "plugin.js").read_text()
-        self.assertIn("Mark complete", js)
-        self.assertIn("writes.complete", js)
-        self.assertIn("canComplete", js)
-        self.assertIn("task.status === 'running'", js)
+        self.assertIn("Mark complete", web)
+        self.assertIn('"/complete", {}));', web)
+        self.assertIn(web, js)
 
 
 if __name__ == "__main__":

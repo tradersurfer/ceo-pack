@@ -4,7 +4,7 @@ Static guardrails (spec §11) on the shipped JS + a node harness for the
 vendored NDJSON JSON-RPC client (CeoChatWire), which is extracted from
 dashboard/dist/index.js between its BEGIN/END markers and exercised with a
 mock WebSocket. No browser exists in this repo, so the 12 manual live
-checks are owed on Adrian's laptop — they are NOT claimed here.
+checks are owed on the owner's laptop — they are NOT claimed here.
 
 Fictional data only; the Python tests read source files, no registry.
 """
@@ -65,12 +65,15 @@ class ChatBinStaticGuards(unittest.TestCase):
         self.assertNotIn("override", manifest)
 
     def test_no_new_backend_routes(self):
-        """v1 = zero new backend routes (spec §9): the bin calls host
-        endpoints directly; the plugin API keeps its known routes only."""
+        """The chat itself still talks to host endpoints directly (no
+        session or websocket routes in the plugin API). The one chat route
+        is /chat/turn (v0.6.0), which only mirrors a turn into the task
+        registry so the board and Live dot see chat."""
         routes = _routes()
         for methods, path in routes:
-            self.assertNotIn("chat", path.lower(),
-                             f"chat route appeared in the plugin API: {path}")
+            if "chat" in path.lower():
+                self.assertEqual(path, "/chat/turn",
+                                 f"unexpected chat route in the plugin API: {path}")
             self.assertFalse(path.startswith("/sessions"),
                             f"session route appeared: {path}")
             self.assertFalse(path.startswith("/ws"),
@@ -82,6 +85,12 @@ class ChatBinStaticGuards(unittest.TestCase):
             "/tasks/{task_id}/reject",
             "/tasks/{task_id}/assign",
             "/tasks/{task_id}/complete",
+            "/tasks/{task_id}/start",
+            "/chat/turn",
+            "/seats/{seat}/profile",
+            "/org/mode",
+            "/org/on",
+            "/seats/install",
         })
 
     def test_build_ws_url_used_no_hand_rolled_ws_url(self):
@@ -119,7 +128,7 @@ class ChatBinStaticGuards(unittest.TestCase):
         self.assertIn("idempotency_key", src)
 
     def test_no_hidden_preamble_sent(self):
-        """Adrian's answer to question 5: no hidden CEO preamble in v1.
+        """the owner's answer to question 5: no hidden CEO preamble in v1.
         display_kind appears only as the transcript filter that SKIPS
         hidden rows — never as a send parameter."""
         src = INDEX_JS.read_text(encoding="utf-8")
@@ -149,18 +158,21 @@ class ChatBinStaticGuards(unittest.TestCase):
                       INDEX_JS.read_text(encoding="utf-8"))
 
     def test_desktop_is_linkout_only(self):
-        """Desktop v1: a link-out to Sessions, not a composer and not a
-        second chat client (ctx.rest/socket can't reach the host wire)."""
+        """v0.6.0 (Nov 30): Desktop runs the web page itself, chat bar
+        included, on the Desktop app's own gateway connection
+        (host.request / host.onEvent). No WebSocket of its own, no token."""
         src = DESKTOP_JS.read_text(encoding="utf-8")
-        self.assertIn("Open in Sessions", src)
-        self.assertIn("openExternal", src)
-        self.assertIn("/sessions", src)
-        self.assertNotIn("prompt.submit", src)
-        self.assertNotIn("buildWsUrl", src)
-        self.assertNotIn("ChatBin", src)
-        self.assertNotIn("CeoChatWire", src)
-        self.assertEqual(src.count("var(--ui-"), 0,
-                         "v2.4 rule: no --ui-* theme vars on Desktop")
+        self.assertIn("function webPage(window)", src)
+        self.assertIn("host.request(", src)
+        self.assertIn("host.onEvent('*'", src)
+        self.assertIn("createChatClient", src)
+        self.assertGreater(src.count("var(--color-"), 0,
+                           "Desktop must read the host theme color tokens")
+        self.assertIn("var(--color-primary-foreground", src,
+                      "text on the accent fill must use the paired foreground")
+        self.assertNotIn("var(--ui-bg-primary", src,
+                         "--ui-bg-primary is an accent tint, not a surface")
+        self.assertNotIn("#060b16", src, "fixed v2.4 navy background is back")
 
 
 # --- Node harness for the vendored client ---------------------------------
@@ -258,6 +270,20 @@ function makeWire(opts) {
   const [r3, r4] = await Promise.all([p3, p4]);
   check('split frame across two chunks resolves', r3 && r3.count === 0, JSON.stringify(r3));
   check('two frames in one message both resolve', r4 && r4.title === 'T', JSON.stringify(r4));
+
+  // 4b: Hermes 0.23.x framing (seen live, Nov 29): one frame per WS
+  // message, NO trailing newline. Each must resolve on its own. A frame
+  // cut mid-object still waits for the rest.
+  const p5 = t.wire.request('gateway.ping', {});
+  const p6 = t.wire.request('session.create', { source: 'ceo-pack' });
+  await sleep(5);
+  ws._msg('{"jsonrpc":"2.0","result":{},"id":"w5"}');
+  ws._msg('{"jsonrpc":"2.0","result":{"session_id":');
+  await sleep(5);
+  ws._msg('"s9"},"id":"w6"}');
+  const [r5, r6] = await Promise.all([p5, p6]);
+  check('frame with no trailing newline resolves', r5 && typeof r5 === 'object', JSON.stringify(r5));
+  check('newline-less frame split mid-object resolves once whole', r6 && r6.session_id === 's9', JSON.stringify(r6));
 
   // 5: event dispatch + seq watermark.
   ws._msg('{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s1","seq":7,"payload":{"text":"hi"}}}\n');

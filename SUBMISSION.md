@@ -53,7 +53,7 @@ Film the exact path in `demo/demo_flow.py` (runs clean locally, stdlib-only,
 fictional inputs, no network, no credentials):
 
 - 0:00–0:10 — Install the plugin by name. Ask the CEO agent for a Q4 closeout brief.
-- 0:10–0:35 — Watch it delegate: ATLAS/CFO on books and tax prep,
+- 0:10–0:35 — Watch it delegate: the CFO on books and tax prep,
   JUSTICE/CLO on entity and filings, HERMES/COO on coordination.
   Show the plan: Brief -> Route -> Plan -> Assign -> Call -> Verify -> Log.
 - 0:35–0:55 — Show one decision log with one owner and one due date per task.

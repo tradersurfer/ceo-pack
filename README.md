@@ -5,15 +5,15 @@ Your AI C-suite inside Hermes. Say what your business needs in plain words — t
 > Created by **tradersurfer93**. Community plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) by [Nous Research](https://nousresearch.com). MIT licensed.
 
 <p align="center">
-  <img src="./assets/ceo-pack-cover-v040.jpg" alt="CEO Pack cover — an AI C-suite inside Hermes" width="100%" />
+  <img src="./assets/ceo-pack-cover-v060.webp" alt="CEO Pack cover — an AI C-suite inside Hermes" width="100%" />
 </p>
 
 <p align="center">
-  <strong>v0.5.0 · Hermes 0.22.5+ · Dashboard tab + Desktop page · 22 tools · 30 slash commands</strong>
+  <strong>v0.6.0 · Hermes 0.23.0+ · Dashboard + chat bin + Desktop page · 21 tools</strong>
 </p>
 
 <p align="center">
-  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.5.0-orange" alt="Version 0.5.0" /></a>
+  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.6.0-orange" alt="Version 0.6.0" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license" /></a>
   <a href="https://github.com/NousResearch/hermes-agent"><img src="https://img.shields.io/badge/built%20for-Hermes%20Agent-yellow" alt="Built for Hermes Agent" /></a>
   <a href="https://github.com/tradersurfer/ceo-pack"><img src="https://img.shields.io/badge/tier-community-blue" alt="Community tier" /></a>
@@ -26,8 +26,8 @@ CEO Pack is not a chat wrapper. It is an orchestration layer for Hermes: you tal
 - **Session mode** — say `/ceo` once and CEO mode stays on for the whole chat. It reads your words, works out the goal, says it back in one plain sentence, then runs the flow on every business message until you say `/ceo off`. You never type `/ceo` on every message.
 - **Every answer is ELI5** — plain words a busy entrepreneur or business owner can follow. No jargon, short sentences, one idea at a time, and always what happens next.
 - **The dashboard tab** — click the CEO Pack tab (`/ceo-pack`, after Kanban) and watch the C-suite work: the org chart, a live activity feed, the task board, and the approval center. Seats active in the last 2 minutes pulse green with a LIVE label. Create, approve, reject, and assign from the UI — the same registry the chat tools use.
-- **The chat bin** — a chat panel docked beside the board on the web dashboard, so you can talk to a seat while watching its work. Pick a seat (CFO, COO, whoever) and it opens a chat in that seat's Hermes profile; a seat with no profile talks to the main agent wearing that seat's hat, and the panel says so plainly. One session per seat plus a Recent list, streamed replies, compact tool rows. A small Gate light in the panel header says whether that seat's profile has CEO Pack: Gate on means the Type 1 gate watches that chat (warn mode — it observes, it doesn't block); Gate off means no gate is watching, because CEO Pack isn't installed in that profile. Web only in v1; on Desktop the page links out to Sessions instead.
-- **The Desktop page** — a native Desktop plugin (sidebar row + `/ceo-pack` page over `ctx.rest`). No iframe, no login wall. Same numbers, same writes, same live pulse.
+- **The chat bar** — a slim bar along the bottom of the page, tied to the seat you click. Talk to any seat while you watch its work; history opens above it. Slash commands like `/ceo on` run as commands. A small **Safety** light says whether that seat's agent has CEO Pack watching its actions (warn mode — it flags risky actions, it doesn't block them yet). The bar fades when you're not using it.
+- **The Desktop page** — the same page as the web dashboard, chat bar included, running natively in Hermes Desktop (sidebar row + `/ceo-pack`). No iframe, no login wall, and it follows your Hermes theme.
 - **A persistent task registry** — every task and run lives in a local SQLite registry with UUID ids, an enforced lifecycle (proposed → approved → assigned → running → blocked/completed → verified), dependencies, and execution history. Unknown is shown as unknown — never a zero or an invented timestamp.
 - **Delegation you can configure from chat** — each seat runs on a model route or a Hermes profile route (`/ceo delegation`). The plugin never creates agents.
 - **Type 1 stops, Type 2 goes** — anything external, priced, irreversible, legal or financial, security, people, regulatory, reputation, or outside your authority stops and asks you first. Reversible, low-cost, bounded work proceeds.
@@ -35,6 +35,32 @@ CEO Pack is not a chat wrapper. It is an orchestration layer for Hermes: you tal
 - **The seats are roles, not people** — you do not need seven agents. A seat is a job title. If you made a real Hermes profile for a seat, the work goes there. If you did not, the same main agent does the work wearing that seat's hat — it thinks like a CFO for a money job and like a CLO for a legal job. The roster shows which seats are tied to a real profile and which fall back.
 
 The full list of changes per version lives in the [changelog](./CHANGELOG.md).
+
+## What's new in v0.6.0
+
+### Choose how your C-suite runs
+
+On first setup (the org chart, Settings ⚙, or `/ceo setup` in any chat) you pick one of two modes. Nothing is created, installed or changed in other profiles until you pick.
+
+| | **All-in-one** | **One profile per seat** |
+|---|---|---|
+| Who answers | One agent plays every seat | Each seat is its own Hermes bot |
+| New profiles on your machine | None | Only for seats with no matching agent; your existing agent profiles are linked first |
+| Each seat's own memory, model, skills, chats | No (shared) | Yes |
+| CEO Pack installed in | The profile you installed it in | Also each seat's own agent. Press **Get connected** on the org chart: it asks first, then adds it for you in the background with Hermes' own installer, at the same version you run |
+| Switch later | `/ceo setup seats` | `/ceo setup single` |
+
+Either way it is **one org with one registry**: every seat, in any profile and on any gateway (CLI, Desktop, Telegram, Discord…), works off the same task board in your main Hermes home. **`/ceo on` / `/ceo off` are org-wide**: off puts CEO Pack to sleep in every seat (its tools refuse, the approval gate stops watching, commands say it's off).
+
+When a seat has no clear match, `/ceo setup` asks you which agent to use. You can also name them: `/ceo setup seats CRO=sales-bot CFO=cfo-agent`.
+
+- **Chat bar** — talk to any seat from the bottom of the page while you watch the work; resume recent chats with earlier history paged in. A seat with no agent of its own falls back to the main agent wearing that seat's hat, and the bar says so in plain words. Messages you send create and update tasks on the board.
+- **A compact command center** — six live number cards up top (click one to jump to it; anything running, stuck or waiting on you glows), a slim toolbar (CEO on/off, chat, refresh, open a web page, settings), an org chart with reporting lines, and team setup folded behind one **Get connected** button. Desktop runs the exact same page.
+- **Org chart on both surfaces** — the chart renders the full recursive tree from the roster, so new departments plug in without another redesign.
+- **Task lifecycle you can trust** — a new `ceo_task_complete` tool moves running tasks to completed through the enforced transition table. Completing a task never marks it verified; verification stays a separate step.
+- **Duplicate-safe assignment** — re-assigning the same task to the same owner is a no-op. Assigning it to a different owner is a conflict, and nothing is overwritten silently.
+- **Cost mode respected** — a model choice that conflicts with the cost mode is rejected with a clear message, never swapped silently.
+- **Type 1 gate, observe-only (Stage 1)** — approved tasks that name an exact action mint a one-time ticket for that call, and the host's tool calls are classified and logged for review. **Warn mode blocks nothing yet.** Blocking waits for the security review.
 
 ## Visual tour
 
@@ -46,23 +72,23 @@ The full list of changes per version lives in the [changelog](./CHANGELOG.md).
 
 ## Requirements
 
-- Hermes Agent 0.22.5 or later (tested on 0.23.1). The dashboard tab needs the web Dashboard; the Desktop page needs the Hermes Desktop app.
+- Hermes Agent 0.23.0 or later (tested on 0.23.1). The dashboard tab needs the web Dashboard; the Desktop page needs the Hermes Desktop app.
 - No extra services, no API keys, no paid models. The plugin is stdlib-only — it never calls a model itself and never touches the network. Your Hermes model does the work; the plugin recommends a pick per job.
 
 ## Quick start
 
 ### 1. Install
 
-From the catalog (stable — serves v0.4.1 until v0.5.0 merges):
+From the Hermes catalog (it may lag behind the latest release):
 
 ```bash
 hermes plugins install ceo-pack --enable
 ```
 
-For v0.5.0 right now, install the branch:
+v0.6.0 is on `main`. Install it with:
 
 ```bash
-hermes plugins install https://github.com/tradersurfer/ceo-pack.git#v0.5.0-dev --enable
+hermes plugins install https://github.com/tradersurfer/ceo-pack.git#main --enable
 hermes gateway restart
 ```
 
@@ -139,7 +165,7 @@ Each seat runs on a model route or a Hermes profile route, configured with `/ceo
 
 ## Tools
 
-22 tools, 30 slash commands. The chat tools:
+21 tools. The chat tools:
 
 | Group | Tools |
 |---|---|
@@ -216,7 +242,7 @@ The goal comes from your words. Say what you are trying to achieve in one senten
 ## Development
 
 ```bash
-python -m unittest discover -s tests   # 317 tests
+python -m unittest discover -s tests   # 433 tests
 python demo/demo_flow.py                # demo, expect rc=0
 ```
 

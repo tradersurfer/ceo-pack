@@ -51,7 +51,7 @@ ever returned. A `POST`/`PUT`/`PATCH`/`DELETE` to any other path returns
 
 | Route | Backend | Rules |
 |---|---|---|
-| `POST /tasks` | `tasks.create_task` | Body `{run_id, seat, title, due_date?, description?, task_key?, owner?, model_route?, approval_required?, risk_flags?, parent_task_id?, metadata?}`. Missing/invalid required text → 400; unknown seat → 400; unknown `run_id` → 400 (the dashboard only offers existing runs); bad `due_date` → 400. `task_key` is idempotent per run: a repeat returns the existing task. Seat is canonicalized (`cfo` → `CFO`). |
+| `POST /tasks` | `tasks.create_task` | Body `{seat, title, run_id?, due_date?, description?, task_key?, owner?, model_route?, approval_required?, risk_flags?, parent_task_id?, metadata?}`. Missing/invalid required text → 400; unknown seat → 400; unknown `run_id` → 400; no `run_id` → a run is opened for the task (goal = title); bad `due_date` → 400. `task_key` is idempotent per run: a repeat returns the existing task. Seat is canonicalized (`cfo` → `CFO`). |
 | `POST /tasks/{id}/approve` | `tasks.approve_task` | Task must exist → 404. Must be Type 1 (`approval_required`) → 409. Must be `proposed` → 409. `approved_by` is `"owner"`; the history note records the dashboard origin. |
 | `POST /tasks/{id}/reject` | `tasks.update_task_status(…, "rejected")` | Task must exist → 404. Must be `proposed` → 409. Optional body `{note?}`. History actor `"owner (dashboard)"`. Terminal — nothing exits `rejected`. |
 | `POST /tasks/{id}/assign` | `tasks.try_assign_task` | Body `{owner, model_route?}`. Owner is required text → 400 (mirrors the chat tool, which takes any owner text; the UI offers seats). Task must exist → 404. Status must be `approved`/`proposed` → 409; a task already `assigned` to the SAME owner returns 200 unchanged (idempotent re-assign); assigned to a DIFFERENT owner → 409, owner unchanged, no overwrite. History actor `"owner (dashboard)"`. |
@@ -60,6 +60,44 @@ ever returned. A `POST`/`PUT`/`PATCH`/`DELETE` to any other path returns
 Concurrency: the agent process and the web-server process both write the
 registry now. `_connect` sets `PRAGMA journal_mode=WAL` + a 10s busy
 timeout; a still-contended write surfaces as 503, never a hang or a 500.
+
+## Org setup (v0.6.x)
+
+`GET /org` — `{status, mode, ceo_on, mode_labels}` (in `seats` mode also
+`seat_profiles` and `install: {powershell, bash, source}`, Hermes' own
+commands for the owner to run once); `mode` is `single`,
+`seats` or null (not chosen). `POST /org/mode` `{mode}` — records the choice
+only (`single` creates/installs nothing). `POST /org/on` `{on: bool}` — the
+org-wide CEO switch, same as `/ceo on|off`. 400 on bad input.
+
+`GET /seats/install` — `{profiles, installed: {profile: true|false|null}, busy, jobs: {profile: {state, message, findings}}}`. States: `waiting`, `working`, `done`, `needs_ok` (Hermes' safety check flagged something; `findings` says what), `failed`.
+`POST /seats/install` `{profiles?: [..], accept_caution?: bool}` — the owner said yes: queue Hermes' own installer for those seat profiles (default: every seat profile without CEO Pack), one at a time in the background. Seats mode only (409 otherwise). `accept_caution: true` is sent only from the "Add anyway" button after a caution verdict; a dangerous verdict is never forced. The main agent's profile is never touched.
+
+## Seat agents (v0.6.x)
+
+`GET /seats/profiles` — per seat: `{seat, profile, suggested, exists, bound}`.
+`POST /seats/{seat}/profile` — body `{}` creates the seat's Hermes profile
+through Hermes' own `provision_profile` (or binds an existing profile with
+the seat's name) and binds it; body `{profile}` binds that existing profile.
+Returns `{status, seat, outcome, profile}`; `outcome` is `created`,
+`bound_existing`, `bound_main_agent`, `already_bound` or `bound`.
+409 unless the org mode is `seats`. It never installs CEO Pack into the
+profile; see `GET /org` for the owner's command. 400 unknown seat or bad name,
+502 when Hermes refused the create (reason in `detail`).
+
+## Chat turns into the registry (v0.6.0)
+
+`POST /chat/turn` — body `{seat, session_id, text, phase}`; `phase` is
+`submit` (owner sent a message; `text` required) or `done` (the agent's
+reply finished). The first `submit` for a session opens a task for the seat
+(own run, assigned, then running, `task_key` = `chat:<session_id>`); later
+turns are history events on it, which is what the Live dot reads. Returns
+`{status, task}` (`task` is null for a `done` with no opening message).
+400 on an unknown seat, bad phase, or empty submit text. The chat itself
+still uses the host endpoints below; this route only mirrors turns.
+
+`POST /tasks` — `run_id` is optional since v0.6.0; with none, a run is
+opened for the task (goal = title).
 
 ## Chat bin (web v1) — no new plugin routes
 
@@ -191,8 +229,8 @@ with per-run `task_count` and `status_counts` (computed from
 | Field | Source |
 |---|---|
 | `pending[]` / `pending_count` | `tasks.get_pending_approvals()` (Type 1 tasks in `proposed`). |
-| `history[]` | `tasks.get_approval_history(50)` — history events where a task moved to `approved` (actor + timestamp). |
-| `decisions_note` | States plainly that free-form decisions logged in chat with `ceo_decision_log` are **not** stored by the plugin in v0.5.0; approval history here comes from the task registry. |
+| `history[]` | `tasks.get_approval_history(50)` — history events where a task moved to `approved` or `rejected` (`to_status`, actor, timestamp). |
+| `decisions_note` | Plain words: this list is the task board's own record of approvals and rejections; notes logged in chat with `ceo_decision_log` aren't saved here yet. |
 
 Pending tasks carry `action_tool` / `action_args_hash` when the task
 names the exact action it will execute (hash only, never argument

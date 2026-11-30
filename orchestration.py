@@ -363,12 +363,27 @@ def set_seat_binding(seat, profile=None, provided=None):
     return True, None
 
 
+def _apply_saved_seat_profiles():
+    """Seat profiles created or bound from the dashboard or /ceo setup are
+    saved next to the task DB (seat_profiles.py). Overlay them on every
+    roster read so both processes see a new binding without a restart."""
+    try:
+        try:
+            from . import seat_profiles
+        except ImportError:
+            import seat_profiles
+        seat_profiles.apply()
+    except Exception:
+        pass
+
+
 def get_roster_view():
     """The C-Suite roster: one entry per seat for the install flow and the
     pinned CEO Dashboard. Shows seat, display name, bound profile,
     capabilities and gaps. A seat with no binding uses the reference agent;
     a seat whose profile is missing capabilities is a name-only binding.
     """
+    _apply_saved_seat_profiles()
     seats = []
     for canon in SEATS:
         disp = get_seat_display(canon)

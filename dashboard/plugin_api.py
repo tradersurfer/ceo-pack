@@ -77,12 +77,18 @@ try:
         import models as _models  # noqa: F401  (orchestration's fallback import needs it)
         import orchestration as _orch
         import tasks as _tasks
+        import seat_profiles as _seats
+        import org_state as _org
+        import seat_install as _install
     finally:
         sys.path.remove(str(_PLUGIN_ROOT))
 except Exception:
     log.exception("CEO Pack dashboard: failed to load plugin modules")
     _orch = None  # type: ignore[assignment]
     _tasks = None  # type: ignore[assignment]
+    _seats = None  # type: ignore[assignment]
+    _org = None  # type: ignore[assignment]
+    _install = None  # type: ignore[assignment]
 
 router = APIRouter()
 
@@ -93,13 +99,11 @@ _DB_READY = False
 # free-form caller data. The dashboard shows state, not payloads.
 _TASK_STRIP = {"result", "result_json", "error", "error_json", "metadata"}
 
-# Free-form decisions logged in chat are not persisted by the plugin in
-# v0.5.0 (ceo_decision_log returns JSON; it writes nothing). Say so plainly
-# instead of inventing a decision history.
+# Free-form decisions logged in chat (ceo_decision_log) are not persisted
+# by the plugin yet. Say so plainly instead of inventing a decision history.
 DECISIONS_NOTE = (
-    "Decisions logged in chat with ceo_decision_log are not stored by the "
-    "plugin in v0.5.0. Approval history below comes from the task registry "
-    "(tasks that moved to approved), which is the persisted record."
+    "This list is the task board's own record of what you approved or rejected. "
+    "Notes the agents log in chat (ceo_decision_log) aren't saved here yet."
 )
 
 
@@ -511,7 +515,11 @@ def create_task_route(body: dict):
     _require_db()
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="request body must be a JSON object.")
-    run_id = _text_field(body, "run_id")
+    # Run is optional: with none chosen, the task gets its own run (goal =
+    # the title, head seat = the task's seat). Picking a run is only for
+    # grouping a task into an existing one.
+    run_id = _optional_text(body, "run_id")
+    run_id = run_id.strip() if run_id and run_id.strip() else None
     seat = _text_field(body, "seat")
     title = _text_field(body, "title")
     if _orch is None:
@@ -542,7 +550,9 @@ def create_task_route(body: dict):
     if arguments is not None and not isinstance(arguments, dict):
         raise HTTPException(status_code=400, detail="arguments must be a JSON object.")
     try:
-        if _tasks.get_task_run(run_id) is None:
+        if run_id is None:
+            run_id = _tasks.create_task_run(title, canonical_seat)
+        elif _tasks.get_task_run(run_id) is None:
             raise HTTPException(status_code=400, detail="unknown run_id")
         task_id = _tasks.create_task(
             run_id=run_id,
@@ -632,6 +642,32 @@ def reject_task_route(task_id: str, body: Optional[dict] = None):
     return _public_task(_tasks.get_task(task_id))
 
 
+@router.post("/tasks/{task_id}/start")
+def start_task_route(task_id: str, body: Optional[dict] = None):
+    """Owner starts an assigned task (assigned -> running). Before v0.6.0
+    nothing in the dashboard could do this, so a task created and assigned
+    by hand could never reach running, and so could never be completed. A
+    blocked or failed task can be restarted the same way."""
+    _require_db()
+    task = _write_task_or_404(task_id)
+    status = task.get("status")
+    if status not in ("assigned", "blocked", "failed"):
+        if status == "running":
+            detail = "Task is already running."
+        elif status in ("proposed", "approved"):
+            detail = "Task is '%s'. Assign it to a seat first, then start it." % status
+        else:
+            detail = "Task is '%s'. A %s task cannot be started." % (status, status)
+        raise HTTPException(status_code=409, detail=detail)
+    try:
+        ok = _tasks.update_task_status(task_id, "running", actor="owner (dashboard)", note="Started from the dashboard")
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+    if not ok:
+        raise HTTPException(status_code=409, detail="Task could not be started (it may have moved already)")
+    return _public_task(_tasks.get_task(task_id))
+
+
 @router.post("/tasks/{task_id}/complete")
 def complete_task_route(task_id: str, body: Optional[dict] = None):
     _require_db()
@@ -650,6 +686,163 @@ def complete_task_route(task_id: str, body: Optional[dict] = None):
     if not ok:
         raise HTTPException(status_code=409, detail="Task could not be completed (it may have moved already)")
     return _public_task(_tasks.get_task(task_id))
+
+
+@router.get("/org")
+def org_route():
+    """Org setup: mode (single / seats / not chosen) and the org-wide switch."""
+    if _org is None:
+        raise HTTPException(status_code=503, detail="org state unavailable")
+    state = _org.load()
+    out = {"status": "success", "mode": state["mode"], "ceo_on": state["ceo_on"],
+           "mode_labels": dict(_org.MODE_LABELS)}
+    if _seats is not None and state["mode"] == "seats":
+        # Seat profiles that need their own CEO Pack, and Hermes' own command
+        # to do it. The page checks each profile and shows what's missing.
+        need = _seats.seat_install_profiles()
+        out["seat_profiles"] = need
+        out["install"] = _seats.install_commands(need)
+    return out
+
+
+@router.post("/org/mode")
+def org_mode_route(body: dict):
+    """Owner picks how CEO Pack runs the C-suite. ``single`` creates and
+    installs nothing. ``seats`` only records the choice; the org chart then
+    sets up each seat with POST /seats/{seat}/profile, one at a time."""
+    if _org is None:
+        raise HTTPException(status_code=503, detail="org state unavailable")
+    mode = (body or {}).get("mode") if isinstance(body, dict) else None
+    if mode not in _org.MODES:
+        raise HTTPException(status_code=400, detail="mode must be 'single' or 'seats'.")
+    state = _org.set_mode(mode)
+    return {"status": "success", "mode": state["mode"], "ceo_on": state["ceo_on"]}
+
+
+@router.post("/org/on")
+def org_on_route(body: dict):
+    """The org-wide CEO switch, same as /ceo on|off in any seat."""
+    if _org is None:
+        raise HTTPException(status_code=503, detail="org state unavailable")
+    on = (body or {}).get("on") if isinstance(body, dict) else None
+    if not isinstance(on, bool):
+        raise HTTPException(status_code=400, detail="on must be true or false.")
+    state = _org.set_on(on)
+    return {"status": "success", "mode": state["mode"], "ceo_on": state["ceo_on"]}
+
+
+@router.get("/seats/install")
+def seat_install_status_route():
+    """Which seat profiles have CEO Pack, and how a running setup is going."""
+    if _seats is None or _install is None:
+        raise HTTPException(status_code=503, detail="setup unavailable")
+    profiles = _seats.seat_install_profiles()
+    return {"status": "success", "profiles": profiles,
+            "installed": _install.check_installed(profiles), **_install.status()}
+
+
+@router.post("/seats/install")
+def seat_install_start_route(body: Optional[dict] = None):
+    """Owner said yes: add CEO Pack to the seat profiles, in the background.
+
+    Body: ``{"profiles": [...]?, "accept_caution": bool?}``. ``profiles``
+    defaults to every seat profile that doesn't have it yet. ``accept_caution``
+    is the owner's "install anyway" after Hermes' safety check flagged
+    something; it is only ever sent from that explicit button.
+    """
+    if _seats is None or _install is None or _org is None:
+        raise HTTPException(status_code=503, detail="setup unavailable")
+    if _org.load()["mode"] != "seats":
+        raise HTTPException(status_code=409, detail="This is only for 'One profile per seat'.")
+    body = body if isinstance(body, dict) else {}
+    known = set(_seats.seat_install_profiles())
+    wanted = body.get("profiles")
+    if isinstance(wanted, list) and wanted:
+        profiles = [p for p in wanted if isinstance(p, str) and p in known]
+    else:
+        have = _install.check_installed(sorted(known))
+        profiles = [p for p in sorted(known) if have.get(p) is not True]
+    accept = body.get("accept_caution") is True
+    return {"status": "success", "started": profiles, **_install.start(profiles, accept_caution=accept)}
+
+
+@router.get("/seats/profiles")
+def seat_profiles_route():
+    """Which seats have their own Hermes agent, and the name each would get."""
+    if _seats is None or _orch is None:
+        raise HTTPException(status_code=503, detail="roster unavailable")
+    _seed_roster()
+    return {"status": "success", "seats": _seats.status()}
+
+
+@router.post("/seats/{seat}/profile")
+def seat_profile_route(seat: str, body: Optional[dict] = None):
+    """Give one seat its own Hermes agent (owner action from the org chart).
+
+    With ``{"profile": "<name>"}``: bind that existing profile. Without:
+    create the seat's profile through Hermes' own provision_profile (or bind
+    one that already has the seat's name). The org chart calls this one
+    seat at a time so it can show progress.
+    """
+    if _seats is None or _orch is None:
+        raise HTTPException(status_code=503, detail="roster unavailable")
+    if _org is not None and _org.load()["mode"] != "seats":
+        raise HTTPException(status_code=409, detail=(
+            "Seat profiles are only for 'One profile per seat'. Pick that option first; "
+            "All-in-one never creates or changes profiles."))
+    _seed_roster()
+    canon = _orch.normalize_seat(seat)
+    if canon is None:
+        raise HTTPException(status_code=400, detail="Unknown seat. Valid: %s" % ", ".join(_orch.SEATS))
+    wanted = (body or {}).get("profile") if isinstance(body, dict) else None
+    if isinstance(wanted, str) and wanted.strip():
+        ok, err = _seats.bind(canon, wanted.strip())
+        if not ok:
+            raise HTTPException(status_code=400, detail=err)
+        result = {"seat": canon, "outcome": "bound", "profile": wanted.strip()}
+    else:
+        result = _seats.provision(canon)
+        if result.get("outcome") == "error":
+            raise HTTPException(status_code=502, detail=result.get("error") or "profile creation failed")
+    # Installing CEO Pack into the seat's profile is the owner's step, with
+    # Hermes' own command (GET /org lists it): CEO Pack never installs
+    # itself into other profiles.
+    return {"status": "success", **result}
+
+
+CHAT_TEXT_MAX = 4000
+
+
+@router.post("/chat/turn")
+def chat_turn_route(body: dict):
+    """One chat turn from the chat bar into the registry.
+
+    The chat bar talks to Hermes directly, so without this a message to a
+    seat never reaches the task board or the Live dot. The first message
+    of a chat session opens a task for the seat (assigned, then running);
+    later turns log activity on it. See ``tasks.record_chat_turn``.
+    """
+    _require_db()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="request body must be a JSON object.")
+    seat = _text_field(body, "seat")
+    session_id = _text_field(body, "session_id")
+    phase = _optional_text(body, "phase") or "submit"
+    if phase not in ("submit", "done"):
+        raise HTTPException(status_code=400, detail="phase must be 'submit' or 'done'.")
+    text = (_optional_text(body, "text") or "")[:CHAT_TEXT_MAX]
+    if phase == "submit" and not text.strip():
+        raise HTTPException(status_code=400, detail="text is required when phase is 'submit'.")
+    if _orch is None:
+        raise HTTPException(status_code=503, detail="roster unavailable")
+    canonical_seat = _orch.normalize_seat(seat)
+    if canonical_seat is None:
+        raise HTTPException(status_code=400, detail="Unknown seat. Valid: %s" % ", ".join(_orch.SEATS))
+    try:
+        task = _tasks.record_chat_turn(canonical_seat, session_id, text, phase, actor="owner (chat bar)")
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+    return {"status": "success", "task": _public_task(task) if task else None}
 
 
 @router.post("/tasks/{task_id}/assign")

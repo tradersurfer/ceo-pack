@@ -9,7 +9,7 @@ answers in plain words a business owner can follow.
 visible reply, so /ceo returns SHORT state messages ("CEO ON", "CEO
 OFF") and points the agent at the ceo-pack-usage skill, which carries
 the flow and the ELI5 rules. A long instruction prompt here showed up
-as a wall of text (Adrian, 2026-11-20).
+as a wall of text (owner, 2026-11-20).
 """
 
 import importlib.util
@@ -142,6 +142,67 @@ class TestCommandPrompts(unittest.TestCase):
         self.assertNotIn("ceo_brief", out)
         self.assertNotIn("Never route before the brief", out)
         self.assertLess(len(out), 300)
+
+    def test_ceo_goal_queues_a_real_turn_when_the_host_allows_it(self):
+        # Live test, Nov 29: a slash command's text is only printed, so
+        # /ceo <goal> never started a reply. It now queues the goal as a
+        # user turn through ctx.inject_message.
+        calls = []
+        self.ctx.inject_message = lambda content, role="user", session_key=None: (
+            calls.append((content, role, session_key)) or True)
+        try:
+            out = self.ctx.commands["ceo"]["fn"]("set up my business", session_key="sk-1")
+        finally:
+            del self.ctx.inject_message
+        self.assertEqual(out, "CEO ON. Working on: set up my business")
+        self.assertEqual(len(calls), 1)
+        content, role, key = calls[0]
+        self.assertEqual((role, key), ("user", "sk-1"))
+        self.assertIn("say it back in one plain sentence", content)
+        self.assertIn("My words: set up my business", content)
+
+    def test_ceo_goal_says_how_to_enable_when_injection_is_refused(self):
+        self.ctx.inject_message = lambda *a, **k: False
+        try:
+            out = self.ctx.commands["ceo"]["fn"]("set up my business")
+        finally:
+            del self.ctx.inject_message
+        self.assertIn("say it back in one plain sentence", out)
+        self.assertIn("allow_gateway_injection: true", out)
+
+    def test_prompt_commands_run_as_real_turns(self):
+        # Standalone slash commands (owner's call, Nov 29): each prompt
+        # command queues its prompt as a user turn, no task/run/mode first.
+        calls = []
+        self.ctx.inject_message = lambda content, role="user", session_key=None: (
+            calls.append((content, session_key)) or True)
+        try:
+            for name, tool in list(EXPECTED_TOOL.items()) + [("brief", "ceo_brief"), ("q4", "q4_closeout_checklist"), ("orchestrate", "ceo_orchestrate")]:
+                with self.subTest(command=name):
+                    before = len(calls)
+                    out = self.ctx.commands[name]["fn"]("fix the books", session_key="sk-9")
+                    self.assertTrue(out.startswith("CEO Pack:") and out.endswith("Working on it."), out)
+                    self.assertEqual(len(calls), before + 1)
+                    content, key = calls[-1]
+                    self.assertEqual(key, "sk-9")
+                    self.assertIn(tool, content)
+                    self.assertIn("your memory already say", content)
+        finally:
+            del self.ctx.inject_message
+
+    def test_prompt_commands_explain_when_injection_is_refused(self):
+        self.ctx.inject_message = lambda *a, **k: False
+        try:
+            out = self.ctx.commands["brief"]["fn"]("launch the store")
+        finally:
+            del self.ctx.inject_message
+        self.assertIn("ceo_brief", out)
+        self.assertIn("allow_gateway_injection: true", out)
+
+    def test_task_create_prompt_no_longer_demands_a_run(self):
+        out = self.ctx.commands["task-create"]["fn"]("pay vendors")
+        self.assertNotIn("a task needs a run", out)
+        self.assertIn("a run is optional", out)
 
     def test_ceo_on_is_a_short_confirmation(self):
         out = self.ctx.commands["ceo"]["fn"]("on")

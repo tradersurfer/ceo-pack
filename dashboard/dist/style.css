@@ -935,7 +935,7 @@
   flex: 1 1 auto;
   min-width: 0;
   resize: vertical;
-  background: var(--color-input, #222);
+  background: var(--color-background, transparent);
   color: var(--color-foreground, #e5e5e5);
   border: 1px solid var(--color-border, #333);
   border-radius: 6px;
@@ -1102,6 +1102,8 @@
  * team setup folded behind one button, and a chat bar that fades when
  * idle. Every color is still a host theme var.
  * ===================================================================== */
+/* Don't rely on the host's CSS reset: width + padding must never overflow. */
+.ceo-pack, .ceo-pack *, .ceo-pack *::before, .ceo-pack *::after { box-sizing: border-box; }
 .ceo-pack {
   font-size: 13px;
   line-height: 1.4;

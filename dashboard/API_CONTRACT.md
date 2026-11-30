@@ -229,8 +229,8 @@ with per-run `task_count` and `status_counts` (computed from
 | Field | Source |
 |---|---|
 | `pending[]` / `pending_count` | `tasks.get_pending_approvals()` (Type 1 tasks in `proposed`). |
-| `history[]` | `tasks.get_approval_history(50)` — history events where a task moved to `approved` (actor + timestamp). |
-| `decisions_note` | States plainly that free-form decisions logged in chat with `ceo_decision_log` are **not** stored by the plugin in v0.5.0; approval history here comes from the task registry. |
+| `history[]` | `tasks.get_approval_history(50)` — history events where a task moved to `approved` or `rejected` (`to_status`, actor, timestamp). |
+| `decisions_note` | Plain words: this list is the task board's own record of approvals and rejections; notes logged in chat with `ceo_decision_log` aren't saved here yet. |
 
 Pending tasks carry `action_tool` / `action_args_hash` when the task
 names the exact action it will execute (hash only, never argument

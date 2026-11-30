@@ -26,8 +26,8 @@ CEO Pack is not a chat wrapper. It is an orchestration layer for Hermes: you tal
 - **Session mode** — say `/ceo` once and CEO mode stays on for the whole chat. It reads your words, works out the goal, says it back in one plain sentence, then runs the flow on every business message until you say `/ceo off`. You never type `/ceo` on every message.
 - **Every answer is ELI5** — plain words a busy entrepreneur or business owner can follow. No jargon, short sentences, one idea at a time, and always what happens next.
 - **The dashboard tab** — click the CEO Pack tab (`/ceo-pack`, after Kanban) and watch the C-suite work: the org chart, a live activity feed, the task board, and the approval center. Seats active in the last 2 minutes pulse green with a LIVE label. Create, approve, reject, and assign from the UI — the same registry the chat tools use.
-- **The chat bin** — a chat panel docked beside the board on the web dashboard, so you can talk to a seat while watching its work. Pick a seat (CFO, COO, whoever) and it opens a chat in that seat's Hermes profile; a seat with no profile talks to the main agent wearing that seat's hat, and the panel says so plainly. One session per seat plus a Recent list, streamed replies, compact tool rows. A small Gate light in the panel header says whether that seat's profile has CEO Pack: Gate on means the Type 1 gate watches that chat (warn mode — it observes, it doesn't block); Gate off means no gate is watching, because CEO Pack isn't installed in that profile. Web only in v1; on Desktop the page links out to Sessions instead.
-- **The Desktop page** — a native Desktop plugin (sidebar row + `/ceo-pack` page over `ctx.rest`). No iframe, no login wall. Same numbers, same writes, same live pulse.
+- **The chat bar** — a slim bar along the bottom of the page, tied to the seat you click. Talk to any seat while you watch its work; history opens above it. Slash commands like `/ceo on` run as commands. A small **Safety** light says whether that seat's agent has CEO Pack watching its actions (warn mode — it flags risky actions, it doesn't block them yet). The bar fades when you're not using it.
+- **The Desktop page** — the same page as the web dashboard, chat bar included, running natively in Hermes Desktop (sidebar row + `/ceo-pack`). No iframe, no login wall, and it follows your Hermes theme.
 - **A persistent task registry** — every task and run lives in a local SQLite registry with UUID ids, an enforced lifecycle (proposed → approved → assigned → running → blocked/completed → verified), dependencies, and execution history. Unknown is shown as unknown — never a zero or an invented timestamp.
 - **Delegation you can configure from chat** — each seat runs on a model route or a Hermes profile route (`/ceo delegation`). The plugin never creates agents.
 - **Type 1 stops, Type 2 goes** — anything external, priced, irreversible, legal or financial, security, people, regulatory, reputation, or outside your authority stops and asks you first. Reversible, low-cost, bounded work proceeds.
@@ -40,22 +40,22 @@ The full list of changes per version lives in the [changelog](./CHANGELOG.md).
 
 ### Choose how your C-suite runs
 
-On first setup (the org chart, or `/ceo setup` in any chat) you pick one of two modes. Nothing is created, installed or changed in other profiles until you pick.
+On first setup (the org chart, Settings ⚙, or `/ceo setup` in any chat) you pick one of two modes. Nothing is created, installed or changed in other profiles until you pick.
 
 | | **All-in-one** | **One profile per seat** |
 |---|---|---|
 | Who answers | One agent plays every seat | Each seat is its own Hermes bot |
 | New profiles on your machine | None | Only for seats with no matching agent; your existing agent profiles are linked first |
 | Each seat's own memory, model, skills, chats | No (shared) | Yes |
-| CEO Pack installed in | The profile you installed it in | Also each seat's own agent. The dashboard asks first ("Get your team ready"), then adds it for you in the background with Hermes' own installer |
+| CEO Pack installed in | The profile you installed it in | Also each seat's own agent. Press **Get connected** on the org chart: it asks first, then adds it for you in the background with Hermes' own installer, at the same version you run |
 | Switch later | `/ceo setup seats` | `/ceo setup single` |
 
 Either way it is **one org with one registry**: every seat, in any profile and on any gateway (CLI, Desktop, Telegram, Discord…), works off the same task board in your main Hermes home. **`/ceo on` / `/ceo off` are org-wide**: off puts CEO Pack to sleep in every seat (its tools refuse, the approval gate stops watching, commands say it's off).
 
 When a seat has no clear match, `/ceo setup` asks you which agent to use. You can also name them: `/ceo setup seats CRO=sales-bot CFO=cfo-agent`.
 
-- **Chat bin** — a docked chat panel beside the board on all four dashboard tabs. Pick a seat, chat with its Hermes profile while you watch the work, and resume recent sessions with earlier history paged in. A seat with no profile falls back to the main agent wearing that seat's hat, and the panel says so in plain words.
-- **Dashboard redesign** — a command-center look with KPI cards, gold active tabs, a live agent activity panel, and board filter chips. Same API and same writes as before; the Desktop page matches the web view.
+- **Chat bar** — talk to any seat from the bottom of the page while you watch the work; resume recent chats with earlier history paged in. A seat with no agent of its own falls back to the main agent wearing that seat's hat, and the bar says so in plain words. Messages you send create and update tasks on the board.
+- **A compact command center** — six live number cards up top (click one to jump to it; anything running, stuck or waiting on you glows), a slim toolbar (CEO on/off, chat, refresh, open a web page, settings), an org chart with reporting lines, and team setup folded behind one **Get connected** button. Desktop runs the exact same page.
 - **Org chart on both surfaces** — the chart renders the full recursive tree from the roster, so new departments plug in without another redesign.
 - **Task lifecycle you can trust** — a new `ceo_task_complete` tool moves running tasks to completed through the enforced transition table. Completing a task never marks it verified; verification stays a separate step.
 - **Duplicate-safe assignment** — re-assigning the same task to the same owner is a no-op. Assigning it to a different owner is a conflict, and nothing is overwritten silently.

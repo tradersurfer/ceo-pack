@@ -325,10 +325,7 @@ PLUGIN_NAME = "ceo-pack"
 DEFAULT_SOURCE = "https://github.com/tradersurfer/ceo-pack.git"
 
 
-def install_source() -> str:
-    """Where this CEO Pack came from: its git remote (and branch, if not
-    main), read from the .git files — no subprocess. Falls back to the
-    public repo."""
+def _git_dir() -> Optional[Path]:
     here = Path(__file__).resolve().parent
     git = here / ".git"
     try:
@@ -336,18 +333,64 @@ def install_source() -> str:
             line = git.read_text(encoding="utf-8").strip()
             if line.startswith("gitdir:"):
                 git = (here / line.split(":", 1)[1].strip()).resolve()
-        cfg = (git / "config").read_text(encoding="utf-8")
-        m = re.search(r'\[remote "origin"\][^\[]*?url\s*=\s*(\S+)', cfg, re.S)
-        url = m.group(1).strip() if m else ""
-        head = (git / "HEAD").read_text(encoding="utf-8").strip()
-        branch = head.split("refs/heads/", 1)[1] if "refs/heads/" in head else ""
-        # Never show credentials a remote URL may carry (https://user:token@host/...).
-        url = re.sub(r"^(https://)[^@/]+@", r"\1", url)
-        if url.startswith(("https://", "git@")):
-            return url + ("#" + branch if branch and branch != "main" else "")
-    except (OSError, ValueError, IndexError):
-        pass
+    except OSError:
+        return None
+    return git if git.is_dir() else None
+
+
+def install_source() -> str:
+    """Where this CEO Pack came from: its git remote URL, read from the .git
+    files (no subprocess), credentials stripped. Falls back to the public
+    repo. Never carries a ``#fragment``: Hermes reads that as a
+    subdirectory, not a branch (see :func:`install_revision`)."""
+    git = _git_dir()
+    if git is not None:
+        try:
+            cfg = (git / "config").read_text(encoding="utf-8")
+            m = re.search(r'\[remote "origin"\][^\[]*?url\s*=\s*(\S+)', cfg, re.S)
+            url = m.group(1).strip() if m else ""
+            url = re.sub(r"^(https://)[^@/]+@", r"\1", url)
+            if url.startswith(("https://", "git@")):
+                return url
+        except (OSError, ValueError):
+            pass
     return DEFAULT_SOURCE
+
+
+def install_revision() -> Optional[str]:
+    """The exact commit this CEO Pack is on (40-char SHA), read from .git with
+    no subprocess, or None. Seat copies are installed at this same commit
+    (Hermes' ``--ref``), so every seat runs the same version as the main agent,
+    whichever branch it came from."""
+    git = _git_dir()
+    if git is None:
+        return None
+    try:
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if re.fullmatch(r"[0-9a-f]{40}", head):
+            return head
+        if not head.startswith("ref:"):
+            return None
+        ref = head.split(":", 1)[1].strip()
+        common = git
+        cd = git / "commondir"
+        if cd.is_file():
+            common = (git / cd.read_text(encoding="utf-8").strip()).resolve()
+        for base in (git, common):
+            f = base / ref
+            if f.is_file():
+                sha = f.read_text(encoding="utf-8").strip()
+                if re.fullmatch(r"[0-9a-f]{40}", sha):
+                    return sha
+        packed = common / "packed-refs"
+        if packed.is_file():
+            for line in packed.read_text(encoding="utf-8").splitlines():
+                parts = line.strip().split(" ")
+                if len(parts) == 2 and parts[1] == ref and re.fullmatch(r"[0-9a-f]{40}", parts[0]):
+                    return parts[0]
+    except (OSError, ValueError):
+        return None
+    return None
 
 
 def seat_install_profiles(db_path: Optional[str] = None) -> list:
@@ -356,21 +399,23 @@ def seat_install_profiles(db_path: Optional[str] = None) -> list:
     return sorted({p for p in load(db_path).values() if p and p != MAIN_AGENT_PROFILE})
 
 
-def install_commands(profiles: list, source: Optional[str] = None) -> dict:
+def install_commands(profiles: list, source: Optional[str] = None, revision: Optional[str] = None) -> dict:
     """Hermes' own commands to put CEO Pack in each seat profile, for
     PowerShell and for bash/zsh. Each installs + enables CEO Pack and turns
     on slash-command replies (allow_gateway_injection) for that profile."""
     src = source or install_source()
+    rev = revision if revision is not None else install_revision()
+    pin = (" --ref %s" % rev) if rev else ""
     key = "plugins.entries.%s.allow_gateway_injection" % PLUGIN_NAME
     if not profiles:
         return {"powershell": "", "bash": "", "source": src}
     names = ", ".join("'%s'" % p for p in profiles)
     ps = ("foreach ($p in @(%s)) {\n"
-          "  hermes -p $p plugins install %s --enable\n"
+          "  hermes -p $p plugins install %s%s --enable\n"
           "  hermes -p $p config set %s true\n"
-          "}") % (names, src, key)
+          "}") % (names, src, pin, key)
     sh = ("for p in %s; do\n"
-          "  hermes -p \"$p\" plugins install %s --enable\n"
+          "  hermes -p \"$p\" plugins install %s%s --enable\n"
           "  hermes -p \"$p\" config set %s true\n"
-          "done") % (" ".join(profiles), src, key)
+          "done") % (" ".join(profiles), src, pin, key)
     return {"powershell": ps, "bash": sh, "source": src}

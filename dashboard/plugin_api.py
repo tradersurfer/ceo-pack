@@ -99,13 +99,11 @@ _DB_READY = False
 # free-form caller data. The dashboard shows state, not payloads.
 _TASK_STRIP = {"result", "result_json", "error", "error_json", "metadata"}
 
-# Free-form decisions logged in chat are not persisted by the plugin in
-# v0.5.0 (ceo_decision_log returns JSON; it writes nothing). Say so plainly
-# instead of inventing a decision history.
+# Free-form decisions logged in chat (ceo_decision_log) are not persisted
+# by the plugin yet. Say so plainly instead of inventing a decision history.
 DECISIONS_NOTE = (
-    "Decisions logged in chat with ceo_decision_log are not stored by the "
-    "plugin in v0.5.0. Approval history below comes from the task registry "
-    "(tasks that moved to approved), which is the persisted record."
+    "This list is the task board's own record of what you approved or rejected. "
+    "Notes the agents log in chat (ceo_decision_log) aren't saved here yet."
 )
 
 

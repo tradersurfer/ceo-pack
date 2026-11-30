@@ -322,8 +322,8 @@ def _ceo_setup(args=""):
         parts.append("These need a look: " + "; ".join(failed) + ".")
     if need:
         parts.append(
-            "One last thing: %s still need CEO Pack. Open CEO Pack in your Hermes dashboard and tap "
-            "\"Yes, set them up\". We'll add it for you in the background." % (
+            "One last thing: %s still need CEO Pack. Open CEO Pack in your Hermes dashboard, press "
+            "\"Get connected\", then \"Connect them\". We'll add it for you in the background." % (
                 "1 of your agents" if len(need) == 1 else "%d of your agents" % len(need)))
     elif not failed:
         parts.append("Each agent now answers as itself, and /ceo on or /ceo off switches the whole team at once.")

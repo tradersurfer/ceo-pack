@@ -105,7 +105,9 @@ def _install_one(profile: str, accept_caution: bool) -> None:
                 _allow_slash_replies_here()
                 _set(profile, "done", "Already had CEO Pack — switched it on.")
                 return
-            result = install(_seats().install_source(), force=bool(accept_caution), enable=True)
+            sp = _seats()
+            result = install(sp.install_source(), force=bool(accept_caution), enable=True,
+                             ref=sp.install_revision())
             if isinstance(result, dict) and result.get("scan_blocked"):
                 findings = [
                     {"what": f.get("description") or f.get("category") or "flagged item",

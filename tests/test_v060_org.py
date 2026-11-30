@@ -136,7 +136,9 @@ class TestSeatInstallCommands(OrgBase):
                 src = seat_profiles.install_source()
             finally:
                 seat_profiles.__file__ = orig
-        self.assertEqual(src, "https://github.com/x/ceo-pack.git#feature")
+        # No "#branch": Hermes reads a fragment as a subdirectory (the live
+        # test failed on exactly that). The exact commit goes in --ref.
+        self.assertEqual(src, "https://github.com/x/ceo-pack.git")
         self.assertNotIn("SECRET", src)
 
     def test_plugin_code_never_shells_out(self):
@@ -224,7 +226,7 @@ class TestSetupFlow(PluginBase):
         self.assertTrue(any("CTO" in q for q in questions))
         self.assertNotIn("CFO", " ".join(questions))      # clear matches are not asked
         self.assertIn("every job has its own agent", out)
-        self.assertIn("Yes, set them up", out)        # points to the permission card
+        self.assertIn("Get connected", out)          # points to the permission card
         self.assertNotIn("plugins install", out)      # no terminal commands in chat
         self.assertNotIn("'default'", out)
         self.assertTrue(self.org.load()["ceo_on"])

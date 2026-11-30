@@ -32,6 +32,7 @@ class FakeHermes:
         self.root = root
         self.current = None
         self.installs = []
+        self.refs = []
         self.enabled = []
         self.configs = {}
         self.result_for = {}
@@ -47,8 +48,11 @@ class FakeHermes:
         finally:
             self.current = prev
 
-    def install(self, identifier, *, force, enable, **_kw):
+    def install(self, identifier, *, force, enable, ref=None, **_kw):
         self.installs.append((self.current, identifier, force, enable))
+        self.refs.append(ref)
+        if "#" in identifier:  # Hermes reads a fragment as a subdirectory
+            return {"ok": False, "error": "Plugin subdirectory '%s' does not exist in the repository." % identifier.split("#", 1)[1]}
         res = self.result_for.get(self.current, {"ok": True, "plugin_name": "ceo-pack"})
         if res.get("ok"):
             d = self.home() / "plugins" / "ceo-pack"
@@ -83,10 +87,15 @@ class TestSeatInstall(unittest.TestCase):
         self.mod = importlib.import_module("ceo_pack.seat_install")
         self.mod._JOBS.clear()
         self.mod._QUEUE.clear()
-        self.mod._seats().install_source = lambda: "https://example.com/ceo-pack.git"
+        sp = self.mod._seats()
+        self._orig_src, self._orig_rev = sp.install_source, sp.install_revision
+        sp.install_source = lambda: "https://example.com/ceo-pack.git"
+        sp.install_revision = lambda: "a" * 40
 
     def tearDown(self):
         _wait(self.mod)
+        sp = self.mod._seats()
+        sp.install_source, sp.install_revision = self._orig_src, self._orig_rev
         for k, v in self._saved.items():
             if v is None:
                 sys.modules.pop(k, None)
@@ -106,6 +115,13 @@ class TestSeatInstall(unittest.TestCase):
             self.assertTrue(entry["allow_gateway_injection"])
         self.assertEqual(self.mod.check_installed(["cfo-agent", "cmo-agent", "cto-agent"]),
                          {"cfo-agent": True, "cmo-agent": True, "cto-agent": False})
+
+    def test_pins_the_exact_commit_not_a_branch_fragment(self):
+        self.mod.start(["cfo-agent"])
+        _wait(self.mod)
+        self.assertEqual(self.fake.installs[0][1], "https://example.com/ceo-pack.git")
+        self.assertEqual(self.fake.refs, ["a" * 40])
+        self.assertEqual(self.mod.status()["jobs"]["cfo-agent"]["state"], "done")
 
     def test_never_touches_the_main_agent(self):
         self.mod.start(["default"])
@@ -156,6 +172,46 @@ class TestSeatInstall(unittest.TestCase):
         src = (ROOT / "seat_install.py").read_text(encoding="utf-8")
         for bad in ("subprocess", "os.system", "Popen", "shell=True"):
             self.assertNotIn(bad, src)
+
+
+class TestInstallRevision(unittest.TestCase):
+    def _with_git(self, files):
+        d = tempfile.TemporaryDirectory()
+        git = Path(d.name) / ".git"
+        for rel, text in files.items():
+            f = git / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(text, encoding="utf-8")
+        import ceo_pack.seat_profiles as sp
+        orig = sp.__file__
+        sp.__file__ = str(Path(d.name) / "seat_profiles.py")
+        try:
+            return sp.install_revision(), sp.install_source()
+        finally:
+            sp.__file__ = orig
+            d.cleanup()
+
+    def test_branch_ref_file(self):
+        sha = "b" * 40
+        rev, src = self._with_git({"HEAD": "ref: refs/heads/v0.6.0-chat-bar\n",
+                                    "refs/heads/v0.6.0-chat-bar": sha + "\n",
+                                    "config": '[remote "origin"]\n\turl = https://github.com/x/ceo-pack.git\n'})
+        self.assertEqual(rev, sha)
+        self.assertEqual(src, "https://github.com/x/ceo-pack.git")
+
+    def test_packed_ref_and_detached_head(self):
+        sha = "c" * 40
+        rev, _ = self._with_git({"HEAD": "ref: refs/heads/main\n", "packed-refs": "# pack\n%s refs/heads/main\n" % sha,
+                                  "config": ""})
+        self.assertEqual(rev, sha)
+        rev, _ = self._with_git({"HEAD": sha + "\n", "config": ""})
+        self.assertEqual(rev, sha)
+
+    def test_commands_pin_with_ref(self):
+        import ceo_pack.seat_profiles as sp
+        out = sp.install_commands(["cfo-agent"], source="https://github.com/x/ceo-pack.git", revision="d" * 40)
+        self.assertIn("plugins install https://github.com/x/ceo-pack.git --ref " + "d" * 40 + " --enable", out["powershell"])
+        self.assertNotIn("#", out["bash"].split("install", 1)[1].split("\n", 1)[0])
 
 
 class TestInstallRoutes(unittest.TestCase):

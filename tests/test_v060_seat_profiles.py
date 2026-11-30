@@ -248,19 +248,20 @@ class TestCeoSetupCommand(SeatProfileBase):
         out = ctx.commands["ceo"]["fn"]("setup seats")
         self.assertIn("every job has its own agent", out)
         self.assertIn("still need CEO Pack", out)
-        self.assertIn("Yes, set them up", out)
+        self.assertIn("Get connected", out)
         self.assertNotIn("PowerShell", out)
 
 
 class TestOrgChartStatic(unittest.TestCase):
     def test_org_chart_offers_seat_agents(self):
         js = (ROOT / "dashboard" / "dist" / "index.js").read_text(encoding="utf-8")
-        self.assertIn("Give each seat its own profile", js)
-        self.assertIn("Use all-in-one", js)
+        self.assertIn("Every job gets its own agent", js)
+        self.assertIn("One agent does every job", js)
         self.assertIn('"/seats/" + encodeURIComponent(seat) + "/profile"', js)
         self.assertNotIn("has no profile yet", js)
-        self.assertIn("function SeatSetupCard", js)            # ask first, then install
-        self.assertIn('"Yes, set them up"', js)
+        self.assertIn("function TeamConnect", js)              # ask first, then install
+        self.assertIn('"Get connected · Prepare your team"', js)
+        self.assertIn('"Connect them"', js)
         self.assertIn('postJSON("/seats/install"', js)
         self.assertIn('"Add anyway"', js)                      # safety-check findings need a yes
         self.assertIn('"aria-label": "Close"', js)             # the card can be closed

@@ -1062,7 +1062,8 @@ def record_chat_turn(
 
 
 def get_approval_history(limit: int = 50, db_path: Optional[str] = None) -> list[dict]:
-    """History events where a task moved to approved — the approval record.
+    """History events where a task moved to approved or rejected — the
+    owner's decision record.
 
     The approval center reads this; it is registry evidence, not a
     separate log the dashboard could drift from.
@@ -1073,7 +1074,7 @@ def get_approval_history(limit: int = 50, db_path: Optional[str] = None) -> list
                       h.note, h.at, t.title, t.seat
                FROM task_history h
                JOIN tasks t ON t.id = h.task_id
-               WHERE h.to_status = 'approved'
+               WHERE h.to_status IN ('approved', 'rejected')
                ORDER BY h.at DESC, h.id DESC LIMIT ?""",
             (max(0, int(limit)),)
         ).fetchall()

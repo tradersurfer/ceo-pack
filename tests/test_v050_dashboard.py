@@ -347,9 +347,18 @@ class TestApprovals(DashboardBase):
         self.assertEqual([h["task_id"] for h in resp["history"]], [tid])
         self.assertEqual(resp["history"][0]["actor"], "Owner")
 
+    def test_rejections_show_in_history_too(self):
+        # Live test, Nov 30: a rejected task changed state but never showed
+        # in the history. The history is the owner's decisions, both ways.
+        run_id = self.make_run()
+        tid = self.make_task(run_id, approval_required=True)
+        api.reject_task_route(tid, {})
+        resp = _call(api.approvals)
+        self.assertEqual([(h["task_id"], h["to_status"]) for h in resp["history"]], [(tid, "rejected")])
+
     def test_decisions_note_is_honest(self):
         resp = _call(api.approvals)
-        self.assertIn("not stored", resp["decisions_note"])
+        self.assertIn("aren't saved here yet", resp["decisions_note"])
         self.assertIn("ceo_decision_log", resp["decisions_note"])
 
 
@@ -810,7 +819,7 @@ class TestRedesignContract(DashboardBase):
         resp = _call(api.approvals)
         self.assertEqual(resp["pending_count"], 0)
         self.assertEqual(resp["history"][0]["actor"], "Owner")
-        self.assertIn("not stored", resp["decisions_note"])
+        self.assertIn("aren't saved here yet", resp["decisions_note"])
 
     def test_board_chip_counts_derive_from_tasks(self):
         # The UI's chips are All / Proposed / Approved / In Progress /

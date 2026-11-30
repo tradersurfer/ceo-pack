@@ -170,6 +170,40 @@ class TestCommandPrompts(unittest.TestCase):
         self.assertIn("say it back in one plain sentence", out)
         self.assertIn("allow_gateway_injection: true", out)
 
+    def test_prompt_commands_run_as_real_turns(self):
+        # Standalone slash commands (owner's call, Nov 29): each prompt
+        # command queues its prompt as a user turn, no task/run/mode first.
+        calls = []
+        self.ctx.inject_message = lambda content, role="user", session_key=None: (
+            calls.append((content, session_key)) or True)
+        try:
+            for name, tool in list(EXPECTED_TOOL.items()) + [("brief", "ceo_brief"), ("q4", "q4_closeout_checklist"), ("orchestrate", "ceo_orchestrate")]:
+                with self.subTest(command=name):
+                    before = len(calls)
+                    out = self.ctx.commands[name]["fn"]("fix the books", session_key="sk-9")
+                    self.assertTrue(out.startswith("CEO Pack:") and out.endswith("Working on it."), out)
+                    self.assertEqual(len(calls), before + 1)
+                    content, key = calls[-1]
+                    self.assertEqual(key, "sk-9")
+                    self.assertIn(tool, content)
+                    self.assertIn("your memory already say", content)
+        finally:
+            del self.ctx.inject_message
+
+    def test_prompt_commands_explain_when_injection_is_refused(self):
+        self.ctx.inject_message = lambda *a, **k: False
+        try:
+            out = self.ctx.commands["brief"]["fn"]("launch the store")
+        finally:
+            del self.ctx.inject_message
+        self.assertIn("ceo_brief", out)
+        self.assertIn("allow_gateway_injection: true", out)
+
+    def test_task_create_prompt_no_longer_demands_a_run(self):
+        out = self.ctx.commands["task-create"]["fn"]("pay vendors")
+        self.assertNotIn("a task needs a run", out)
+        self.assertIn("a run is optional", out)
+
     def test_ceo_on_is_a_short_confirmation(self):
         out = self.ctx.commands["ceo"]["fn"]("on")
         self.assertIn("CEO ON", out)

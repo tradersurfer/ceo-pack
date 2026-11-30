@@ -167,6 +167,24 @@ class TestStartRoute(ChatRegistryBase):
         self.assertIn("Assign it", detail)
 
 
+class TestTaskCreateToolRunOptional(ChatRegistryBase):
+    def test_tool_without_a_run_opens_one(self):
+        import json
+        import tools as tools_mod
+        out = json.loads(tools_mod.ceo_task_create({"seat": "CFO", "title": "Pay vendors"}))
+        self.assertEqual(out.get("status"), "success", out)
+        run = tasks_mod.get_task_run(out["run_id"])
+        self.assertIsNotNone(run)
+        self.assertEqual(run["goal"], "Pay vendors")
+
+    def test_tool_with_an_unknown_run_is_refused(self):
+        import json
+        import tools as tools_mod
+        out = json.loads(tools_mod.ceo_task_create({"seat": "CFO", "title": "x", "run_id": "nope"}))
+        self.assertNotEqual(out.get("status"), "success", out)
+        self.assertIn("Unknown run_id", json.dumps(out))
+
+
 class TestChatBarStatic(unittest.TestCase):
     """Guards on the shipped bundle: no silent send, turns reach the
     registry, and the bar is a bottom strip tied to the selected seat."""

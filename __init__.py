@@ -135,6 +135,14 @@ _ELI5 = (
 )
 
 
+# Slash commands run standalone: no task, run or /ceo mode needed first.
+# The agent takes the business context from where the user already is.
+_CONTEXT_LINE = (
+    "Use what this chat, this session and your memory already say about "
+    "the user's business; ask only for what is still missing."
+)
+
+
 def _tool_prompt(tool, instruction, raw):
     """Analyze-first prompt for a one-tool slash command.
 
@@ -143,6 +151,7 @@ def _tool_prompt(tool, instruction, raw):
     """
     return (
         f"CEO Pack: {instruction} "
+        f"{_CONTEXT_LINE} "
         f"Then call {tool} with what you found. "
         "If something required is missing, ask ONE short question for it, "
         "then run it — do not stall with a bare acknowledgement. "
@@ -161,11 +170,48 @@ _INJECT_HINT = (
 )
 
 
+def _queue_turn(prompt, session_key=None):
+    """Queue *prompt* as a user turn in the calling session.
+
+    A slash command's return value is only printed; it never starts a
+    model turn (live test, Nov 29). ``ctx.inject_message`` does. Returns
+    True when a host accepted it, False when it refused (outside the
+    classic CLI Hermes needs allow_gateway_injection), None when this host
+    has no injection at all.
+    """
+    inject = getattr(_PLUGIN_CTX, "inject_message", None)
+    if not callable(inject):
+        return None
+    try:
+        return bool(inject(prompt, role="user", session_key=session_key or None))
+    except Exception:
+        logger.debug("CEO Pack: inject_message failed", exc_info=True)
+        return False
+
+
+def _as_turn(build, label):
+    """Wrap a prompt builder as a slash command that runs as a real turn.
+
+    Accepted: a short line saying it's on it. Refused: the prompt plus how
+    to enable it. No injection on this host: the prompt, as before.
+    """
+    def handler(raw_args, session_key=None, **_session_ctx):
+        prompt = build(raw_args or "")
+        queued = _queue_turn(prompt, session_key)
+        if queued:
+            return f"CEO Pack: {label}. Working on it."
+        if queued is False:
+            return prompt + _INJECT_HINT
+        return prompt
+    handler.__name__ = "ceo_pack_" + label.lower().replace(" ", "_")[:40]
+    return handler
+
+
 def _ceo_goal_turn(raw):
     return (
         "CEO mode is on for this session. Read my words below, work out the "
         "goal, say it back in one plain sentence, then follow the "
-        "ceo-pack-usage skill.\n\nMy words: " + raw
+        "ceo-pack-usage skill. " + _CONTEXT_LINE + "\n\nMy words: " + raw
     )
 
 
@@ -200,16 +246,12 @@ def _ceo_command(raw_args, session_key=None, **_session_ctx):
     # A slash command's return value is only printed, it never starts a
     # model turn (live test, Nov 29: /ceo <goal> just showed this text).
     # Queue the goal as a user turn so the agent actually answers it.
-    inject = getattr(_PLUGIN_CTX, "inject_message", None)
-    if not callable(inject):
-        return fallback
-    try:
-        queued = inject(_ceo_goal_turn(raw), role="user", session_key=session_key or None)
-    except Exception:
-        queued = False
+    queued = _queue_turn(_ceo_goal_turn(raw), session_key)
     if queued:
         return f"CEO ON. Working on: {raw}"
-    return fallback + _INJECT_HINT
+    if queued is False:
+        return fallback + _INJECT_HINT
+    return fallback
 
 
 def _q4_command(raw_args):
@@ -220,6 +262,7 @@ def _q4_command(raw_args):
         "prep), CLO (entity/filings), COO/Hermes (coordination), and CRO "
         "(potential-client pipeline). Checklist only, not tax or legal "
         "advice. "
+        f"{_CONTEXT_LINE} "
         f"{_ELI5} "
         f"Input was: {raw_args}"
     )
@@ -399,14 +442,14 @@ def register(ctx):
 
     # --- Core commands ---
     ctx.register_command("ceo", _ceo_command, description="CEO Pack brief and assignment help")
-    ctx.register_command("q4", _q4_command, description="CEO Pack year-end closeout checklist")
+    ctx.register_command("q4", _as_turn(_q4_command, "Q4 closeout"), description="CEO Pack year-end closeout checklist")
     ctx.register_command(
         "orchestrate",
-        lambda raw: _tool_prompt(
+        _as_turn(lambda raw: _tool_prompt(
             "ceo_orchestrate",
             "first read the user's words below and work out the goal in one plain sentence",
             raw,
-        ),
+        ), "Orchestration plan"),
         description="CEO Pack orchestration plan for a goal",
     )    # --- v0.4.0: shortcuts to existing ceo_* tools ---
     # Each entry carries its own analyze-first instruction: the agent works
@@ -453,14 +496,14 @@ def register(ctx):
     for _name, _tool, _desc, _instruction in _shortcuts:
         ctx.register_command(
             _name,
-            (lambda tool, instruction: (lambda raw: _tool_prompt(tool, instruction, raw)))(_tool, _instruction),
+            _as_turn((lambda tool, instruction: (lambda raw: _tool_prompt(tool, instruction, raw)))(_tool, _instruction), _desc),
             description=_desc,
         )
 
     # --- v0.5.0: Task persistence commands ---
     _task_commands = [
         ("task-create", "ceo_task_create", "Create a persistent task with full lifecycle",
-         "first read the user's words below and work out the run to put it in (ask for one if there is none — a task needs a run), which seat owns it, and the task title"),
+         "first read the user's words below and work out which seat owns it and the task title (a run is optional — leave it out unless the user named one)"),
         ("task-status", "ceo_task_status", "Get task status and history",
          "first read the user's words below and work out which task, by its id or title"),
         ("task-list", "ceo_task_list", "List tasks by seat, status, or run",
@@ -477,7 +520,7 @@ def register(ctx):
     for _name, _tool, _desc, _instruction in _task_commands:
         ctx.register_command(
             _name,
-            (lambda tool, instruction: (lambda raw: _tool_prompt(tool, instruction, raw)))(_tool, _instruction),
+            _as_turn((lambda tool, instruction: (lambda raw: _tool_prompt(tool, instruction, raw)))(_tool, _instruction), _desc),
             description=_desc,
         )
     # Owner-only approval: a real handler the user types. It is NOT model-routed

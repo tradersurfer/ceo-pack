@@ -635,9 +635,10 @@ def ceo_task_create(args, **kwargs):
     except ImportError:
         import tasks
     
-    run_id, e = _text(args, "run_id")
-    if e:
-        return _err("Need run_id")
+    # run_id is optional (v0.6.0): with none, the task opens its own run
+    # (goal = title), the same as the dashboard. A run only groups tasks.
+    run_id = args.get("run_id")
+    run_id = run_id.strip() if isinstance(run_id, str) and run_id.strip() else None
     seat, e = _text(args, "seat")
     if e:
         return _err("Need seat")
@@ -650,6 +651,8 @@ def ceo_task_create(args, **kwargs):
     canonical_seat = orch.normalize_seat(seat)
     if canonical_seat is None:
         return _err(f"Unknown seat. Valid: {', '.join(orch.SEATS)}")
+    if run_id is not None and tasks.get_task_run(run_id) is None:
+        return _err("Unknown run_id. Leave it out to open a new run for this task.")
     
     due_date = args.get("due_date")
     if due_date:
@@ -679,6 +682,8 @@ def ceo_task_create(args, **kwargs):
     if arguments is not None and not isinstance(arguments, dict):
         return _err("arguments must be an object.")
     
+    if run_id is None:
+        run_id = tasks.create_task_run(title, canonical_seat)
     task_id = tasks.create_task(
         run_id=run_id,
         seat=canonical_seat,

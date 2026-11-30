@@ -277,7 +277,7 @@ CEO_TASK_CREATE = {
     "parameters": {
         "type": "object",
         "properties": {
-            "run_id": {"type": "string", "description": "Orchestration run ID from ceo_orchestrate or ceo_run_create."},
+            "run_id": {"type": "string", "description": "Optional. Orchestration run ID to group this task under. Leave it out and a run is opened for the task."},
             "seat": {"type": "string", "description": "Canonical seat: CEO, CFO, COO, CTO, CMO, CLO, Chief of Staff, CRO."},
             "title": {"type": "string", "description": "Human-readable task title."},
             "description": {"type": "string", "description": "Detailed description of the task."},
@@ -292,7 +292,7 @@ CEO_TASK_CREATE = {
             "tool_name": {"type": "string", "description": "Optional exact host tool this task will execute (Type 1 gate, Stage 1). Stored as the tool name only."},
             "arguments": {"type": "object", "description": "Optional exact arguments for tool_name (Type 1 gate, Stage 1). Stored as a SHA-256 hash only — raw values are never stored. Approving the task mints a one-time ticket for this exact action."},
         },
-        "required": ["run_id", "seat", "title"],
+        "required": ["seat", "title"],
     },
 }
 

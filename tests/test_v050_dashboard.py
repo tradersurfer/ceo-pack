@@ -924,10 +924,9 @@ class TestUxUiFixes(DashboardBase):
         self.assertEqual(s["tasks_by_status"]["running"], 1)
         # Both surfaces compute the card from tasks_by_status now.
         self.assertIn("(c.blocked || 0) + (c.failed || 0)", self._web_js())
-        self.assertIn("(byStatus.blocked || 0) + (byStatus.failed || 0)",
-                      self._desktop_js())
-        self.assertNotIn("value: summary.stuck", self._desktop_js())
-        self.assertIn("value: byStatus.running", self._desktop_js())
+        # Desktop runs the same page (tools/build_desktop.py).
+        self.assertIn(self._web_js(), self._desktop_js())
+        self.assertNotIn("summary.stuck", self._web_js())
 
     def test_create_due_date_and_description_flow_through(self):
         # Fix 5: due date + description accepted by the create route,
@@ -952,9 +951,8 @@ class TestUxUiFixes(DashboardBase):
         self.assertIn("due_date: dueDate", self._web_js())
         self.assertIn("description: description.trim()", self._web_js())
         self.assertIn('type: "date"', self._web_js())
-        self.assertIn("due_date: dueDate", self._desktop_js())
-        self.assertIn("description: description.trim()", self._desktop_js())
-        self.assertIn("type: 'date'", self._desktop_js())
+        self.assertIn(self._web_js(), self._desktop_js())
+        self.assertIn('type: "date"', self._desktop_js())
 
     def test_task_detail_carries_description_for_the_web_detail(self):
         # Fix 7: the detail endpoint carries description, and the web
@@ -981,45 +979,44 @@ class TestUxUiFixes(DashboardBase):
         self.assertEqual(pending[0]["action_tool"], "ceo_decision_log")
         listed = _call(api.list_tasks)["tasks"]
         self.assertEqual(listed[0]["action_tool"], "ceo_decision_log")
-        # And the Desktop gate note reads that field.
-        self.assertIn("task.action_tool", self._desktop_js())
+        # And the gate note (web, and Desktop which runs the same page)
+        # reads that field.
+        self.assertIn("t.action_tool", self._web_js())
         self.assertIn("one-time ticket for", self._desktop_js())
 
     def test_desktop_org_renders_the_recursive_tree(self):
-        # Fix 3: Desktop reads roster.org and recurses over children
-        # (same shape as the web OrgNode), instead of head + flat list.
-        js = self._desktop_js()
+        # Fix 3: the org chart recurses over roster.org children (web, and
+        # Desktop, which runs the same page).
+        js = self._web_js()
         self.assertIn("roster.org", js)
-        self.assertIn("OrgTreeNode", js)
         self.assertIn("node.children", js)
-        self.assertNotIn("restSeats", js)
-        # The tree the backend returns is the same one web renders.
+        self.assertIn(js, self._desktop_js())
         roster = _call(api.roster)
         self.assertEqual(roster["org"]["root"]["seat"], roster["head_seat"])
         self.assertEqual(len(roster["org"]["root"]["children"]), 7)
 
     def test_desktop_org_note_follows_snapshot_loaded(self):
-        # Fix 4: the "loaded from config" sentence is conditional.
-        js = self._desktop_js()
+        # Fix 4: the "default team" sentence is conditional.
+        js = self._web_js()
         self.assertIn("snapshot_loaded", js)
-        self.assertIn("No install config seen yet", js)
+        self.assertIn("no install settings found yet", js)
         roster = _call(api.roster)
         self.assertFalse(roster["snapshot_loaded"])
 
     def test_desktop_task_rows_carry_owner_due_and_overdue(self):
-        # Fix 6: TaskRow shows owner / due date / Overdue badge with the
+        # Fix 6: task rows show owner / due date / Overdue from the
         # backend-derived overdue flag (non-terminal, due before today).
-        js = self._desktop_js()
-        self.assertIn("task.overdue", js)
+        js = self._web_js()
+        self.assertIn("t.overdue", js)
         self.assertNotIn("isOverdue", js)
-        self.assertIn("Overdue", js)
-        self.assertIn("task.owner", js)
-        self.assertIn("due ${task.due_date}", js)
+        self.assertIn('"Overdue"', js)
+        self.assertIn("t.owner", js)
+        self.assertIn('" · due " + t.due_date', js)
+        self.assertIn(js, self._desktop_js())
 
     def test_desktop_detail_fetches_the_same_fields_as_web(self):
-        # Fix 8: expanding a Desktop row fetches GET /tasks/{id} and the
-        # detail endpoint carries every field the web TaskDetail shows.
-        # (No gap: nothing web shows is missing from the endpoint.)
+        # Fix 8: task detail fetches GET /tasks/{id} and the endpoint
+        # carries every field the detail panel shows.
         run_id = self.make_run()
         tid = self.make_task(run_id, description="Close the quarter.",
                              due_date="2026-12-31")
@@ -1030,32 +1027,25 @@ class TestUxUiFixes(DashboardBase):
                     "approved_by", "retry_count", "description",
                     "execution", "dependencies", "dependencies_met",
                     "history"):
-            self.assertIn(key, detail, "Desktop detail renders %s" % key)
+            self.assertIn(key, detail, "detail renders %s" % key)
         self.assertTrue(detail["history"])
-        js = self._desktop_js()
-        self.assertIn("TaskDetailView", js)
-        self.assertIn("`/tasks/${encodeURIComponent(taskId(task))}`", js)
+        self.assertIn('API + "/tasks/" + encodeURIComponent(selectedTaskId)', self._web_js())
 
     def test_desktop_assign_is_a_seat_dropdown(self):
-        # Fix 9: Desktop assign uses a seat <select> fed by the roster,
-        # not a free-text owner input.
-        js = self._desktop_js()
-        self.assertIn("seatOptions.map((s) => jsx('option'", js)
-        self.assertNotIn("placeholder: 'Assign to…'", js)
-        # ApprovalsPanel receives the roster seats to feed the dropdown.
-        self.assertIn(
-            "seats: (data.roster.data && data.roster.data.seats) || []", js)
+        # Fix 9: assign uses a seat <select> fed by the roster, not a
+        # free-text owner input (web, and Desktop which runs the same page).
+        js = self._web_js()
+        self.assertIn('h("option", { value: "" }, "Assign to…")', js)
+        self.assertIn("seats: roster ? roster.seats : []", js)
 
     def test_micro_drift_labels_colors_and_empty_text(self):
-        # Micro-drift: blocked/failed labels distinct; completed and
-        # verified pills differ in color; history empty text matches web.
-        js = self._desktop_js()
-        self.assertIn("blocked: 'Blocked'", js)
-        self.assertIn("failed: 'Failed'", js)
-        self.assertIn("verified: PAL.goldDeep", js)
-        self.assertIn("completed: PAL.green", js)
+        # Micro-drift: blocked/failed labels distinct; history empty text.
+        js = self._web_js()
+        self.assertIn('blocked: "Blocked"', js)
+        self.assertIn('failed: "Failed"', js)
+        self.assertIn(".ceo-status-verified", (ROOT / "dashboard" / "dist" / "style.css").read_text(encoding="utf-8"))
         self.assertIn("No recorded activity yet.", js)
-        self.assertNotIn("No history yet.", js)
+        self.assertIn(js, self._desktop_js())
 
 
 if __name__ == "__main__":

@@ -467,6 +467,8 @@ function createCeoChatWire(deps) {
   // host predates buildWsUrl or the 1.1.0 contract, the panel says so
   // instead of crashing. No method beyond fetchJSON / buildWsUrl is used.
   function chatSdkOk() {
+    // Hermes Desktop hands in its own gateway client (desktop/plugin.js).
+    if (SDK && typeof SDK.createChatClient === "function") return true;
     if (!SDK || typeof SDK.buildWsUrl !== "function" || typeof SDK.fetchJSON !== "function") return false;
     if (typeof WebSocket !== "function") return false;
     if (typeof SDK.sdkVersion !== "string") return false;
@@ -600,6 +602,9 @@ function createCeoChatWire(deps) {
   // so a turn started on one seat keeps streaming while another is open.
   function chatOnEvent(ev) {
     var sid = ev.session_id || null;
+    // Only this bar's own chats. In Hermes Desktop the event stream also
+    // carries the user's other chats, which must never show up here.
+    if (sid && !chatStore.sessionSeats[sid]) return;
     var seat = (sid && chatStore.sessionSeats[sid]) || chatStore.seat;
     if (!seat) return;
     var conv = chatConv(seat);
@@ -774,6 +779,14 @@ function createCeoChatWire(deps) {
     } else {
       conv.failedReason = "Couldn't start a chat with " + chatSeatDisplay(seat) + ". " + chatPlainError(msg);
       chatArmAutoRetry(conv, msg);
+      // In Hermes Desktop, a seat's own agent can always be opened as a
+      // normal Hermes chat, even if this bar can't reach it.
+      var prof = chatSeatProfile(seat, conv);
+      if (prof && typeof SDK.openSeatChat === "function" && !conv.offeredNative) {
+        conv.offeredNative = true;
+        chatAddMsg(seat, { role: "notice", action: "native", seat: seat, profile: prof,
+          text: "You can also talk to " + chatSeatDisplay(seat) + " in a regular Hermes chat." });
+      }
     }
     chatNotify();
   }
@@ -1494,6 +1507,10 @@ function createCeoChatWire(deps) {
       m.action === "fallback"
         ? h(Button, { onClick: function () { chatUseFallback(m.seat || seat); } },
             "Chat with Hermes as " + chatSeatDisplay(m.seat || seat) + " instead")
+        : null,
+      m.action === "native" && typeof SDK.openSeatChat === "function"
+        ? h(Button, { onClick: function () { SDK.openSeatChat(m.profile); } },
+            "Open a chat with " + chatSeatDisplay(m.seat || seat))
         : null);
   }
 
@@ -1530,8 +1547,8 @@ function createCeoChatWire(deps) {
         chatNotify();
         return undefined;
       }
-      chatStore.client = createCeoChatWire({
-        WebSocketCtor: WebSocket,
+      var wireOpts = {
+        WebSocketCtor: typeof WebSocket === "function" ? WebSocket : null,
         buildWsUrl: SDK.buildWsUrl,
         onEvent: chatOnEvent,
         onState: function (s, detail) {
@@ -1570,7 +1587,10 @@ function createCeoChatWire(deps) {
             if (conv.sessionId === sid) chatResumeSession(seat, sid);
           }
         },
-      });
+      };
+      chatStore.client = typeof SDK.createChatClient === "function"
+        ? SDK.createChatClient(wireOpts)
+        : createCeoChatWire(wireOpts);
       chatStore.client.connect();
       setInterval(chatAutoRetryTick, CHAT_RECONNECT_MS);
       // Network back or tab back in view: reconnect now instead of waiting,
@@ -1861,6 +1881,7 @@ function createCeoChatWire(deps) {
       for (var i = 0; i < list.length; i++) if (list[i].profile === p) return list[i];
       return { seat: p, initials: p.slice(0, 2).toUpperCase() };
     }
+    function nameOf(p) { var n = nodeFor(p); return n.display_name || p; }
     var ready = profiles.filter(function (p) { return stateOf(p) === "done"; });
     var needOk = profiles.filter(function (p) { return stateOf(p) === "needs_ok"; });
     var failed = profiles.filter(function (p) { return stateOf(p) === "failed"; });
@@ -1881,7 +1902,7 @@ function createCeoChatWire(deps) {
 
     var findings = [];
     needOk.concat(failed).forEach(function (p) {
-      ((jobs[p] && jobs[p].findings) || []).forEach(function (f) { findings.push(p + ": " + f.what + (f.level ? " (" + f.level + ")" : "")); });
+      ((jobs[p] && jobs[p].findings) || []).forEach(function (f) { findings.push(nameOf(p) + ": " + f.what + (f.level ? " (" + f.level + ")" : "")); });
     });
 
     return h("div", { className: "ceo-team-card", role: "region", "aria-label": "Connect your team" },
@@ -1909,7 +1930,7 @@ function createCeoChatWire(deps) {
       needOk.length
         ? h("div", { className: "ceo-team-ask" },
             h("p", null, "Hermes checks every plugin before adding it, and it wants you to look at CEO Pack for ",
-              needOk.join(", "), ". That's common for plugins that read files or talk to your dashboard."),
+              needOk.map(nameOf).join(", "), ". That's common for plugins that read files or talk to your dashboard."),
             findings.length
               ? h("details", null, h("summary", null, "See what it flagged"),
                   h("ul", null, findings.map(function (f, i) { return h("li", { key: i }, f); })))
@@ -1917,7 +1938,7 @@ function createCeoChatWire(deps) {
         : null,
       failed.length
         ? h("p", { className: "ceo-note ceo-setup-errors" },
-            "Couldn't connect " + failed.join(", ") + ". Hover a name to see why. " +
+            "Couldn't connect " + failed.map(nameOf).join(", ") + ". Hover a name to see why. " +
             (failed.some(function (p) { return /does not exist in the repository|could not be fetched/i.test((jobs[p] || {}).message || ""); })
               ? "Your copy of CEO Pack may have changes that aren't on GitHub yet — update it, restart the dashboard, and try again."
               : "Then try again."))
@@ -2330,7 +2351,10 @@ function createCeoChatWire(deps) {
                       h("span", { className: "ceo-live-row-meta" }, s.seat + " · " + (live ? "active now" : lastActiveText(s.last_activity)))),
                     live ? h("span", { className: "ceo-live-dot", title: "Active in the last 2 minutes" }) : null);
                 })
-              : h(EmptyState, null, "No seats yet."))));
+              : h(EmptyState, null, "No seats yet."),
+            roster.snapshot_loaded
+              ? null
+              : h("p", { className: "ceo-note" }, "Showing the default team — no install settings found yet."))));
     }
 
     // How the team works. Shown on the org chart until a choice is made,
@@ -2518,7 +2542,8 @@ function createCeoChatWire(deps) {
       if (!raw) return;
       var url = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : ("https://" + raw);
       if (!/^https?:/i.test(url)) return;
-      window.open(url, "_blank", "noopener,noreferrer");
+      if (typeof SDK.openExternal === "function") SDK.openExternal(url);
+      else window.open(url, "_blank", "noopener,noreferrer");
       setBrowserOpen(false);
     }
 
@@ -2568,7 +2593,15 @@ function createCeoChatWire(deps) {
                   "aria-label": "Web address",
                 }),
                 h("button", { type: "submit", className: "ceo-btn ceo-btn-primary", disabled: !browserUrl.trim() }, "Open")),
-              h("p", { className: "ceo-note" }, "Opens in a new tab, so you can sign in to the sites your agents need. In the Hermes desktop app this will open its built-in browser."))),
+              typeof SDK.openBrowserPane === "function"
+                ? h("button", {
+                    type: "button", className: "ceo-btn",
+                    onClick: function () { SDK.openBrowserPane(); setBrowserOpen(false); },
+                  }, "Open the Hermes browser")
+                : null,
+              h("p", { className: "ceo-note" }, typeof SDK.openBrowserPane === "function"
+                ? "The Hermes browser opens beside your chats, so you can sign in to the sites your agents need. A web address opens in your usual browser."
+                : "Opens in a new tab, so you can sign in to the sites your agents need."))),
           h("span", { className: "ceo-pop-anchor" },
             h("button", {
               type: "button", className: cn("ceo-tool ceo-tool-icon", settingsOpen && "ceo-tool-active"),

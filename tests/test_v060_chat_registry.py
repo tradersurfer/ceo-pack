@@ -222,7 +222,7 @@ class TestChatBarStatic(unittest.TestCase):
     def test_start_buttons_exist_on_both_surfaces(self):
         desktop = (ROOT / "desktop" / "plugin.js").read_text(encoding="utf-8")
         self.assertIn('/start", {}', self.js)
-        self.assertIn("/start`", desktop)
+        self.assertIn(self.js, desktop)  # Desktop runs the same page
 
     def test_run_is_optional_in_the_create_form(self):
         self.assertIn("New run (automatic)", self.js)

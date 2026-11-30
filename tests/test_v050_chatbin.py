@@ -158,18 +158,14 @@ class ChatBinStaticGuards(unittest.TestCase):
                       INDEX_JS.read_text(encoding="utf-8"))
 
     def test_desktop_is_linkout_only(self):
-        """Desktop v1: a link-out to Sessions, not a composer and not a
-        second chat client (ctx.rest/socket can't reach the host wire)."""
+        """v0.6.0 (Nov 30): Desktop runs the web page itself, chat bar
+        included, on the Desktop app's own gateway connection
+        (host.request / host.onEvent). No WebSocket of its own, no token."""
         src = DESKTOP_JS.read_text(encoding="utf-8")
-        self.assertIn("Open in Sessions", src)
-        self.assertIn("openExternal", src)
-        self.assertIn("/sessions", src)
-        self.assertNotIn("prompt.submit", src)
-        self.assertNotIn("buildWsUrl", src)
-        self.assertNotIn("ChatBin", src)
-        self.assertNotIn("CeoChatWire", src)
-        # v0.6.0: the page follows the user's Hermes theme (owner's call,
-        # Nov 29). The v2.4 fixed navy palette is gone.
+        self.assertIn("function webPage(window)", src)
+        self.assertIn("host.request(", src)
+        self.assertIn("host.onEvent('*'", src)
+        self.assertIn("createChatClient", src)
         self.assertGreater(src.count("var(--color-"), 0,
                            "Desktop must read the host theme color tokens")
         self.assertIn("var(--color-primary-foreground", src,

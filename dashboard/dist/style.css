@@ -863,7 +863,9 @@
 
 .ceo-chat-assistant {
   align-self: flex-start;
-  background: var(--color-muted, #2a2a2a);
+  /* Works on light and dark themes alike (a fixed dark fallback made
+     light-theme replies dark-on-dark). */
+  background: color-mix(in srgb, var(--color-foreground, #e5e5e5) 8%, transparent);
 }
 
 .ceo-chat-text {
@@ -872,7 +874,7 @@
 }
 
 .ceo-chat-code {
-  background: var(--color-muted, #111);
+  background: color-mix(in srgb, var(--color-foreground, #e5e5e5) 10%, transparent);
   color: var(--color-foreground, #e5e5e5);
   padding: 8px;
   border-radius: 6px;

@@ -638,6 +638,32 @@ def reject_task_route(task_id: str, body: Optional[dict] = None):
     return _public_task(_tasks.get_task(task_id))
 
 
+@router.post("/tasks/{task_id}/start")
+def start_task_route(task_id: str, body: Optional[dict] = None):
+    """Owner starts an assigned task (assigned -> running). Before v0.6.0
+    nothing in the dashboard could do this, so a task created and assigned
+    by hand could never reach running, and so could never be completed. A
+    blocked or failed task can be restarted the same way."""
+    _require_db()
+    task = _write_task_or_404(task_id)
+    status = task.get("status")
+    if status not in ("assigned", "blocked", "failed"):
+        if status == "running":
+            detail = "Task is already running."
+        elif status in ("proposed", "approved"):
+            detail = "Task is '%s'. Assign it to a seat first, then start it." % status
+        else:
+            detail = "Task is '%s'. A %s task cannot be started." % (status, status)
+        raise HTTPException(status_code=409, detail=detail)
+    try:
+        ok = _tasks.update_task_status(task_id, "running", actor="owner (dashboard)", note="Started from the dashboard")
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+    if not ok:
+        raise HTTPException(status_code=409, detail="Task could not be started (it may have moved already)")
+    return _public_task(_tasks.get_task(task_id))
+
+
 @router.post("/tasks/{task_id}/complete")
 def complete_task_route(task_id: str, body: Optional[dict] = None):
     _require_db()

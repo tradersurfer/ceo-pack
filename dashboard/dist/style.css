@@ -1099,3 +1099,11 @@
   .ceo-chatbar-row { flex-wrap: wrap; }
   .ceo-chatbar-row .ceo-chat-input { flex-basis: 100%; order: 5; }
 }
+
+.ceo-chat-inline-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--color-muted, rgba(127, 127, 127, 0.15));
+}

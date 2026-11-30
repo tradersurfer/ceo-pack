@@ -9,7 +9,7 @@
  * light. v2.4 painted the page a fixed deep-navy palette.
  *
  * v0.6.0 (owner's call, Nov 29): the page follows the user's Hermes theme
- * again. PAL below maps every role to the app's --ui-* vars, so whatever
+ * again. PAL below maps every role to the app's theme color tokens, so whatever
  * appearance the user already set in Hermes is what this page shows. The
  * layout, live panel, glows and flash behavior from v2.4 stay.
  *
@@ -65,17 +65,22 @@ const QUERY_ROOT = ['ceo-pack']
 // CEO identity + primary actions, cyan = operational, green = live /
 // verified, red = failure, yellow = pending attention.
 const PAL = {
-  bg0: 'var(--ui-bg-primary, #ffffff)',
-  bg1: 'var(--ui-bg-secondary, #f6f6f6)',
-  panel: 'var(--ui-bg-elevated, #ffffff)',
-  panel2: 'var(--ui-bg-tertiary, #eeeeee)',
-  line: 'var(--ui-stroke-secondary, #dddddd)',
-  lineGold: 'var(--ui-accent, #c98f2a)',
-  text: 'var(--ui-text-primary, #111111)',
-  muted: 'var(--ui-text-secondary, #555555)',
-  gold: 'var(--ui-accent, #c98f2a)',
-  goldDeep: 'var(--ui-accent-secondary, var(--ui-accent, #a8741d))',
-  goldText: 'var(--ui-bg-primary, #ffffff)',
+  // Surfaces and text: Hermes Desktop's semantic color tokens. (--ui-bg-*
+  // are translucent accent tints, not surfaces — using them for the page
+  // made accent-on-accent text unreadable.)
+  bg0: 'var(--color-background, #ffffff)',
+  bg1: 'var(--color-card, #fafafa)',
+  panel: 'var(--color-card, #ffffff)',
+  panel2: 'var(--color-muted, #f1f1f1)',
+  line: 'var(--color-border, #dddddd)',
+  lineGold: 'var(--color-primary, #c98f2a)',
+  text: 'var(--color-foreground, #111111)',
+  muted: 'var(--color-muted-foreground, #555555)',
+  // Accent pair: the fill and the text color Hermes pairs with it.
+  gold: 'var(--color-primary, #c98f2a)',
+  goldDeep: 'var(--color-primary, #a8741d)',
+  goldText: 'var(--color-primary-foreground, #ffffff)',
+  // Status colors.
   teal: 'var(--ui-cyan, #4c7f8c)',
   green: 'var(--ui-green, #2f9e5b)',
   red: 'var(--ui-red, #d04a5a)',
@@ -370,6 +375,7 @@ function CeoPackPage() {
     approve: (id) => write(`/tasks/${id}/approve`, { method: 'POST' }),
     reject: (id) => write(`/tasks/${id}/reject`, { method: 'POST', body: { note: 'Rejected from Desktop' } }),
     assign: (id, owner) => write(`/tasks/${id}/assign`, { method: 'POST', body: { owner } }),
+    start: (id) => write(`/tasks/${id}/start`, { method: 'POST', body: {} }),
     complete: (id) => write(`/tasks/${id}/complete`, { method: 'POST', body: {} }),
     create: (body) => write('/tasks', { method: 'POST', body })
   }
@@ -745,6 +751,7 @@ function TaskCard({ task, writes, busy, changed, showPending, seats }) {
   const canApprove = task.status === 'proposed' && task.approval_required
   const canAssign = task.status === 'approved' || task.status === 'proposed'
   const canComplete = task.status === 'running'
+  const canStart = ['assigned', 'blocked', 'failed'].includes(task.status)
   const seatOptions = seats || []
   // Stage 1 gate note (web ApprovalRow parity): whether approving mints
   // a one-time ticket for the recorded action or is approval-only. The
@@ -808,6 +815,13 @@ function TaskCard({ task, writes, busy, changed, showPending, seats }) {
             onClick: () => writes.reject(taskId(task)),
             style: { padding: '4px 12px', border: `1px solid ${PAL.red}`, background: 'transparent', color: PAL.red, cursor: 'pointer', borderRadius: '4px' },
             children: 'Reject'
+          }) : null,
+          canStart ? jsx('button', {
+            type: 'button', disabled: busy,
+            onClick: () => writes.start(taskId(task)),
+            title: 'Moves the task to running so it can be completed.',
+            style: { padding: '4px 12px', border: `1px solid ${PAL.gold}`, background: `linear-gradient(90deg, ${PAL.gold}, ${PAL.goldDeep})`, color: PAL.goldText, fontWeight: 700, cursor: 'pointer', borderRadius: '4px' },
+            children: task.status === 'assigned' ? 'Start' : 'Restart'
           }) : null,
           canComplete ? jsx('button', {
             type: 'button', disabled: busy,

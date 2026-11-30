@@ -151,7 +151,25 @@ def _tool_prompt(tool, instruction, raw):
     )
 
 
-def _ceo_command(raw_args):
+# The plugin context from register(); /ceo <goal> uses it to queue the
+# goal as a real user turn (ctx.inject_message) instead of only printing.
+_PLUGIN_CTX = None
+
+_INJECT_HINT = (
+    " To have /ceo start the reply itself, set "
+    "plugins.entries.ceo-pack.allow_gateway_injection: true in your Hermes config."
+)
+
+
+def _ceo_goal_turn(raw):
+    return (
+        "CEO mode is on for this session. Read my words below, work out the "
+        "goal, say it back in one plain sentence, then follow the "
+        "ceo-pack-usage skill.\n\nMy words: " + raw
+    )
+
+
+def _ceo_command(raw_args, session_key=None, **_session_ctx):
     """Short state replies for /ceo — the host prints the command's return
     value as the visible reply, so a long instruction prompt shows up as a
     wall of text. The flow itself lives in the ceo-pack-usage skill; the
@@ -173,12 +191,25 @@ def _ceo_command(raw_args):
             "What business goal should we work on first? "
             "Use '/ceo off' to turn it off."
         )
-    return (
+    fallback = (
         "CEO ON for this session. Read the user's words below, work out "
         "the goal, say it back in one plain sentence, then follow the "
         "ceo-pack-usage skill. Use '/ceo off' to turn it off. "
         f"Input was: {raw_args}"
     )
+    # A slash command's return value is only printed, it never starts a
+    # model turn (live test, Nov 29: /ceo <goal> just showed this text).
+    # Queue the goal as a user turn so the agent actually answers it.
+    inject = getattr(_PLUGIN_CTX, "inject_message", None)
+    if not callable(inject):
+        return fallback
+    try:
+        queued = inject(_ceo_goal_turn(raw), role="user", session_key=session_key or None)
+    except Exception:
+        queued = False
+    if queued:
+        return f"CEO ON. Working on: {raw}"
+    return fallback + _INJECT_HINT
 
 
 def _q4_command(raw_args):
@@ -232,6 +263,8 @@ def _apply_install_config(ctx):
     for note in notes:
         logger.warning("CEO Pack install config: %s", note)
 def register(ctx):
+    global _PLUGIN_CTX
+    _PLUGIN_CTX = ctx
     _apply_install_config(ctx)
 
     # --- Persist the applied roster for the dashboard tab ---

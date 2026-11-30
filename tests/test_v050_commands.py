@@ -143,6 +143,33 @@ class TestCommandPrompts(unittest.TestCase):
         self.assertNotIn("Never route before the brief", out)
         self.assertLess(len(out), 300)
 
+    def test_ceo_goal_queues_a_real_turn_when_the_host_allows_it(self):
+        # Live test, Nov 29: a slash command's text is only printed, so
+        # /ceo <goal> never started a reply. It now queues the goal as a
+        # user turn through ctx.inject_message.
+        calls = []
+        self.ctx.inject_message = lambda content, role="user", session_key=None: (
+            calls.append((content, role, session_key)) or True)
+        try:
+            out = self.ctx.commands["ceo"]["fn"]("set up my business", session_key="sk-1")
+        finally:
+            del self.ctx.inject_message
+        self.assertEqual(out, "CEO ON. Working on: set up my business")
+        self.assertEqual(len(calls), 1)
+        content, role, key = calls[0]
+        self.assertEqual((role, key), ("user", "sk-1"))
+        self.assertIn("say it back in one plain sentence", content)
+        self.assertIn("My words: set up my business", content)
+
+    def test_ceo_goal_says_how_to_enable_when_injection_is_refused(self):
+        self.ctx.inject_message = lambda *a, **k: False
+        try:
+            out = self.ctx.commands["ceo"]["fn"]("set up my business")
+        finally:
+            del self.ctx.inject_message
+        self.assertIn("say it back in one plain sentence", out)
+        self.assertIn("allow_gateway_injection: true", out)
+
     def test_ceo_on_is_a_short_confirmation(self):
         out = self.ctx.commands["ceo"]["fn"]("on")
         self.assertIn("CEO ON", out)

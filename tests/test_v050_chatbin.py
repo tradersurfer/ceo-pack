@@ -85,6 +85,7 @@ class ChatBinStaticGuards(unittest.TestCase):
             "/tasks/{task_id}/reject",
             "/tasks/{task_id}/assign",
             "/tasks/{task_id}/complete",
+            "/tasks/{task_id}/start",
             "/chat/turn",
         })
 
@@ -165,8 +166,12 @@ class ChatBinStaticGuards(unittest.TestCase):
         self.assertNotIn("CeoChatWire", src)
         # v0.6.0: the page follows the user's Hermes theme (owner's call,
         # Nov 29). The v2.4 fixed navy palette is gone.
-        self.assertGreater(src.count("var(--ui-"), 0,
-                           "Desktop must read the host --ui-* theme vars")
+        self.assertGreater(src.count("var(--color-"), 0,
+                           "Desktop must read the host theme color tokens")
+        self.assertIn("var(--color-primary-foreground", src,
+                      "text on the accent fill must use the paired foreground")
+        self.assertNotIn("var(--ui-bg-primary", src,
+                         "--ui-bg-primary is an accent tint, not a surface")
         self.assertNotIn("#060b16", src, "fixed v2.4 navy background is back")
 
 

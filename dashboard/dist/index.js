@@ -400,6 +400,8 @@ function createCeoChatWire(deps) {
   // read as "send does nothing", so a stalled create gives up sooner and
   // says why.
   var CHAT_CREATE_TIMEOUT_MS = 45000;
+  // After the wire's quick retries give up, try again this often.
+  var CHAT_RECONNECT_MS = 15000;
 
   var chatStore = {
     client: null,
@@ -794,10 +796,12 @@ function createCeoChatWire(deps) {
       // Never drop a message silently: keep it and say why it didn't go.
       if (!isRetry) chatAddMsg(seat, { role: "user", text: text });
       conv.failedSend = text;
-      conv.failedReason = "Not connected to Hermes, so this wasn't sent. It's kept here. Press Retry once the dot is green.";
+      conv.failedOffline = true;
+      conv.failedReason = "Waiting for Hermes. This sends on its own when the connection is back, or press Retry.";
       chatNotify();
       return;
     }
+    conv.failedOffline = false;
     if (!isRetry) chatAddMsg(seat, { role: "user", text: text });
     if (!conv.sessionId) {
       conv.creating = true;
@@ -996,6 +1000,7 @@ function createCeoChatWire(deps) {
     var status = d.task_status || d.status;
     var assignable = status === "proposed" || status === "approved";
     var completable = status === "running";
+    var startable = status === "assigned" || status === "blocked" || status === "failed";
     return h(Card, { className: "ceo-detail" },
       h(CardHeader, null,
         h(CardTitle, null, d.title || "(untitled task)"),
@@ -1030,6 +1035,15 @@ function createCeoChatWire(deps) {
                 disabled: !assignSeat || props.assignBusy,
                 onClick: function () { props.onAssign(assignSeat); },
               }, props.assignBusy ? "Assigning…" : "Assign"))
+          : null,
+        startable
+          ? h("div", { className: "ceo-detail-assign" },
+              h("h4", null, "Start"),
+              h(Button, {
+                disabled: props.startBusy,
+                onClick: function () { props.onStart(); },
+              }, props.startBusy ? "Starting…" : (status === "assigned" ? "Start" : "Restart")),
+              h("p", { className: "ceo-note" }, "Moves the task to running so it can be completed."))
           : null,
         completable
           ? h("div", { className: "ceo-detail-assign" },
@@ -1250,8 +1264,38 @@ function createCeoChatWire(deps) {
       h("p", { className: "ceo-note" }, gateNote));
   }
 
-  // Plain-text bubbles + code fences only — no full markdown, no tables,
-  // no link rendering. ``` toggles code; the rest renders pre-wrapped.
+  // Light markdown: code fences, inline `code`, **bold**, and # headings
+  // shown bold. No tables, no link rendering. Everything is built as React
+  // elements, never as HTML, so reply text can't inject markup.
+  function renderChatInline(line, keyBase) {
+    var out = [];
+    var re = /(\*\*[^*\n]+\*\*|`[^`\n]+`)/g;
+    var last = 0, m, n = 0;
+    while ((m = re.exec(line)) !== null) {
+      if (m.index > last) out.push(line.slice(last, m.index));
+      var tok = m[0];
+      out.push(tok.charAt(0) === "`"
+        ? h("code", { key: keyBase + "c" + (n++), className: "ceo-chat-inline-code" }, tok.slice(1, -1))
+        : h("strong", { key: keyBase + "b" + (n++) }, tok.slice(2, -2)));
+      last = m.index + tok.length;
+    }
+    if (last < line.length) out.push(line.slice(last));
+    return out;
+  }
+
+  function renderChatProse(seg, keyBase) {
+    var lines = seg.split("\n");
+    var out = [];
+    lines.forEach(function (line, j) {
+      if (j > 0) out.push("\n");
+      var head = /^#{1,6}\s+(.*)$/.exec(line);
+      out.push(head
+        ? h("strong", { key: keyBase + "h" + j }, renderChatInline(head[1], keyBase + "h" + j))
+        : renderChatInline(line, keyBase + "l" + j));
+    });
+    return out;
+  }
+
   function renderChatText(text) {
     var parts = String(text || "").split(/```/);
     return parts.map(function (seg, i) {
@@ -1259,7 +1303,7 @@ function createCeoChatWire(deps) {
         var code = seg.replace(/^[a-zA-Z0-9_-]+\n/, "").replace(/^\n/, "").replace(/\n$/, "");
         return h("pre", { key: i, className: "ceo-chat-code" }, code);
       }
-      return h("div", { key: i, className: "ceo-chat-text" }, seg);
+      return h("div", { key: i, className: "ceo-chat-text" }, renderChatProse(seg, "s" + i));
     });
   }
 
@@ -1325,6 +1369,24 @@ function createCeoChatWire(deps) {
         onEvent: chatOnEvent,
         onState: function (s, detail) {
           chatStore.conn = s;
+          if (chatStore.reconnectTimer) { clearTimeout(chatStore.reconnectTimer); chatStore.reconnectTimer = null; }
+          if (s === "failed" && !(detail && (detail.code === 4401 || detail.code === 4403 || detail.code === 4404))) {
+            // The wire stops after its quick retries. Keep trying slowly so
+            // the bar comes back by itself after an outage or a restart.
+            chatStore.reconnectTimer = setTimeout(function () {
+              chatStore.reconnectTimer = null;
+              if (chatStore.client && chatStore.conn === "failed") chatStore.client.manualRetry();
+            }, CHAT_RECONNECT_MS);
+          }
+          if (s === "open") {
+            // Send anything that was typed while the connection was down.
+            Object.keys(chatStore.convs).forEach(function (seatKey) {
+              var c = chatStore.convs[seatKey];
+              if (c && c.failedOffline && c.failedSend && !c.running && !c.creating) {
+                setTimeout(function () { chatSend(seatKey, c.failedSend, true); }, 0);
+              }
+            });
+          }
           if (s === "failed") {
             chatStore.banner = { text: (detail && detail.message) || "Couldn't reach the gateway — check it's running, then reopen chat.", retry: true };
           } else if (s === "retrying") {
@@ -1343,6 +1405,12 @@ function createCeoChatWire(deps) {
         },
       });
       chatStore.client.connect();
+      // Network back or tab back in view: reconnect now instead of waiting.
+      var wake = function () {
+        if (chatStore.client && chatStore.conn === "failed") chatStore.client.manualRetry();
+      };
+      window.addEventListener("online", wake);
+      document.addEventListener("visibilitychange", function () { if (!document.hidden) wake(); });
       return undefined;
     }, []);
 
@@ -1910,6 +1978,11 @@ function createCeoChatWire(deps) {
                   onAssign: function (seat) {
                     doWrite("assign:" + selectedTask.task_id,
                       postJSON("/tasks/" + encodeURIComponent(selectedTask.task_id) + "/assign", { owner: seat }));
+                  },
+                  startBusy: writeBusy === "start:" + selectedTask.task_id,
+                  onStart: function () {
+                    doWrite("start:" + selectedTask.task_id,
+                      postJSON("/tasks/" + encodeURIComponent(selectedTask.task_id) + "/start", {}));
                   },
                   completeBusy: writeBusy === "complete:" + selectedTask.task_id,
                   onComplete: function () {

@@ -143,6 +143,30 @@ class TestChatTurnRoute(ChatRegistryBase):
         self.assertEqual(run["goal"], "Pay vendors")
 
 
+class TestStartRoute(ChatRegistryBase):
+    def _assigned_task(self):
+        out = api.create_task_route(body={"seat": "CFO", "title": "Q4 closeout"})
+        api.assign_task_route(out["task_id"], body={"owner": "CFO"})
+        return out["task_id"]
+
+    def test_assigned_task_starts_then_completes(self):
+        tid = self._assigned_task()
+        self.assertEqual(api.start_task_route(tid)["status"], "running")
+        self.assertEqual(tasks_mod.get_task(tid)["status"], "running")
+        api.complete_task_route(tid)
+        self.assertEqual(tasks_mod.get_task(tid)["status"], "completed")
+
+    def test_start_refusals_are_visible(self):
+        tid = self._assigned_task()
+        api.start_task_route(tid)
+        code, _ = _err_of(lambda: api.start_task_route(tid))
+        self.assertEqual(code, 409)
+        fresh = api.create_task_route(body={"seat": "CFO", "title": "Not assigned"})["task_id"]
+        code, detail = _err_of(lambda: api.start_task_route(fresh))
+        self.assertEqual(code, 409)
+        self.assertIn("Assign it", detail)
+
+
 class TestChatBarStatic(unittest.TestCase):
     """Guards on the shipped bundle: no silent send, turns reach the
     registry, and the bar is a bottom strip tied to the selected seat."""
@@ -154,7 +178,7 @@ class TestChatBarStatic(unittest.TestCase):
     def test_send_never_fails_silently(self):
         body = self.js[self.js.index("function chatSend("):self.js.index("function chatResumeSession(")]
         self.assertNotIn('chatStore.conn !== "open") return;', body)
-        self.assertIn("Not connected to Hermes", body)
+        self.assertIn("Waiting for Hermes", body)
         self.assertNotIn('"Hermes is busy — retry"', self.js)
 
     def test_turns_are_mirrored_to_the_registry(self):
@@ -167,6 +191,20 @@ class TestChatBarStatic(unittest.TestCase):
         self.assertIn("selectedSeat: selectedSeat", self.js)
         self.assertIn(".ceo-chatbar {", self.css)
         self.assertIn("aspect-ratio: 4 / 1", self.css)
+
+    def test_bar_reconnects_and_sends_what_was_queued(self):
+        self.assertIn("CHAT_RECONNECT_MS", self.js)
+        self.assertIn('addEventListener("online"', self.js)
+        self.assertIn("c.failedOffline && c.failedSend", self.js)
+
+    def test_replies_render_bold_and_inline_code(self):
+        self.assertIn("function renderChatInline", self.js)
+        self.assertIn('h("strong"', self.js)
+
+    def test_start_buttons_exist_on_both_surfaces(self):
+        desktop = (ROOT / "desktop" / "plugin.js").read_text(encoding="utf-8")
+        self.assertIn('/start", {}', self.js)
+        self.assertIn("/start`", desktop)
 
     def test_run_is_optional_in_the_create_form(self):
         self.assertIn("New run (automatic)", self.js)

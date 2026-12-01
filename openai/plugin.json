@@ -10,7 +10,16 @@
   "homepage": "https://github.com/tradersurfer/ceo-pack",
   "repository": "https://github.com/tradersurfer/ceo-pack",
   "license": "MIT",
-  "keywords": ["business", "planning", "executive", "c-suite", "delegation", "decisions", "approvals", "small business"],
+  "keywords": [
+    "business",
+    "planning",
+    "executive",
+    "c-suite",
+    "delegation",
+    "decisions",
+    "approvals",
+    "small business"
+  ],
   "extensions": {
     "com.openai": {
       "interface": {
@@ -30,6 +39,8 @@
         ],
         "websiteURL": "https://github.com/tradersurfer/ceo-pack",
         "supportURL": "https://github.com/tradersurfer/ceo-pack/issues",
+        "privacyPolicyURL": "https://github.com/tradersurfer/ceo-pack/blob/main/openai/PRIVACY.md",
+        "termsOfServiceURL": "https://github.com/tradersurfer/ceo-pack/blob/main/openai/TERMS.md",
         "defaultPrompt": [
           "Plan my product launch for next month",
           "Who should own our pricing change?",
@@ -42,7 +53,9 @@
       },
       "onboardingSkill": "./skills/get-started/SKILL.md",
       "publication": {
-        "countries": ["US"],
+        "countries": [
+          "US"
+        ],
         "release_notes": "Initial release: CEO Pack's C-suite method as skills. Eight executive seats, the Brief, Route, Plan, Assign, Do, Verify and Log loop, owner approval checkpoints, verification, a decision log, a daily check and a year-end closeout checklist."
       }
     }

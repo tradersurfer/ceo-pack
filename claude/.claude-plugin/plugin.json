@@ -10,8 +10,16 @@
   "homepage": "https://github.com/tradersurfer/ceo-pack",
   "repository": "https://github.com/tradersurfer/ceo-pack",
   "license": "MIT",
-  "keywords": ["business", "planning", "executive", "c-suite", "delegation", "decisions", "approvals", "small business"],
-  "icon": "./assets/logo.png",
+  "keywords": [
+    "business",
+    "planning",
+    "executive",
+    "c-suite",
+    "delegation",
+    "decisions",
+    "approvals",
+    "small business"
+  ],
   "documentationUrl": "https://github.com/tradersurfer/ceo-pack/blob/main/claude/README.md",
   "supportUrl": "https://github.com/tradersurfer/ceo-pack/issues",
   "privacyPolicyUrl": "https://github.com/tradersurfer/ceo-pack/blob/main/claude/PRIVACY.md"

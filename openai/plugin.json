@@ -1,0 +1,50 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "ceo-pack",
+  "version": "1.0.0",
+  "description": "An AI C-suite for business owners. CEO Pack turns what you need into a plan, gives each job to the right executive seat, checks the work before calling it done, and stops for your OK before anything external, priced, legal, financial or irreversible.",
+  "author": {
+    "name": "tradersurfer",
+    "url": "https://github.com/tradersurfer"
+  },
+  "homepage": "https://github.com/tradersurfer/ceo-pack",
+  "repository": "https://github.com/tradersurfer/ceo-pack",
+  "license": "MIT",
+  "keywords": ["business", "planning", "executive", "c-suite", "delegation", "decisions", "approvals", "small business"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "CEO Pack",
+        "shortDescription": "Your AI C-suite, plain words",
+        "longDescription": "CEO Pack gives a business owner an AI leadership team inside the conversation: CEO, CFO, COO, CTO, CMO, CLO, CRO and a Chief of Staff.\n\nTell it what the business needs in plain words. CEO Pack briefs the goal, routes each job to the right seat, plans the work, assigns one owner and a due date, helps do the work, checks the result against clear acceptance criteria, and keeps a decision log.\n\nYou stay in charge. Nothing external, priced, shipped, legal, financial or irreversible goes ahead without your explicit OK in chat. A plan, a draft or an earlier approval is never treated as permission.\n\nWho it's for: owners and operators of small and growing businesses who want clearer priorities, defined responsibilities and verified results.\n\nLimitations: CEO Pack works through the conversation. Its task board and decision log live in the chat and are not saved across chats. It does not send, publish, pay, file or sign anything by itself, and it is not a substitute for a licensed accountant, tax professional or attorney.",
+        "developerName": "tradersurfer",
+        "category": "Productivity",
+        "capabilities": [
+          "Plan business goals",
+          "Route work to C-suite seats",
+          "Owner approval checkpoints",
+          "Verify work before done",
+          "Decision log",
+          "Daily executive check",
+          "Year-end closeout checklist"
+        ],
+        "websiteURL": "https://github.com/tradersurfer/ceo-pack",
+        "supportURL": "https://github.com/tradersurfer/ceo-pack/issues",
+        "defaultPrompt": [
+          "Plan my product launch for next month",
+          "Who should own our pricing change?",
+          "Give me today's CEO check"
+        ],
+        "brandColor": "#1E7A4F",
+        "brandColorDark": "#DEB24A",
+        "composerIcon": "./assets/composer-icon.png",
+        "logo": "./assets/logo.png"
+      },
+      "onboardingSkill": "./skills/get-started/SKILL.md",
+      "publication": {
+        "countries": ["US"],
+        "release_notes": "Initial release: CEO Pack's C-suite method as skills. Eight executive seats, the Brief, Route, Plan, Assign, Do, Verify and Log loop, owner approval checkpoints, verification, a decision log, a daily check and a year-end closeout checklist."
+      }
+    }
+  }
+}

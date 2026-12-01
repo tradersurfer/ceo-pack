@@ -111,7 +111,8 @@ class TestRegistryCarryOver(unittest.TestCase):
 
 class TestSeatInstallCommands(OrgBase):
     def test_commands_cover_each_seat_profile_on_both_shells(self):
-        cmds = seat_profiles.install_commands(["cfo-agent", "sales-bot"], source="https://example.com/ceo-pack.git")
+        # revision="" keeps this independent of whether the suite runs inside a git checkout.
+        cmds = seat_profiles.install_commands(["cfo-agent", "sales-bot"], source="https://example.com/ceo-pack.git", revision="")
         for shell in ("powershell", "bash"):
             self.assertIn("cfo-agent", cmds[shell])
             self.assertIn("sales-bot", cmds[shell])

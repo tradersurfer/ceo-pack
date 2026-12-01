@@ -30,7 +30,7 @@ The skills appear under the plugin name, for example `/ceo-pack:get-started`. To
 
 ## What's inside
 
-- `.claude-plugin/plugin.json`: the plugin manifest
+- `.claude-plugin/`: the plugin manifest and the plugin icon
 - `skills/`: nine skills
   - `get-started` (onboarding)
   - `ceo-orchestrate`
@@ -41,7 +41,6 @@ The skills appear under the plugin name, for example `/ceo-pack:get-started`. To
   - `ceo-decision-log`
   - `ceo-daily-check`
   - `year-end-closeout`
-- `assets/`: the plugin logo and composer icon (512 px, square)
 
 ## Keeping it in sync with the ChatGPT copy
 

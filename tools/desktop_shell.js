@@ -39,7 +39,8 @@ let pluginCtx = null
 const DESKTOP_CSS = `
 .ceo-desk { height: 100%; overflow-y: auto; background: var(--color-background, transparent); color: var(--color-foreground, inherit);
   --color-warning: var(--ui-yellow, #c99a1a); --color-success: var(--ui-green, #2f9e5b);
-  --color-destructive: var(--ui-red, #d04a5a); --color-accent: var(--ui-cyan, #4c7f8c); }
+  --color-destructive: var(--ui-red, #d04a5a); --color-accent: var(--ui-cyan, #4c7f8c);
+  --ceo-teal: var(--ui-cyan, #4c7f8c); }
 .ceo-desk .ceo-pack { background: none; }
 .ceo-hbtn { height: 28px; padding: 0 10px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600;
   border: 1px solid var(--color-border, #ccc); background: var(--color-card, transparent); color: inherit; }

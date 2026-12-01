@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.1 (unreleased): dashboard fixes from a live check
+
+- **Readable on every Hermes theme.**
+  - Text now follows the theme's own text color (`--color-card-foreground` / `--color-midground`). Hermes leaves `--color-foreground` unset, so labels used to fall back to light grey and vanished on light themes such as Nous Blue.
+  - The teal highlights (the RUNNING card, the hot-card sweep, assigned badges, your chat bubbles) now use a real teal (`--ceo-teal`). Hermes themes use `--color-accent` as a faint hover background, not a highlight.
+- **The org chart no longer hides seats.** On a narrow window the seat row was wider than its box, and centering pushed the first seats (CFO, COO) past the left edge, where no scrollbar could reach them. The row now starts at the left and scrolls.
+- Desktop maps the new teal to its own cyan. Tests: `tests/test_v061_theme.py`.
+
 ## 0.6.0 — dashboard visual redesign (Chat's spec, Nov 20, 2026)
 - Live-test round, Nov 30 (Hermes' full run on the owner's laptop, plus the owner's markups):
   - Seat installs: all seven failed with "Plugin subdirectory 'v0.6.0-chat-bar' does not exist". Hermes reads `url#name` as a subdirectory, not a branch. Seats now install the exact commit the main copy runs (Hermes' `ref`, read from `.git` with no subprocess), so every seat is on the same version; the do-it-yourself command uses `--ref` too. Checked against GitHub with Hermes' own clone + fetch-by-SHA steps.

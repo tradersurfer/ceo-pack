@@ -1,0 +1,18 @@
+{
+  "name": "ceo-pack",
+  "displayName": "CEO Pack",
+  "version": "1.0.0",
+  "description": "An AI C-suite for business owners. CEO Pack turns what you need into a plan, gives each job to the right executive seat, checks the work before calling it done, and stops for your OK before anything external, priced, legal, financial or irreversible.",
+  "author": {
+    "name": "tradersurfer",
+    "url": "https://github.com/tradersurfer"
+  },
+  "homepage": "https://github.com/tradersurfer/ceo-pack",
+  "repository": "https://github.com/tradersurfer/ceo-pack",
+  "license": "MIT",
+  "keywords": ["business", "planning", "executive", "c-suite", "delegation", "decisions", "approvals", "small business"],
+  "icon": "./assets/logo.png",
+  "documentationUrl": "https://github.com/tradersurfer/ceo-pack/blob/main/claude/README.md",
+  "supportUrl": "https://github.com/tradersurfer/ceo-pack/issues",
+  "privacyPolicyUrl": "https://github.com/tradersurfer/ceo-pack/blob/main/claude/PRIVACY.md"
+}

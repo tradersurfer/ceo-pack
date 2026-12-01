@@ -1,0 +1,14 @@
+{
+  "name": "tradersurfer-plugins",
+  "description": "CEO Pack: an AI C-suite for business owners, as Claude skills",
+  "owner": {
+    "name": "tradersurfer"
+  },
+  "plugins": [
+    {
+      "name": "ceo-pack",
+      "source": "./claude",
+      "description": "An AI C-suite for business owners: plan, route work to executive seats, verify, and stop for the owner's OK."
+    }
+  ]
+}

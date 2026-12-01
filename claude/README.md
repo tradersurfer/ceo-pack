@@ -41,7 +41,7 @@ The skills appear under the plugin name, for example `/ceo-pack:get-started`. To
   - `ceo-decision-log`
   - `ceo-daily-check`
   - `year-end-closeout`
-- `assets/`: `logo.png` and `composer-icon.png` (512 px, square)
+- `assets/`: the plugin logo and composer icon (512 px, square)
 
 ## Keeping it in sync with the ChatGPT copy
 

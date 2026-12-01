@@ -34,6 +34,11 @@ Upload it at platform.openai.com/plugins → **Upload new or existing plugin**. 
 
 Nothing external, priced, shipped, legal, financial or irreversible goes ahead without the owner's explicit OK in chat.
 
+## Policies
+
+- Privacy: `PRIVACY.md`
+- Terms: `TERMS.md`
+
 ## Limits
 
 - The task board and decision log live in the conversation and aren't saved across chats.

@@ -70,20 +70,30 @@ commands for the owner to run once); `mode` is `single`,
 only (`single` creates/installs nothing). `POST /org/on` `{on: bool}` — the
 org-wide CEO switch, same as `/ceo on|off`. 400 on bad input.
 
-`GET /seats/install` — `{profiles, installed: {profile: true|false|null}, busy, jobs: {profile: {state, message, findings}}}`. States: `waiting`, `working`, `done`, `needs_ok` (Hermes' safety check flagged something; `findings` says what), `failed`.
-`POST /seats/install` `{profiles?: [..], accept_caution?: bool}` — the owner said yes: queue Hermes' own installer for those seat profiles (default: every seat profile without CEO Pack), one at a time in the background. Seats mode only (409 otherwise). `accept_caution: true` is sent only from the "Add anyway" button after a caution verdict; a dangerous verdict is never forced. The main agent's profile is never touched.
+`GET /seats/install` — read-only. `{status, profiles, installed: {profile: true|false|null}, commands: {powershell, bash, source}}`. `installed` comes from each seat profile's `plugins/*/plugin.yaml` (through Hermes' public `get_profile_dir`); `null` means Hermes couldn't say. `commands` are Hermes' own commands for the owner to run (install at the pinned commit with `--enable`, then `config set plugins.entries.ceo-pack.allow_gateway_injection true`). CEO Pack never installs itself into another profile or writes its config; there is no install route.
 
 ## Seat agents (v0.6.x)
 
 `GET /seats/profiles` — per seat: `{seat, profile, suggested, exists, bound}`.
-`POST /seats/{seat}/profile` — body `{}` creates the seat's Hermes profile
-through Hermes' own `provision_profile` (or binds an existing profile with
-the seat's name) and binds it; body `{profile}` binds that existing profile.
-Returns `{status, seat, outcome, profile}`; `outcome` is `created`,
-`bound_existing`, `bound_main_agent`, `already_bound` or `bound`.
-409 unless the org mode is `seats`. It never installs CEO Pack into the
-profile; see `GET /org` for the owner's command. 400 unknown seat or bad name,
-502 when Hermes refused the create (reason in `detail`).
+`POST /seats/{seat}/profile` — one of three bodies:
+- `{}` links an agent the owner already has (a profile that clearly is this
+  seat by name or description, or the main agent for COO). It never creates
+  one: with no match it returns `outcome: needs_choice` and the seat stays
+  unbound.
+- `{create: true, share_keys: bool}` creates the seat's profile through
+  Hermes' own `provision_profile` (seat SOUL.md, no PATH alias) and binds it.
+  Nothing is copied unless `share_keys` is exactly `true`, which copies API
+  keys and model only (`mirror_credentials`), only from the root profile, and
+  never logins (`share_auth=True`, so `auth.json` is never copied). Refused
+  when a profile with that name already exists.
+- `{profile}` binds that existing profile.
+
+Returns `{status, seat, outcome, profile, ...}`; `outcome` is `created`,
+`bound_existing`, `bound_main_agent`, `already_bound`, `bound` or
+`needs_choice`. 409 unless the org mode is `seats`. It never installs CEO Pack
+into the profile; see `GET /seats/install` for the owner's commands. 400
+unknown seat or bad name, 502 when Hermes refused the create (reason in
+`detail`).
 
 ## Chat turns into the registry (v0.6.0)
 
@@ -129,7 +139,7 @@ chat client.
 ### `GET /` — health
 | | |
 |---|---|
-| Output | `{"plugin": "ceo-pack", "version": "0.5.0", "status": "ok"}` |
+| Output | `{"plugin": "ceo-pack", "version": "0.6.1", "status": "ok"}` |
 | Source | Static. |
 
 ### `GET /summary` — headline counts

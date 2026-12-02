@@ -130,7 +130,7 @@ class TestManifest(DashboardBase):
         self.assertEqual(manifest["name"], "ceo-pack")
         self.assertEqual(manifest["tab"]["path"], "/ceo-pack")
         self.assertEqual(manifest["tab"]["position"], "after:kanban")
-        self.assertEqual(manifest["version"], "0.5.0")
+        self.assertEqual(manifest["version"], "0.6.1")
         self.assertTrue((ROOT / "dashboard" / manifest["entry"]).exists())
         self.assertTrue((ROOT / "dashboard" / manifest["css"]).exists())
         self.assertTrue((ROOT / "dashboard" / manifest["api"]).exists())

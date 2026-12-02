@@ -1,7 +1,8 @@
 """v0.6.x seat profiles: every seat can get its own Hermes agent.
 
 Hermes' profile tools are replaced by a recording stand-in, so these tests
-check what CEO Pack asks Hermes for (name, SOUL, no PATH alias, shared keys)
+check what CEO Pack asks Hermes for (name, SOUL, no PATH alias; no keys
+unless the owner opts in; never logins)
 and how bindings persist and reach the roster, without creating real
 profiles.
 """
@@ -74,26 +75,47 @@ class SeatProfileBase(unittest.TestCase):
 
 
 class TestProvision(SeatProfileBase):
-    def test_creates_a_profile_with_the_seat_soul_and_binds_it(self):
+    def test_creates_a_profile_with_the_seat_soul_and_copies_nothing_by_default(self):
         out = seat_profiles.provision("cfo")
         self.assertEqual(out["outcome"], "created")
         self.assertEqual(out["profile"], "cfo")
+        self.assertFalse(out["shared_keys"])
+        self.assertIn("no API keys or model yet", out["next"])
         req = self.fake.created[0]
         self.assertEqual(req.name, "cfo")
         self.assertFalse(req.alias, "must not put a wrapper script on the user's PATH")
-        self.assertTrue(req.mirror_credentials, "the seat must answer its first chat")
+        self.assertFalse(req.mirror_credentials, "no keys, model or logins unless the owner opts in")
+        self.assertTrue(req.share_auth, "auth.json (OAuth logins) is never copied")
         self.assertIn("Chief Financial Officer", req.soul)
         self.assertIn("Reconcile books", req.soul)
         self.assertIn("Type 1", req.soul)
         self.assertEqual(seat_profiles.load(), {"CFO": "cfo"})
         self.assertEqual(orchestration.SEAT_BINDINGS["CFO"]["profile"], "cfo")
 
-    def test_existing_profile_with_the_seat_name_is_bound_not_duplicated(self):
+    def test_share_keys_is_an_explicit_opt_in_from_the_main_profile(self):
+        old = seat_profiles._launch_is_root
+        try:
+            seat_profiles._launch_is_root = lambda: True
+            out = seat_profiles.provision("CMO", share_keys=True)
+            self.assertEqual(out["outcome"], "created")
+            self.assertTrue(out["shared_keys"])
+            req = self.fake.created[-1]
+            self.assertTrue(req.mirror_credentials)
+            self.assertTrue(req.share_auth, "keys yes, logins never: auth.json stays with the root")
+            seat_profiles._launch_is_root = lambda: False
+            out = seat_profiles.provision("CLO", share_keys=True)
+            self.assertEqual(out["outcome"], "error")
+            self.assertIn("main Hermes profile", out["error"])
+            self.assertNotIn("CLO", seat_profiles.load())
+        finally:
+            seat_profiles._launch_is_root = old
+
+    def test_existing_profile_with_the_seat_name_is_never_overwritten(self):
         self.fake.existing.add("cmo")
         out = seat_profiles.provision("CMO")
-        self.assertEqual(out["outcome"], "bound_existing")
+        self.assertEqual(out["outcome"], "error")
+        self.assertIn("Link it instead", out["error"])
         self.assertEqual(self.fake.created, [])
-        self.assertEqual(seat_profiles.load()["CMO"], "cmo")
 
     def test_bound_seat_is_left_alone(self):
         seat_profiles.provision("CFO")
@@ -114,11 +136,13 @@ class TestProvision(SeatProfileBase):
         self.assertEqual(out["outcome"], "error")
         self.assertIn("inside Hermes", out["error"])
 
-    def test_provision_all_covers_every_seat(self):
-        results = seat_profiles.provision_all()
+    def test_link_never_creates(self):
+        self.fake.profiles.list_profiles = lambda **kw: []
+        results = seat_profiles.link_all()
         self.assertEqual({r["seat"] for r in results}, set(orchestration.SEATS))
-        self.assertEqual(len(self.fake.created), len(orchestration.SEATS))
-        self.assertEqual(self.fake.created[-2].name, "chief-of-staff" if orchestration.SEATS[-2] == "Chief of Staff" else self.fake.created[-2].name)
+        self.assertEqual(self.fake.created, [])
+        self.assertTrue(all(r["outcome"] == "needs_choice" for r in results))
+        self.assertEqual(seat_profiles.load(), {})
 
 
 # The owner's real profile list (names + descriptions), Nov 29.
@@ -151,7 +175,7 @@ class TestMatchExisting(SeatProfileBase):
         self.assertIsNone(seat_profiles.match_existing("COO", SAMPLE_PROFILES))
 
     def test_setup_links_existing_agents_and_creates_nothing(self):
-        results = {r["seat"]: r for r in seat_profiles.provision_all()}
+        results = {r["seat"]: r for r in seat_profiles.link_all()}
         self.assertEqual(self.fake.created, [], "existing agents must be linked, not duplicated")
         self.assertEqual(results["CFO"]["profile"], "cfo-agent")
         self.assertEqual(results["CRO"]["profile"], "sales-bot")
@@ -205,13 +229,29 @@ class TestSeatRoutes(SeatProfileBase):
         self.api._org = org_state
         org_state.set_mode("seats")
 
-    def test_create_route_creates_and_status_shows_it(self):
+    def test_create_route_needs_an_explicit_create(self):
+        self.fake.profiles.list_profiles = lambda **kw: []
         out = self.api.seat_profile_route("CFO")
+        self.assertEqual(out["outcome"], "needs_choice", "no body links only, it never creates")
+        self.assertEqual(self.fake.created, [])
+        out = self.api.seat_profile_route("CFO", body={"create": True})
         self.assertEqual(out["outcome"], "created")
+        self.assertFalse(self.fake.created[-1].mirror_credentials)
         self.assertNotIn("install", out, "CEO Pack never installs itself into other profiles")
         rows = {r["seat"]: r for r in self.api.seat_profiles_route()["seats"]}
         self.assertTrue(rows["CFO"]["bound"])
         self.assertFalse(rows["CMO"]["bound"])
+
+    def test_share_keys_must_be_exactly_true(self):
+        old = seat_profiles._launch_is_root
+        seat_profiles._launch_is_root = lambda: True
+        try:
+            self.api.seat_profile_route("CMO", body={"create": True, "share_keys": "yes"})
+            self.assertFalse(self.fake.created[-1].mirror_credentials)
+            self.api.seat_profile_route("CLO", body={"create": True, "share_keys": True})
+            self.assertTrue(self.fake.created[-1].mirror_credentials)
+        finally:
+            seat_profiles._launch_is_root = old
 
     def test_bind_route_binds_an_existing_profile(self):
         out = self.api.seat_profile_route("CLO", body={"profile": "legal-team"})
@@ -227,7 +267,7 @@ class TestSeatRoutes(SeatProfileBase):
             self.fail("unknown seat accepted")
         self.fake.fail = "boom"
         try:
-            self.api.seat_profile_route("CTO")
+            self.api.seat_profile_route("CTO", body={"create": True})
         except Exception as exc:  # noqa: BLE001
             self.assertEqual(getattr(exc, "status_code", None), 502)
         else:
@@ -235,21 +275,46 @@ class TestSeatRoutes(SeatProfileBase):
 
 
 class TestCeoSetupCommand(SeatProfileBase):
-    def test_setup_creates_every_seat_and_reports_plainly(self):
+    def _setup(self, answers=None):
         try:
             from tests.test_v050_commands import RecordingCtx, load_plugin_package
         except ImportError:
             from test_v050_commands import RecordingCtx, load_plugin_package
-        pkg = load_plugin_package("ceo_pack_seat_setup_test")
+        pkg = load_plugin_package("ceo_pack_seat_setup_test_%d" % id(self))
         ctx = RecordingCtx()
+        if answers is not None:
+            ctx.ask_choice = lambda question, choices: answers(question, choices)
         pkg.register(ctx)
-        sp = sys.modules.get("ceo_pack_seat_setup_test.seat_profiles") or seat_profiles
+        sp = sys.modules.get(pkg.__name__ + ".seat_profiles") or seat_profiles
         sp._hermes = lambda: (self.fake.provision, self.fake.profiles)
+        self.fake.profiles.list_profiles = lambda **kw: [types.SimpleNamespace(name="default", description="", is_default=True)]
+        return ctx, sp
+
+    def test_no_answer_leaves_seats_unbound_and_creates_nothing(self):
+        ctx, sp = self._setup()
         out = ctx.commands["ceo"]["fn"]("setup seats")
-        self.assertIn("every job has its own agent", out)
-        self.assertIn("still need CEO Pack", out)
-        self.assertIn("Get connected", out)
+        self.assertEqual(self.fake.created, [], "no choice back: nothing is created")
+        self.assertIn("Still open", out)
+        self.assertIn("Give it an agent", out)
+        self.assertEqual(set(sp.load()), {"COO"}, "only the main agent's own seat is linked")
         self.assertNotIn("PowerShell", out)
+
+    def test_create_asks_about_keys_and_never_shares_without_a_yes(self):
+        asked = []
+
+        def answers(question, choices):
+            asked.append(question)
+            if question.startswith("Which agent should be your CFO"):
+                return "__new__"
+            if "API keys" in question:
+                return "none"
+            return None
+        ctx, sp = self._setup(answers)
+        out = ctx.commands["ceo"]["fn"]("setup seats")
+        self.assertTrue(any("API keys" in q and "never gets your logins" in q for q in asked))
+        self.assertEqual([r.name for r in self.fake.created], ["cfo"])
+        self.assertFalse(self.fake.created[0].mirror_credentials)
+        self.assertIn("CFO → cfo (new, no keys yet)", out)
 
 
 class TestOrgChartStatic(unittest.TestCase):
@@ -259,11 +324,15 @@ class TestOrgChartStatic(unittest.TestCase):
         self.assertIn("One agent does every job", js)
         self.assertIn('"/seats/" + encodeURIComponent(seat) + "/profile"', js)
         self.assertNotIn("has no profile yet", js)
-        self.assertIn("function TeamConnect", js)              # ask first, then install
+        self.assertIn("function TeamConnect", js)
         self.assertIn('"Get connected · Prepare your team"', js)
-        self.assertIn('"Connect them"', js)
-        self.assertIn('postJSON("/seats/install"', js)
-        self.assertIn('"Add anyway"', js)                      # safety-check findings need a yes
+        self.assertNotIn('postJSON("/seats/install"', js)      # the page never installs anything
+        self.assertNotIn('"Add anyway"', js)
+        self.assertIn('"Copy commands"', js)                   # Hermes' own commands, run by the owner
+        self.assertIn('"Check again"', js)
+        self.assertIn("function SeatAgentCard", js)            # create is its own explicit step
+        self.assertIn("create: true, share_keys: !!shareKeys", js)
+        self.assertIn("Never my logins.", js)
         self.assertIn('"aria-label": "Close"', js)             # the card can be closed
 
 

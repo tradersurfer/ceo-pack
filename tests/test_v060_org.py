@@ -1,15 +1,19 @@
-"""v0.6.x one org: shared registry, setup mode, installs into seats, org-wide on/off.
+"""v0.6.x one org: registry location, setup mode, seat commands, org-wide on/off.
 
 Public-plugin rules these tests pin:
-- Nothing is created, installed or changed in other profiles until the owner
-  picks "one profile per seat". All-in-one never touches profiles.
-- Every profile reads and writes the ROOT home's registry, so a seat running
-  in its own profile lands on the same board.
+- Nothing is created, installed or changed in other profiles. All-in-one
+  never touches profiles; seats mode links existing agents and creates one
+  only when the owner explicitly picks "create".
+- The registry lives in the ACTIVE profile's Hermes home by default (single
+  mode included). Only after the owner picks "one profile per seat" does it
+  move to the root home, shared by every seat, and only then is the active
+  profile's registry copied there (once, never overwriting).
 - /ceo off in any seat puts CEO Pack to sleep in every seat.
 """
 import importlib
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import types
@@ -63,50 +67,95 @@ class TestOrgState(OrgBase):
             org_state.set_mode("everything")
 
 
-class TestOneRegistry(unittest.TestCase):
-    def test_a_profile_home_uses_the_root_registry(self):
-        old = {k: os.environ.pop(k, None) for k in ("CEO_PACK_TASK_DB", "HERMES_HOME")}
-        saved_mod = sys.modules.pop("hermes_constants", None)
+class RegistryBase(unittest.TestCase):
+    """A root home with a seat profile under it; CEO Pack runs in the seat."""
+
+    def setUp(self):
+        self._old = {k: os.environ.pop(k, None) for k in ("CEO_PACK_TASK_DB", "HERMES_HOME")}
+        self._saved_mod = sys.modules.pop("hermes_constants", None)
         sys.modules["hermes_constants"] = None  # force the stdlib fallback
-        try:
-            with tempfile.TemporaryDirectory() as root:
-                seat_home = Path(root) / "profiles" / "cfo-agent"
-                seat_home.mkdir(parents=True)
-                os.environ["HERMES_HOME"] = str(seat_home)
-                importlib.reload(tasks)
-                self.assertEqual(tasks.org_home(), Path(root))
-                self.assertTrue(str(tasks._resolve_db_path()).startswith(root))
-                self.assertNotIn("cfo-agent", str(tasks._resolve_db_path()))
-        finally:
-            sys.modules.pop("hermes_constants", None)
-            if saved_mod is not None:
-                sys.modules["hermes_constants"] = saved_mod
-            os.environ.pop("HERMES_HOME", None)
-            for k, v in old.items():
-                if v is not None:
-                    os.environ[k] = v
-            importlib.reload(tasks)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.seat_home = self.root / "profiles" / "cfo-agent"
+        self.seat_home.mkdir(parents=True)
+        os.environ["HERMES_HOME"] = str(self.seat_home)
+        importlib.reload(tasks)
+        importlib.reload(org_state)
+
+    def tearDown(self):
+        sys.modules.pop("hermes_constants", None)
+        if self._saved_mod is not None:
+            sys.modules["hermes_constants"] = self._saved_mod
+        os.environ.pop("HERMES_HOME", None)
+        for k, v in self._old.items():
+            if v is not None:
+                os.environ[k] = v
+        importlib.reload(tasks)
+        importlib.reload(org_state)
+        self.tmp.cleanup()
 
 
-class TestRegistryCarryOver(unittest.TestCase):
-    def test_old_profile_registry_is_copied_once_never_overwritten(self):
-        with tempfile.TemporaryDirectory() as root:
-            seat_home = Path(root) / "profiles" / "cfo-agent"
-            old = seat_home / "plugins" / "ceo-pack" / tasks.DB_NAME
-            old.parent.mkdir(parents=True)
-            old.write_bytes(b"old-registry")
-            target = Path(root) / "plugins" / "ceo-pack" / tasks.DB_NAME
-            orig_home = tasks._hermes_home
-            tasks._hermes_home = lambda: seat_home
-            try:
-                self.assertEqual(tasks._carry_over_profile_registry(target), old)
-                self.assertEqual(target.read_bytes(), b"old-registry")
-                old.write_bytes(b"newer-but-ignored")
-                self.assertIsNone(tasks._carry_over_profile_registry(target))
-                self.assertEqual(target.read_bytes(), b"old-registry")
-                self.assertTrue(old.exists(), "the old file is left in place")
-            finally:
-                tasks._hermes_home = orig_home
+class TestRegistryLocation(RegistryBase):
+    def test_default_is_the_active_profile_home(self):
+        self.assertEqual(tasks.org_home(), self.seat_home)
+        self.assertTrue(str(tasks._resolve_db_path()).startswith(str(self.seat_home)))
+        tasks.init_db()
+        self.assertFalse((self.root / "plugins" / "ceo-pack" / tasks.DB_NAME).exists(),
+                         "nothing is written to the root home by default")
+
+    def test_single_mode_stays_in_the_active_profile(self):
+        org_state.set_mode("single")
+        self.assertEqual(tasks.org_home(), self.seat_home)
+        self.assertFalse((self.root / "plugins" / "ceo-pack").exists())
+
+    def test_seats_mode_moves_every_profile_to_the_root_registry(self):
+        org_state.set_mode("seats")
+        self.assertEqual(tasks.org_home(), self.root)
+        self.assertNotIn("cfo-agent", str(tasks._resolve_db_path()))
+        other = self.root / "profiles" / "cmo-agent"
+        other.mkdir(parents=True)
+        os.environ["HERMES_HOME"] = str(other)
+        self.assertEqual(tasks.org_home(), self.root, "another seat profile finds the same board")
+
+    def test_back_to_single_returns_to_the_active_profile(self):
+        org_state.set_mode("seats")
+        org_state.set_mode("single")
+        self.assertEqual(tasks.org_home(), self.seat_home)
+        self.assertEqual(org_state.load()["mode"], "single")
+
+
+class TestRegistryCopy(RegistryBase):
+    def _seed_profile_registry(self, title):
+        tasks.init_db()
+        run = tasks.create_task_run("goal", "CFO")
+        tasks.create_task(run_id=run, seat="CFO", title=title)
+        return Path(tasks._resolve_db_path())
+
+    def _titles(self, db):
+        with sqlite3.connect(db) as c:
+            return [r[0] for r in c.execute("SELECT title FROM tasks")]
+
+    def test_no_copy_until_the_owner_picks_seats(self):
+        self._seed_profile_registry("profile task")
+        org_state.set_mode("single")
+        tasks.init_db()
+        self.assertFalse((self.root / "plugins" / "ceo-pack" / tasks.DB_NAME).exists())
+
+    def test_seats_copies_the_active_registry_once_never_overwriting(self):
+        src = self._seed_profile_registry("profile task")
+        org_state.set_mode("seats")
+        shared = self.root / "plugins" / "ceo-pack" / tasks.DB_NAME
+        self.assertEqual(self._titles(shared), ["profile task"])
+        self.assertTrue(src.exists(), "the profile's own registry is left in place")
+        # A second pick never overwrites the shared board.
+        with sqlite3.connect(src) as c:
+            c.execute("UPDATE tasks SET title = 'changed later'")
+        org_state.set_mode("single")
+        org_state.set_mode("seats")
+        self.assertEqual(self._titles(shared), ["profile task"])
+
+    def test_old_carry_over_is_gone(self):
+        self.assertFalse(hasattr(tasks, "_carry_over_profile_registry"))
 
 
 class TestSeatInstallCommands(OrgBase):
@@ -226,8 +275,8 @@ class TestSetupFlow(PluginBase):
         self.assertEqual(saved["CTO"], "helper")          # owner picked when asked
         self.assertTrue(any("CTO" in q for q in questions))
         self.assertNotIn("CFO", " ".join(questions))      # clear matches are not asked
-        self.assertIn("every job has its own agent", out)
-        self.assertIn("Get connected", out)          # points to the permission card
+        self.assertIn("one profile per seat", out)
+        self.assertIn("Get connected", out)          # points to the commands card
         self.assertNotIn("plugins install", out)      # no terminal commands in chat
         self.assertNotIn("'default'", out)
         self.assertTrue(self.org.load()["ceo_on"])

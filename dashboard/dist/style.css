@@ -1438,3 +1438,10 @@
   .ceo-stat-hot::before, .ceo-dot-busy, .ceo-spin { animation: none; }
   .ceo-chatbar { transition: none; }
 }
+
+/* Get connected: terminal picker + the create card's key-sharing checkbox. */
+.ceo-team-os { display: flex; gap: 14px; margin: 2px 0 6px; }
+.ceo-team-os .ceo-linklike { opacity: .7; }
+.ceo-team-os .ceo-team-os-on { opacity: 1; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.ceo-team-check { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0 2px; font-size: 13px; cursor: pointer; }
+.ceo-team-check input { margin-top: 2px; accent-color: var(--ceo-teal); }

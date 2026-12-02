@@ -1,8 +1,12 @@
-"""Org-wide CEO Pack state, shared by every profile on the machine.
+"""CEO Pack org state: the mode and the on/off switch.
 
-One org, one registry: the task DB, the seat map and this file all live in
-the root Hermes home (see ``tasks.org_home``), so a seat running in its own
-profile — on any gateway or platform — reads and writes the same state.
+Where it lives (see ``tasks.org_home``): by default, like the task registry,
+in the active profile's Hermes home. Only after the owner picks "one profile
+per seat" do the registry, the seat map and this file move to the root
+Hermes home, shared by every seat profile, so a seat running in its own
+profile reads and writes the same board. That choice is recorded in the
+root home's copy of this file; this profile's registry is copied there once,
+on that choice only (``tasks.enable_shared_registry``).
 
 Two settings:
 
@@ -68,7 +72,10 @@ def load(db_path: Optional[str] = None) -> dict:
 
 
 def _save(state: dict, db_path: Optional[str] = None) -> dict:
-    path = state_path(db_path)
+    return _save_at(state_path(db_path), state)
+
+
+def _save_at(path: Path, state: dict) -> dict:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps({"mode": state.get("mode"), "ceo_on": bool(state.get("ceo_on", True))}, indent=2),
@@ -82,6 +89,20 @@ def set_mode(mode: str, db_path: Optional[str] = None) -> dict:
         raise ValueError("mode must be one of: %s" % ", ".join(MODES))
     state = load(db_path)
     state["mode"] = mode
+    import os
+    if db_path is None and not os.environ.get("CEO_PACK_TASK_DB"):
+        t = _tasks()
+        shared = t.shared_dir() / FILE_NAME
+        if mode == "seats":
+            # The owner's choice: seed the shared registry from this profile
+            # (once, never overwriting) and record the choice in the root
+            # home, where every seat profile looks.
+            t.enable_shared_registry()
+            return _save_at(shared, state)
+        if t.shared_registry_on():
+            # Back to all-in-one: tell every profile to use its own registry
+            # again. Nothing is deleted.
+            _save_at(shared, state)
     return _save(state, db_path)
 
 

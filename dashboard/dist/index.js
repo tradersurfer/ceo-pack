@@ -1847,50 +1847,48 @@ function createCeoChatWire(deps) {
 
   // "Get connected": in one-profile-per-seat mode each seat's own agent
   // needs CEO Pack too. Folded behind one red button until the owner opens
-  // it. Ask first, in plain words; only after a yes, Hermes' own installer
-  // adds it in the background (POST /seats/install). Hermes' safety check
-  // is respected: anything it flags waits for an explicit "Add anyway".
+  // it. CEO Pack never installs itself into another profile or writes its
+  // config: the card shows Hermes' own commands (install at the exact
+  // version this copy runs, enable, turn on slash-command replies) for the
+  // owner to run in a terminal, where Hermes' safety check asks them first.
+  // While the card is open it re-checks every few seconds (GET
+  // /seats/install, read-only) and ticks each agent off as it comes online.
   //
-  // Dots: red open ring = not connected, yellow spinning ring = connecting,
-  // green solid glow = connected, yellow "!" = needs your OK.
-  var TEAM_STATE = {
-    done: ["ok", "Connected"],
-    working: ["busy", "Connecting…"],
-    waiting: ["busy", "Up next"],
-    needs_ok: ["ask", "Needs your OK"],
-    failed: ["off", "Didn't connect"],
-  };
-
+  // Dots: red open ring = not connected, yellow spinning ring = checking,
+  // green solid glow = connected.
   function TeamConnect(props) {
     var st = props.install;
     var _open = useState(false);
     var open = _open[0], setOpen = _open[1];
-    var _diy = useState(false);
-    var diy = _diy[0], setDiy = _diy[1];
-    if (!st) return null;
-    var profiles = st.profiles || [];
-    if (!profiles.length) return null;
-    var jobs = st.jobs || {};
-    var installed = st.installed || {};
-    function stateOf(p) {
-      if (installed[p] === true) return "done";
-      return jobs[p] ? jobs[p].state : null;
+    var _os = useState(/win/i.test((navigator.platform || "") + (navigator.userAgent || "")) ? "powershell" : "bash");
+    var os = _os[0], setOs = _os[1];
+    var _chk = useState(false);
+    var checking = _chk[0], setChecking = _chk[1];
+    var _cp = useState(false);
+    var copied = _cp[0], setCopied = _cp[1];
+    var profiles = (st && st.profiles) || [];
+    var installed = (st && st.installed) || {};
+    var ready = profiles.filter(function (p) { return installed[p] === true; });
+    var allReady = profiles.length > 0 && ready.length === profiles.length;
+    function recheck() {
+      setChecking(true);
+      Promise.resolve(props.onRecheck && props.onRecheck()).then(
+        function () { setChecking(false); }, function () { setChecking(false); });
     }
+    useEffect(function () {
+      if (!open || allReady || !props.onRecheck) return undefined;
+      var t = setInterval(function () { props.onRecheck(); }, 5000);
+      return function () { clearInterval(t); };
+    }, [open, allReady]);
+    if (!st || !profiles.length) return null;
     function nodeFor(p) {
       var list = props.seats || [];
       for (var i = 0; i < list.length; i++) if (list[i].profile === p) return list[i];
       return { seat: p, initials: p.slice(0, 2).toUpperCase() };
     }
-    function nameOf(p) { var n = nodeFor(p); return n.display_name || p; }
-    var ready = profiles.filter(function (p) { return stateOf(p) === "done"; });
-    var needOk = profiles.filter(function (p) { return stateOf(p) === "needs_ok"; });
-    var failed = profiles.filter(function (p) { return stateOf(p) === "failed"; });
-    var started = profiles.some(function (p) { return !!jobs[p]; });
-    var allReady = ready.length === profiles.length;
     var left = profiles.length - ready.length;
-    var expanded = open || !!st.busy || needOk.length > 0;
 
-    if (!expanded) {
+    if (!open) {
       return h("div", { className: "ceo-team-bar" },
         allReady
           ? h("button", { type: "button", className: "ceo-team-pill-ok", onClick: function () { setOpen(true); }, title: "See your team's connections" },
@@ -1900,71 +1898,102 @@ function createCeoChatWire(deps) {
               h("span", { className: "ceo-team-cta-count" }, left + " to go")));
     }
 
-    var findings = [];
-    needOk.concat(failed).forEach(function (p) {
-      ((jobs[p] && jobs[p].findings) || []).forEach(function (f) { findings.push(nameOf(p) + ": " + f.what + (f.level ? " (" + f.level + ")" : "")); });
-    });
-
+    var cmds = st.commands || {};
+    var text = cmds[os] || "";
+    function copy() {
+      var done = function () { setCopied(true); setTimeout(function () { setCopied(false); }, 1600); };
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, function () {}); return; }
+      } catch (e) { /* fall through */ }
+    }
     return h("div", { className: "ceo-team-card", role: "region", "aria-label": "Connect your team" },
       h("div", { className: "ceo-team-head" },
         h("strong", null, allReady ? "Your team is connected" : "Connect your team"),
         h("span", { className: "ceo-note" },
           allReady
             ? "Every agent can take tasks, report back here, and check with you before anything risky."
-            : "Each agent needs CEO Pack to take tasks, report back here, and check with you before anything risky. We'll add it for you in the background — only those agents change."),
+            : "Each agent needs CEO Pack to take tasks, report back here, and check with you before anything risky. " +
+              "Run Hermes' own commands below in a terminal on this computer. Hermes checks CEO Pack and asks you before it adds it. " +
+              "We'll tick each agent off here as it comes online."),
         h("button", { type: "button", className: "ceo-icon-btn ceo-team-close", title: "Close", "aria-label": "Close", onClick: function () { setOpen(false); } }, "×")),
       h("div", { className: "ceo-team-pills" },
         profiles.map(function (p) {
-          var s = stateOf(p);
-          var meta = TEAM_STATE[s] || ["off", "Not connected"];
+          var ok = installed[p] === true;
+          var dot = ok ? "ok" : checking ? "busy" : "off";
+          var word = ok ? "Connected" : checking ? "Checking…" : "Not connected yet";
           var node = nodeFor(p);
-          var msg = jobs[p] && jobs[p].message;
           return h("span", {
             key: p, className: "ceo-team-pill",
-            title: (node.display_name ? node.display_name + " (" + node.seat + ") · " : "") + p + " — " + meta[1] + (msg && s !== "done" ? ": " + msg : ""),
+            title: (node.display_name ? node.display_name + " (" + node.seat + ") · " : "") + p + " — " + word,
           },
             h(Avatar, { node: node, small: true }),
             h("span", { className: "ceo-team-pill-name" }, node.display_name || p),
-            h("span", { className: "ceo-dot ceo-dot-" + meta[0], "aria-label": meta[1] }, meta[0] === "ask" ? "!" : null));
+            h("span", { className: "ceo-dot ceo-dot-" + dot, "aria-label": word }));
         })),
-      needOk.length
-        ? h("div", { className: "ceo-team-ask" },
-            h("p", null, "Hermes checks every plugin before adding it, and it wants you to look at CEO Pack for ",
-              needOk.map(nameOf).join(", "), ". That's common for plugins that read files or talk to your dashboard."),
-            findings.length
-              ? h("details", null, h("summary", null, "See what it flagged"),
-                  h("ul", null, findings.map(function (f, i) { return h("li", { key: i }, f); })))
-              : null)
-        : null,
-      failed.length
-        ? h("p", { className: "ceo-note ceo-setup-errors" },
-            "Couldn't connect " + failed.map(nameOf).join(", ") + ". Hover a name to see why. " +
-            (failed.some(function (p) { return /does not exist in the repository|could not be fetched/i.test((jobs[p] || {}).message || ""); })
-              ? "Your copy of CEO Pack may have changes that aren't on GitHub yet — update it, restart the dashboard, and try again."
-              : "Then try again."))
+      !allReady && text
+        ? h("div", { className: "ceo-team-diy" },
+            h("div", { className: "ceo-team-os", role: "tablist", "aria-label": "Your terminal" },
+              h("button", { type: "button", role: "tab", "aria-selected": os === "powershell" ? "true" : "false",
+                className: cn("ceo-linklike", os === "powershell" && "ceo-team-os-on"), onClick: function () { setOs("powershell"); } }, "Windows (PowerShell)"),
+              h("button", { type: "button", role: "tab", "aria-selected": os === "bash" ? "true" : "false",
+                className: cn("ceo-linklike", os === "bash" && "ceo-team-os-on"), onClick: function () { setOs("bash"); } }, "Mac / Linux")),
+            h("pre", { className: "ceo-chat-code ceo-install-cmd" }, text),
+            h("p", { className: "ceo-note" },
+              "For each agent this installs CEO Pack at the same version you run, switches it on, and lets its /ceo commands reply in chat. " +
+              "Then restart that agent's gateway, or Hermes Desktop, so it loads."))
         : null,
       props.error ? h("p", { className: "ceo-note ceo-setup-errors" }, props.error) : null,
       h("div", { className: "ceo-team-actions" },
-        !allReady && props.diy
-          ? h("button", { type: "button", className: "ceo-linklike", onClick: function () { setDiy(!diy); } },
-              diy ? "Hide the manual steps" : "Do it myself")
-          : h("span"),
+        h("span"),
         h("span", { className: "ceo-team-buttons" },
           h("button", { type: "button", className: "ceo-btn", onClick: function () { setOpen(false); } }, allReady ? "Close" : "Not now"),
-          needOk.length
-            ? h("button", { type: "button", className: "ceo-btn ceo-btn-primary", onClick: function () { props.onStart(needOk, true); } }, "Add anyway")
-            : !allReady
-              ? h("button", {
-                  type: "button", className: "ceo-btn ceo-btn-primary", disabled: !!st.busy,
-                  onClick: function () { props.onStart(null, false); },
-                }, st.busy ? "Connecting…" : (started ? "Try again" : "Connect them"))
-              : null)),
-      diy && props.diy
-        ? h("div", { className: "ceo-team-diy" },
-            h("p", { className: "ceo-note" }, "Paste this into a terminal on this computer:"),
-            h("pre", { className: "ceo-chat-code ceo-install-cmd" },
-              /win/i.test((navigator.platform || "") + (navigator.userAgent || "")) ? props.diy.powershell : props.diy.bash))
-        : null);
+          !allReady && text
+            ? h("button", { type: "button", className: "ceo-btn", onClick: copy }, copied ? "Copied" : "Copy commands")
+            : null,
+          !allReady
+            ? h("button", { type: "button", className: "ceo-btn ceo-btn-primary", disabled: checking, onClick: recheck },
+                checking ? "Checking…" : "Check again")
+            : null)));
+  }
+
+  // "Give it an agent" for one seat. Linking an agent the owner already has
+  // comes first. Creating a new Hermes profile is a separate, explicit
+  // choice, and it copies nothing unless the owner ticks "copy my API keys"
+  // (never logins: providers with single-use refresh tokens would sign the
+  // main profile out).
+  function SeatAgentCard(props) {
+    var _k = useState(false);
+    var shareKeys = _k[0], setShareKeys = _k[1];
+    var seat = props.seat;
+    var slug = seat === "Chief of Staff" ? "chief-of-staff" : String(seat || "").toLowerCase();
+    var busy = !!props.busy;
+    return h("div", { className: "ceo-team-card", role: "region", "aria-label": "Give " + seat + " its own agent" },
+      h("div", { className: "ceo-team-head" },
+        h("strong", null, "Give " + seat + " its own agent"),
+        h("span", { className: "ceo-note" },
+          "First we look for an agent you already have. If there isn't one, you can make a new Hermes profile just for this seat."),
+        h("button", { type: "button", className: "ceo-icon-btn ceo-team-close", title: "Close", "aria-label": "Close", onClick: props.onClose }, "×")),
+      props.message ? h("p", { className: "ceo-note" }, props.message) : null,
+      props.error ? h("p", { className: "ceo-note ceo-setup-errors" }, props.error) : null,
+      props.done
+        ? h("div", { className: "ceo-team-actions" }, h("span"),
+            h("span", { className: "ceo-team-buttons" },
+              h("button", { type: "button", className: "ceo-btn ceo-btn-primary", onClick: props.onClose }, "Done")))
+        : null,
+      props.done ? null : h("label", { className: "ceo-team-check" },
+        h("input", { type: "checkbox", checked: shareKeys, disabled: busy, onChange: function (e) { setShareKeys(!!e.target.checked); } }),
+        h("span", null, "If I create one, copy my API keys and model into it. ",
+          h("strong", null, "Never my logins."))),
+      props.done ? null : h("p", { className: "ceo-note" }, shareKeys
+        ? "Hermes copies your API keys and model from your main profile. Your logins stay with your main agent; the new one reads them in place."
+        : "Nothing is copied. Give the new agent a model in Hermes before you chat with it."),
+      props.done ? null : h("div", { className: "ceo-team-actions" },
+        h("span"),
+        h("span", { className: "ceo-team-buttons" },
+          h("button", { type: "button", className: "ceo-btn", disabled: busy, onClick: props.onClose }, "Not now"),
+          h("button", { type: "button", className: "ceo-btn", disabled: busy, onClick: props.onLink }, "Link my existing agent"),
+          h("button", { type: "button", className: "ceo-btn ceo-btn-primary", disabled: busy,
+            onClick: function () { props.onCreate(shareKeys); } }, busy ? "Working…" : "Create " + slug))));
   }
 
   // Small popover anchored under a toolbar button. Click outside or Esc
@@ -2013,8 +2042,10 @@ function createCeoChatWire(deps) {
     var tab = _t[0], setTab = _t[1];
     var _ss = useState(null);
     var selectedSeat = _ss[0], setSelectedSeat = _ss[1];
-    var _sset = useState({ current: null, errors: [] });
+    var _sset = useState({ current: null, errors: [], needs: [] });
     var seatSetup = _sset[0], setSeatSetup = _sset[1];
+    var _ac = useState(null);
+    var agentCard = _ac[0], setAgentCard = _ac[1];
     var _st = useState(null);
     var selectedTaskId = _st[0], setSelectedTaskId = _st[1];
     var _sd = useState(null);
@@ -2117,23 +2148,6 @@ function createCeoChatWire(deps) {
       });
     }, []);
 
-    // While seat agents are being connected, check progress every 2 s; when
-    // it finishes, re-read everything (seat cards, safety lights).
-    useEffect(function () {
-      if (!install || !install.busy) return undefined;
-      var t = setTimeout(function () {
-        loadInstall().then(function (v) { if (v && !v.busy) load(); });
-      }, 2000);
-      return function () { clearTimeout(t); };
-    }, [install]);
-
-    function startInstall(profiles, acceptCaution) {
-      setInstallErr(null);
-      postJSON("/seats/install", { profiles: profiles || undefined, accept_caution: !!acceptCaution })
-        .then(function (v) { setInstall(function (cur) { return Object.assign({}, cur || {}, v); }); },
-          function (e) { setInstallErr(parseApiErrorMessage(e)); });
-    }
-
     useEffect(function () {
       load();
       var timer = setInterval(load, 30000);
@@ -2198,19 +2212,20 @@ function createCeoChatWire(deps) {
     // One write at a time per key: the button disables, the request runs,
     // success re-fetches everything (the 30s poll's change flash shows the
     // result), failure shows the server's detail string inline.
-    // Seat agents: one Hermes profile per seat, created through Hermes' own
-    // profile tools (POST /seats/{seat}/profile), one seat at a time so the
-    // banner can show which one is in progress.
+    // Seat agents: link each seat to an agent the owner already has
+    // (POST /seats/{seat}/profile with no body), one seat at a time so the
+    // banner can show which one is in progress. Nothing is created here:
+    // a seat with no match stays unbound and is listed for the owner.
     function createSeatAgents(seatList) {
       if (seatSetup.current || !seatList.length) return;
       var queue = seatList.slice();
-      var errs = [];
+      var errs = [], needs = [];
       function next() {
         var seat = queue.shift();
-        if (!seat) { setSeatSetup({ current: null, errors: errs }); load(); return; }
-        setSeatSetup({ current: seat, errors: errs.slice() });
-        postJSON("/seats/" + encodeURIComponent(seat) + "/profile", {}).then(function () {
-          load();
+        if (!seat) { setSeatSetup({ current: null, errors: errs, needs: needs }); load(); loadInstall(); return; }
+        setSeatSetup({ current: seat, errors: errs.slice(), needs: needs.slice() });
+        postJSON("/seats/" + encodeURIComponent(seat) + "/profile", {}).then(function (v) {
+          if (v && v.outcome === "needs_choice") needs.push(seat);
           next();
         }, function (err) {
           errs.push(seat + " (" + parseApiErrorMessage(err) + ")");
@@ -2218,6 +2233,22 @@ function createCeoChatWire(deps) {
         });
       }
       next();
+    }
+
+    // One seat, from its card: link (no body) or create ({create, share_keys}).
+    function seatAgent(seat, body) {
+      setAgentCard({ seat: seat, busy: true });
+      postJSON("/seats/" + encodeURIComponent(seat) + "/profile", body || {}).then(function (v) {
+        load(); loadInstall();
+        if (v && v.outcome === "needs_choice") {
+          setAgentCard({ seat: seat, message: "No agent of yours matches " + seat + " yet. Create one below, or link one by name with /ceo setup seats " +
+            (seat === "Chief of Staff" ? "chief_of_staff" : seat) + "=<profile>." });
+          return;
+        }
+        setAgentCard(v && v.next ? { seat: seat, done: true, message: (v.profile ? v.profile + " is ready. " : "") + v.next } : null);
+      }, function (err) {
+        setAgentCard({ seat: seat, error: parseApiErrorMessage(err) });
+      });
     }
 
     function doWrite(key, promise) {
@@ -2306,6 +2337,19 @@ function createCeoChatWire(deps) {
         seatSetup.errors.length
           ? h("p", { className: "ceo-note ceo-setup-errors" }, "These need a look: " + seatSetup.errors.join("; "))
           : null,
+        (seatSetup.needs || []).length && !seatSetup.current
+          ? h("p", { className: "ceo-note" },
+              "No agent of yours matches " + seatSetup.needs.join(", ") + " yet, so nothing was made. Press \u201cGive it an agent\u201d on " +
+              (seatSetup.needs.length === 1 ? "that seat" : "each one") + " to create one.")
+          : null,
+        agentCard
+          ? h(SeatAgentCard, {
+              key: agentCard.seat, seat: agentCard.seat, busy: agentCard.busy, done: agentCard.done, error: agentCard.error, message: agentCard.message,
+              onClose: function () { setAgentCard(null); },
+              onLink: function () { seatAgent(agentCard.seat, {}); },
+              onCreate: function (shareKeys) { seatAgent(agentCard.seat, { create: true, share_keys: !!shareKeys }); },
+            })
+          : null,
         mode === "seats" && unboundSeats.length && !seatSetup.current
           ? h("p", { className: "ceo-note" },
               unboundSeats.length + " of " + allSeats.length + " seats don't have their own agent yet. ",
@@ -2314,7 +2358,7 @@ function createCeoChatWire(deps) {
         mode === "seats"
           ? h(TeamConnect, {
               install: install, seats: roster.seats || [], error: installErr,
-              diy: org && org.install, onStart: startInstall,
+              onRecheck: loadInstall,
             })
           : null,
         h("div", { className: "ceo-org-layout" },
@@ -2323,7 +2367,7 @@ function createCeoChatWire(deps) {
               ? h("div", { className: "ceo-tree" },
                   h("ul", null, h(OrgNode, {
                     node: root, selectedSeat: selectedSeat, onSelectSeat: setSelectedSeat, changedSeats: changed.seats,
-                    onCreateAgent: mode === "seats" ? function (seat) { createSeatAgents([seat]); } : null, creatingSeat: seatSetup.current,
+                    onCreateAgent: mode === "seats" ? function (seat) { setAgentCard({ seat: seat }); } : null, creatingSeat: (agentCard && agentCard.busy && agentCard.seat) || seatSetup.current,
                   })))
               : null,
             selectedSeat ? h("div", { className: "ceo-seat-tasks" },
@@ -2384,7 +2428,7 @@ function createCeoChatWire(deps) {
           onClick: function () { pick("seats"); },
         },
           h("strong", null, "Every job gets its own agent"),
-          h("span", null, "Each has its own memory and chats. Uses the agents you already have first.")));
+          h("span", null, "Each has its own memory and chats. Uses the agents you already have; you choose before anything new is made.")));
     }
 
     function renderActivity() {

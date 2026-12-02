@@ -148,7 +148,7 @@ CREATE INDEX IF NOT EXISTS idx_intents_tool_hash ON tool_intents(tool_name, args
 """
 
 def _hermes_home() -> Path:
-    """Active profile's Hermes home (the registry uses org_home() instead)."""
+    """Active profile's Hermes home (the default home of the registry)."""
     try:
         from hermes_constants import get_hermes_home
         return Path(get_hermes_home())
@@ -157,13 +157,13 @@ def _hermes_home() -> Path:
         return Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
 
 
-def org_home() -> Path:
-    """The org's home: the ROOT Hermes home, shared by every profile.
+ORG_STATE_FILE = "ceo_pack_org.json"          # org_state.FILE_NAME
+SEAT_BINDINGS_FILE = "ceo_pack_seat_profiles.json"  # seat_profiles.FILE_NAME
 
-    One org, one registry (v0.6.x): when a seat runs in its own profile
-    (one-profile-per-seat mode), its tasks must land on the same board as
-    everyone else's, so the registry follows the root home, not the active
-    profile. With no profiles in use this is the same folder as before.
+
+def _root_home() -> Path:
+    """The ROOT Hermes home (shared by every profile on the machine).
+
     Uses Hermes' own resolver when available (it also handles Docker and
     custom HERMES_HOME deployments); otherwise a profile home
     ``<root>/profiles/<name>`` maps back to ``<root>``.
@@ -177,6 +177,82 @@ def org_home() -> Path:
     if home.parent.name == "profiles":
         return home.parent.parent
     return home
+
+
+def shared_dir() -> Path:
+    """The shared org folder in the root home (one-profile-per-seat mode)."""
+    return _root_home() / "plugins" / "ceo-pack"
+
+
+def profile_dir() -> Path:
+    """This profile's own CEO Pack folder (the default)."""
+    return _hermes_home() / "plugins" / "ceo-pack"
+
+
+def shared_registry_on() -> bool:
+    """True only after the owner picked "one profile per seat".
+
+    That choice is recorded in the root home's org file, so every seat
+    profile finds the same board. v0.6.0 builds that linked seats before the
+    mode existed count as that choice too. Anything else (single mode, not
+    chosen yet, unreadable file) keeps each profile on its own registry.
+    """
+    base = shared_dir()
+    try:
+        data = json.loads((base / ORG_STATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    if isinstance(data, dict) and data.get("mode") in ("seats", "single"):
+        return data.get("mode") == "seats"
+    try:
+        bindings = json.loads((base / SEAT_BINDINGS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(isinstance(bindings, dict) and bindings.get("bindings"))
+
+
+def org_home() -> Path:
+    """Where the registry lives: the active profile's Hermes home by default.
+
+    Only after the owner picks "one profile per seat" does it move to the
+    root home, shared by every seat profile, so a seat running in its own
+    profile lands on the same board (see :func:`enable_shared_registry`).
+    """
+    return _root_home() if shared_registry_on() else _hermes_home()
+
+
+def enable_shared_registry() -> Optional[Path]:
+    """The owner picked "one profile per seat": seed the shared registry.
+
+    Copies this profile's registry (and its roster snapshot and seat map)
+    into the root home's shared folder, once. Never overwrites anything
+    already there, never touches the source. Returns the source folder when
+    something was copied, else None. Recording the choice is the caller's
+    job (org_state.set_mode).
+    """
+    src, dst = profile_dir(), shared_dir()
+    try:
+        if src.resolve() == dst.resolve() or not src.is_dir():
+            return None
+    except OSError:
+        return None
+    copied = False
+    try:
+        dst.mkdir(parents=True, exist_ok=True)
+        db_src, db_dst = src / DB_NAME, dst / DB_NAME
+        if db_src.is_file() and not db_dst.exists():
+            # SQLite's own backup API: a consistent copy even with WAL.
+            with sqlite3.connect(db_src) as a, sqlite3.connect(db_dst) as b:
+                a.backup(b)
+            copied = True
+        import shutil
+        for name in ("ceo_pack_roster.json", SEAT_BINDINGS_FILE):
+            if (src / name).is_file() and not (dst / name).exists():
+                shutil.copy2(src / name, dst / name)
+                copied = True
+    except Exception:
+        logger.warning("CEO Pack: could not seed the shared registry", exc_info=True)
+    return src if copied else None
 
 
 def default_db_path() -> Path:
@@ -236,33 +312,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("INSERT INTO schema_version (version) VALUES (2)")
 
 
-def _carry_over_profile_registry(target: Path) -> Optional[Path]:
-    """One-time move to the org registry (v0.6.x).
-
-    Before one-org, each profile kept its own registry. If CEO Pack ran in a
-    non-root profile, its tasks live in that profile's home. When the org
-    registry doesn't exist yet and that old one does, copy it over so the
-    board isn't empty. Never overwrites an existing org registry; the old
-    file is left in place. Returns the source copied, or None.
-    """
-    try:
-        old = _hermes_home() / "plugins" / "ceo-pack" / DB_NAME
-        if target.exists() or not old.is_file() or old.resolve() == target.resolve():
-            return None
-        import shutil
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(old, target)
-        return old
-    except Exception:
-        return None
-
-
 def init_db(db_path: Optional[str] = None) -> None:
     """Initialize the task database. Idempotent."""
-    if db_path is None:
-        import os
-        if not os.environ.get("CEO_PACK_TASK_DB"):
-            _carry_over_profile_registry(default_db_path())
     with _connect(db_path) as conn:
         conn.executescript(SCHEMA)
         # Ensure exactly one schema_version row exists; the migration

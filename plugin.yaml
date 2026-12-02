@@ -1,5 +1,5 @@
 name: ceo-pack
-version: 0.6.0
+version: 0.6.1
 manifest_version: 2
 description: CEO Pack gives you an AI C-suite inside Hermes. You say what your business needs in plain words, and the pack turns it into a plan — it works out which seat should own each job (money, legal, marketing, tech, operations, or the chief of staff), assigns it, and checks the work before calling it done. Anything big, priced, or hard to undo stops and asks for your approval first, so you stay the boss. v0.5.0 added a dashboard tab, a persistent task registry, and delegation you can configure from chat. v0.6.0 adds a chat bar to talk to any seat while you watch the work, a choice between one agent for every job or one agent per seat (set up for you after you say yes), one switch to turn CEO Pack on or off for the whole team, the same page on Hermes Desktop, and a safety check on agent actions (warn-only for now — it flags risky actions, it does not block them yet). For developers — stdlib-only, no network calls and no model calls of its own (adding it to seat agents uses Hermes' own installer, and only after you say yes). The plugin routes and verifies work on your Hermes model, suggests a free model by default, and keeps every task, decision, and run in a local registry.
 author: tradersurfer93

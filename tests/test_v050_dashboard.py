@@ -456,7 +456,6 @@ class TestErrorsVisible(DashboardBase):
             "/chat/turn",
             "/org/mode",
             "/org/on",
-            "/seats/install",
             "/seats/{seat}/profile",
             "/tasks",
             "/tasks/{task_id}/approve",

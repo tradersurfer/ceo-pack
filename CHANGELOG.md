@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.6.1: Nous catalog review fixes, plus dashboard fixes from a live check
+
+Three changes asked for in the Nous catalog review of 0.6.0 (`a06dec64`). They replace the 0.6.0 behavior described further down.
+
+- **CEO Pack never installs itself into another profile, and never writes another profile's config.**
+  - `seat_install.py` is gone, and so are its calls into Hermes internals (`_config_profile_scope`, `_set_plugin_enabled`, `dashboard_install_plugin`) and its write of `allow_gateway_injection: true` into each seat's `config.yaml`. `POST /seats/install` is gone.
+  - "Get connected" now shows Hermes' own commands for the owner to run in a terminal, for Windows (PowerShell) or Mac/Linux, with a Copy button. For each seat profile they run `hermes -p <profile> plugins install <source> --ref <sha> --enable`, then `hermes -p <profile> config set plugins.entries.ceo-pack.allow_gateway_injection true`. Hermes' install safety check runs there, with the owner present.
+  - The card keeps the read-only check. `GET /seats/install` returns `installed` per profile from a scan of `<profile>/plugins/*/plugin.yaml` (through Hermes' public `get_profile_dir`), re-checked every 5 s while the card is open, plus a "Check again" button.
+- **The task board stays in the active profile unless the owner picks "one profile per seat".**
+  - By default (single mode, or not chosen yet) the registry, roster snapshot, seat map and org file live under the active profile's `hermes_constants.get_hermes_home()`.
+  - Picking "one profile per seat" records the choice in the root home and copies the active profile's registry there once, with SQLite's backup API. It never overwrites a shared registry that already exists and never removes the original. After that, every seat profile uses the shared root registry. Picking single again goes back to the profile's own.
+  - The 0.6.0 automatic copy on first run (`_carry_over_profile_registry`) is gone.
+- **No logins are ever copied into a seat profile, and API keys only on request.**
+  - A new seat profile is created only when the owner explicitly picks "create", from `/ceo setup seats` or the seat's "Give it an agent" card.
+  - By default it gets nothing copied: no API keys, no model, no logins. The owner can tick "copy my API keys and model (never my logins)". That uses Hermes' `mirror_credentials` with `share_auth=True`, and is allowed only from the root profile, so `auth.json` is never copied. Many providers use single-use refresh tokens, so a copied login would sign the main profile out.
+  - A profile that already has the seat's name is never overwritten ("Link it instead").
+  - "Link them", the mode picker and Settings → "Link seats to agents again" only link existing agents. When a seat gets no answer, it stays unbound and the owner is pointed to "Give it an agent" on the dashboard.
+  - README and the setup text say all this.
+- Tests: `tests/test_v060_seat_install.py` rewritten (no installer module, no private Hermes internals or config writes in the setup path, read-only check, commands). Seat profile tests cover create-only, no copy by default, opt-in keys from root only, link never creating and unbound on no answer. Org tests cover the registry location by mode and the copy only on the seats choice. Suite 539.
+
+Dashboard fixes from a live check:
+
+- **Readable on every Hermes theme.**
+  - Text now follows the theme's own text color (`--color-card-foreground` / `--color-midground`). Hermes leaves `--color-foreground` unset, so labels used to fall back to light grey and vanished on light themes such as Nous Blue.
+  - The teal highlights (the RUNNING card, the hot-card sweep, assigned badges, your chat bubbles) now use a real teal (`--ceo-teal`). Hermes themes use `--color-accent` as a faint hover background, not a highlight.
+- **The org chart no longer hides seats.** On a narrow window the seat row was wider than its box, and centering pushed the first seats (CFO, COO) past the left edge, where no scrollbar could reach them. The row now starts at the left and scrolls.
+- Desktop maps the new teal to its own cyan. Tests: `tests/test_v061_theme.py`.
+
 ## 0.6.0 — dashboard visual redesign (Chat's spec, Nov 20, 2026)
 - Live-test round, Nov 30 (Hermes' full run on the owner's laptop, plus the owner's markups):
   - Seat installs: all seven failed with "Plugin subdirectory 'v0.6.0-chat-bar' does not exist". Hermes reads `url#name` as a subdirectory, not a branch. Seats now install the exact commit the main copy runs (Hermes' `ref`, read from `.git` with no subprocess), so every seat is on the same version; the do-it-yourself command uses `--ref` too. Checked against GitHub with Hermes' own clone + fetch-by-SHA steps.

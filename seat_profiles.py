@@ -4,12 +4,13 @@ Before this, only the head seat could be bound to a Hermes profile
 (``head_profile``); every other seat was the main agent wearing a name tag,
 so chatting with "Money" got the main agent answering as itself.
 
-This module creates a real Hermes profile for a seat through Hermes' own
-``hermes_cli.profile_provision.provision_profile`` (the same path as
-``hermes profile create`` and the Desktop bot page): its own SOUL.md with the
-seat's lane, the launch profile's keys and model shared so it answers its
-first chat, no PATH alias. An existing profile with the seat's name is bound
-instead of duplicated.
+This module links a seat to the owner's existing Hermes profile, or creates
+one through Hermes' own ``hermes_cli.profile_provision.provision_profile``
+(the same path as ``hermes profile create``) when the owner explicitly picks
+"create". A created profile gets its own SOUL.md with the seat's lane and no
+PATH alias. It copies nothing by default: no API keys, no model, never OAuth
+logins. The owner may opt in to sharing API keys (never logins) when creating
+one; see :func:`provision`.
 
 Bindings live in ``ceo_pack_seat_profiles.json`` next to the task DB, so the
 agent process and the dashboard process see the same bindings without
@@ -254,13 +255,58 @@ def status(db_path: Optional[str] = None) -> list:
     return rows
 
 
-def provision(seat: str, display_name: str = "", business_name: str = "",
-              db_path: Optional[str] = None) -> dict:
-    """Give *seat* its own Hermes agent and bind it.
+def link_existing(seat: str, db_path: Optional[str] = None) -> dict:
+    """Link *seat* to an agent the owner already has, never creating one.
 
-    Outcomes: ``bound_existing`` (a profile with the seat's name already
-    existed), ``created``, ``already_bound``, or ``error`` with a reason.
-    Never raises.
+    Outcomes: ``already_bound``, ``bound_existing`` (a profile that clearly is
+    this seat, by name or description), ``bound_main_agent`` (the COO seat and
+    the main agent), ``needs_choice`` (nothing matches: the seat stays unbound
+    until the owner picks or creates one), or ``error``. Never raises.
+    """
+    orch = _orch()
+    canon = orch.normalize_seat(seat) if isinstance(seat, str) else None
+    if canon is None:
+        return {"seat": seat, "outcome": "error", "error": "Unknown seat."}
+    saved = load(db_path)
+    if canon in saved:
+        return {"seat": canon, "outcome": "already_bound", "profile": saved[canon]}
+    if _hermes() is None:
+        return {"seat": canon, "outcome": "error",
+                "error": "Hermes' profile tools aren't available here. Run this inside Hermes."}
+    existing = _existing_profiles()
+    match = match_existing(canon, existing, taken=set(saved.values()))
+    if match:
+        bind(canon, match, db_path)
+        return {"seat": canon, "outcome": "bound_existing", "profile": match}
+    if canon == MAIN_AGENT_SEAT and any(dflt for _n, _d, dflt in existing):
+        bind(canon, MAIN_AGENT_PROFILE, db_path)
+        return {"seat": canon, "outcome": "bound_main_agent", "profile": MAIN_AGENT_PROFILE}
+    return {"seat": canon, "outcome": "needs_choice", "suggested": DEFAULT_NAMES[canon]}
+
+
+def _launch_is_root() -> bool:
+    """Is CEO Pack running in the root (default) profile?"""
+    try:
+        from hermes_constants import get_default_hermes_root, get_hermes_home
+        return Path(get_hermes_home()).resolve() == Path(get_default_hermes_root()).resolve()
+    except Exception:
+        return False
+
+
+def provision(seat: str, display_name: str = "", business_name: str = "",
+              db_path: Optional[str] = None, share_keys: bool = False) -> dict:
+    """Create a new Hermes profile for *seat* and bind it. Owner action only:
+    call this only after the owner explicitly picked "create".
+
+    By default nothing is copied into the new profile: no API keys, no model,
+    no logins. With ``share_keys=True`` (the owner ticked "share my API keys")
+    the launch profile's API keys and model are copied through Hermes' own
+    ``mirror_credentials``, and logins are never copied: that is only allowed
+    from the root profile, where Hermes shares the root's logins by reading
+    them in place instead of copying ``auth.json`` (many providers use
+    single-use refresh tokens, so a copy would sign the main profile out).
+
+    Outcomes: ``created``, ``already_bound``, or ``error``. Never raises.
     """
     orch = _orch()
     canon = orch.normalize_seat(seat) if isinstance(seat, str) else None
@@ -273,40 +319,41 @@ def provision(seat: str, display_name: str = "", business_name: str = "",
     if host is None:
         return {"seat": canon, "outcome": "error",
                 "error": "Hermes' profile tools aren't available here. Run this inside Hermes."}
+    if share_keys and not _launch_is_root():
+        return {"seat": canon, "outcome": "error",
+                "error": "Sharing API keys only works from your main Hermes profile. Create the seat "
+                         "without sharing, or open CEO Pack from your main profile."}
     profile_provision, profiles = host
     name = DEFAULT_NAMES[canon]
-    existing = _existing_profiles()
-    match = match_existing(canon, existing, taken=set(saved.values()))
-    if match:
-        bind(canon, match, db_path)
-        return {"seat": canon, "outcome": "bound_existing", "profile": match}
-    if canon == MAIN_AGENT_SEAT and any(dflt for _n, _d, dflt in existing):
-        bind(canon, MAIN_AGENT_PROFILE, db_path)
-        return {"seat": canon, "outcome": "bound_main_agent", "profile": MAIN_AGENT_PROFILE}
     try:
         if profiles.profile_exists(name):
-            bind(canon, name, db_path)
-            return {"seat": canon, "outcome": "bound_existing", "profile": name}
+            return {"seat": canon, "outcome": "error",
+                    "error": "A profile named %r already exists. Link it instead of creating a new one." % name}
         disp = (orch.get_seat_display(canon) or {}).get("display_name") or display_name
         request = profile_provision.ProfileCreateRequest(
             name=name,
             description="CEO Pack %s seat" % canon,
             soul=seat_soul(canon, disp or "", business_name or orch.INSTALL.get("business_name", "")),
-            alias=False,               # no wrapper script on the user's PATH
-            mirror_credentials=True,   # share keys and model so it answers its first chat
-            share_auth=True,
+            alias=False,                       # no wrapper script on the user's PATH
+            mirror_credentials=bool(share_keys),  # API keys + model only when the owner opted in
+            share_auth=True,                   # never copy auth.json (OAuth logins)
         )
         result = profile_provision.provision_profile(request)
     except Exception as exc:  # noqa: BLE001 -- reported to the owner, never raised
         logger.warning("CEO Pack: creating the %s seat profile failed", canon, exc_info=True)
         return {"seat": canon, "outcome": "error", "error": str(exc)[:300] or exc.__class__.__name__}
     bind(canon, name, db_path)
-    return {"seat": canon, "outcome": "created", "profile": name,
-            "warnings": list(getattr(result, "warnings", []) or [])[:5]}
+    out = {"seat": canon, "outcome": "created", "profile": name, "shared_keys": bool(share_keys),
+           "warnings": list(getattr(result, "warnings", []) or [])[:5]}
+    if not share_keys:
+        out["next"] = ("It has no API keys or model yet. Give it one in Hermes (Models, or "
+                       "`hermes -p %s model`) before you chat with it." % name)
+    return out
 
 
-def provision_all(business_name: str = "", db_path: Optional[str] = None) -> list:
-    return [provision(seat, business_name=business_name, db_path=db_path) for seat in _orch().SEATS]
+def link_all(db_path: Optional[str] = None) -> list:
+    """Link every seat that clearly matches an existing agent. Creates nothing."""
+    return [link_existing(seat, db_path=db_path) for seat in _orch().SEATS]
 
 
 # --- CEO Pack in each seat profile ----------------------------------------
@@ -314,12 +361,12 @@ def provision_all(business_name: str = "", db_path: Optional[str] = None) -> lis
 # CEO Pack (its /ceo commands, tools and approval gate) if CEO Pack is
 # installed and enabled in that profile too.
 #
-# CEO Pack does NOT install itself into other profiles. A public plugin that
-# shells out to install code elsewhere would trip Hermes' install security
-# scan (whose "install anyway?" prompt needs a person at a terminal), behave
-# differently per OS, and sidestep the owner's own consent. Instead setup
-# hands the owner Hermes' own command for each seat, ready to paste, and the
-# dashboard checks each seat until it's there.
+# CEO Pack does NOT install itself into other profiles, enable itself there,
+# or write any profile's config. Turning on allow_gateway_injection is the
+# owner's call. Setup hands the owner Hermes' own commands for each seat,
+# ready to paste into a terminal (Hermes' install safety scan runs there,
+# with the owner present), and the dashboard checks each seat until it's
+# there (:func:`check_installed`, read-only).
 
 PLUGIN_NAME = "ceo-pack"
 DEFAULT_SOURCE = "https://github.com/tradersurfer/ceo-pack.git"
@@ -419,3 +466,43 @@ def install_commands(profiles: list, source: Optional[str] = None, revision: Opt
           "  hermes -p \"$p\" config set %s true\n"
           "done") % (" ".join(profiles), src, pin, key)
     return {"powershell": ps, "bash": sh, "source": src}
+
+
+def _profile_dir(name: str) -> Optional[Path]:
+    """A profile's Hermes home through Hermes' public ``get_profile_dir``."""
+    try:
+        from hermes_cli.profiles import get_profile_dir
+        return Path(get_profile_dir(name))
+    except Exception:
+        return None
+
+
+def check_installed(profiles: list) -> dict:
+    """{profile: True/False/None}: is CEO Pack in that profile's plugins?
+
+    Read-only: looks for a ``plugins/*/plugin.yaml`` named ceo-pack in the
+    profile's home. None when Hermes can't say where the profile lives.
+    """
+    out = {}
+    for p in profiles:
+        home = _profile_dir(p)
+        if home is None:
+            out[p] = None
+            continue
+        found = False
+        root = home / "plugins"
+        try:
+            children = list(root.iterdir()) if root.is_dir() else []
+        except OSError:
+            children = []
+        for child in children:
+            manifest = child / "plugin.yaml"
+            try:
+                if child.is_dir() and manifest.is_file() and re.search(
+                        r"^name:\s*ceo-pack\s*$", manifest.read_text(encoding="utf-8"), re.M):
+                    found = True
+                    break
+            except OSError:
+                continue
+        out[p] = found
+    return out

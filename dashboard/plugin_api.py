@@ -79,7 +79,6 @@ try:
         import tasks as _tasks
         import seat_profiles as _seats
         import org_state as _org
-        import seat_install as _install
     finally:
         sys.path.remove(str(_PLUGIN_ROOT))
 except Exception:
@@ -88,7 +87,6 @@ except Exception:
     _tasks = None  # type: ignore[assignment]
     _seats = None  # type: ignore[assignment]
     _org = None  # type: ignore[assignment]
-    _install = None  # type: ignore[assignment]
 
 router = APIRouter()
 
@@ -702,6 +700,7 @@ def org_route():
         need = _seats.seat_install_profiles()
         out["seat_profiles"] = need
         out["install"] = _seats.install_commands(need)
+        out["installed"] = _seats.check_installed(need)
     return out
 
 
@@ -733,37 +732,15 @@ def org_on_route(body: dict):
 
 @router.get("/seats/install")
 def seat_install_status_route():
-    """Which seat profiles have CEO Pack, and how a running setup is going."""
-    if _seats is None or _install is None:
+    """Which seat profiles have CEO Pack yet, and Hermes' own commands for
+    the owner to run. Read-only: CEO Pack never installs or enables itself in
+    another profile and never writes another profile's config."""
+    if _seats is None:
         raise HTTPException(status_code=503, detail="setup unavailable")
     profiles = _seats.seat_install_profiles()
     return {"status": "success", "profiles": profiles,
-            "installed": _install.check_installed(profiles), **_install.status()}
-
-
-@router.post("/seats/install")
-def seat_install_start_route(body: Optional[dict] = None):
-    """Owner said yes: add CEO Pack to the seat profiles, in the background.
-
-    Body: ``{"profiles": [...]?, "accept_caution": bool?}``. ``profiles``
-    defaults to every seat profile that doesn't have it yet. ``accept_caution``
-    is the owner's "install anyway" after Hermes' safety check flagged
-    something; it is only ever sent from that explicit button.
-    """
-    if _seats is None or _install is None or _org is None:
-        raise HTTPException(status_code=503, detail="setup unavailable")
-    if _org.load()["mode"] != "seats":
-        raise HTTPException(status_code=409, detail="This is only for 'One profile per seat'.")
-    body = body if isinstance(body, dict) else {}
-    known = set(_seats.seat_install_profiles())
-    wanted = body.get("profiles")
-    if isinstance(wanted, list) and wanted:
-        profiles = [p for p in wanted if isinstance(p, str) and p in known]
-    else:
-        have = _install.check_installed(sorted(known))
-        profiles = [p for p in sorted(known) if have.get(p) is not True]
-    accept = body.get("accept_caution") is True
-    return {"status": "success", "started": profiles, **_install.start(profiles, accept_caution=accept)}
+            "installed": _seats.check_installed(profiles),
+            "commands": _seats.install_commands(profiles)}
 
 
 @router.get("/seats/profiles")
@@ -779,10 +756,16 @@ def seat_profiles_route():
 def seat_profile_route(seat: str, body: Optional[dict] = None):
     """Give one seat its own Hermes agent (owner action from the org chart).
 
-    With ``{"profile": "<name>"}``: bind that existing profile. Without:
-    create the seat's profile through Hermes' own provision_profile (or bind
-    one that already has the seat's name). The org chart calls this one
-    seat at a time so it can show progress.
+    Body, one of:
+
+    - ``{"profile": "<name>"}``: bind that existing profile.
+    - ``{"create": true, "share_keys": bool}``: the owner picked "create".
+      A new profile is made through Hermes' own provision_profile. It copies
+      nothing unless the owner also ticked "share my API keys", and never
+      copies logins.
+    - ``{}``: link an agent the owner already has, if one clearly matches.
+      Never creates anything: with no match the seat stays unbound
+      (``needs_choice``) and the page asks the owner.
     """
     if _seats is None or _orch is None:
         raise HTTPException(status_code=503, detail="roster unavailable")
@@ -794,19 +777,23 @@ def seat_profile_route(seat: str, body: Optional[dict] = None):
     canon = _orch.normalize_seat(seat)
     if canon is None:
         raise HTTPException(status_code=400, detail="Unknown seat. Valid: %s" % ", ".join(_orch.SEATS))
-    wanted = (body or {}).get("profile") if isinstance(body, dict) else None
+    body = body if isinstance(body, dict) else {}
+    wanted = body.get("profile")
     if isinstance(wanted, str) and wanted.strip():
         ok, err = _seats.bind(canon, wanted.strip())
         if not ok:
             raise HTTPException(status_code=400, detail=err)
         result = {"seat": canon, "outcome": "bound", "profile": wanted.strip()}
-    else:
-        result = _seats.provision(canon)
+    elif body.get("create") is True:
+        result = _seats.provision(canon, share_keys=body.get("share_keys") is True)
         if result.get("outcome") == "error":
             raise HTTPException(status_code=502, detail=result.get("error") or "profile creation failed")
+    else:
+        result = _seats.link_existing(canon)
+        if result.get("outcome") == "error":
+            raise HTTPException(status_code=502, detail=result.get("error") or "linking failed")
     # Installing CEO Pack into the seat's profile is the owner's step, with
-    # Hermes' own command (GET /org lists it): CEO Pack never installs
-    # itself into other profiles.
+    # Hermes' own commands (GET /seats/install lists them).
     return {"status": "success", **result}
 
 

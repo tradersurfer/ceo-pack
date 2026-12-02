@@ -229,7 +229,8 @@ _SETUP_HELP = (
     "How do you want your team to work?\n"
     "- /ceo setup single — One agent does every job. Simple, nothing new gets made.\n"
     "- /ceo setup seats — Every job gets its own agent, with its own memory and chats. "
-    "We use agents you already have first and only make new ones for empty seats.\n"
+    "We link agents you already have first. A new one is made only when you pick \"create\", "
+    "and it gets a copy of your API keys only if you say so (never your logins).\n"
     "Want to pick who sits where? Example: /ceo setup seats CRO=sales-bot CFO=cfo-agent"
 )
 
@@ -287,6 +288,7 @@ def _ceo_setup(args=""):
         ok, err = sp.bind(seat or seat_word, prof)
         (notes.append("%s → %s" % (seat, prof)) if ok else failed.append("%s (%s)" % (seat_word, err)))
     existing = sp._existing_profiles()
+    unbound = []
     for seat in orch.SEATS:
         saved = sp.load()
         if seat in saved:
@@ -304,28 +306,47 @@ def _ceo_setup(args=""):
         if picked == "__main__" or (picked is None and seat == sp.MAIN_AGENT_SEAT):
             sp.bind(seat, sp.MAIN_AGENT_PROFILE)
             notes.append("%s → main agent" % seat)
-        elif picked and picked not in ("__new__",):
-            sp.bind(seat, picked)
-            notes.append("%s → %s" % (seat, picked))
-        else:
-            r = sp.provision(seat)
+        elif picked == "__new__":
+            # Creating copies nothing by default. API keys (never logins)
+            # only when the owner says so here.
+            keys = _ask("Should the new %s profile get a copy of your API keys? It never gets your "
+                        "logins." % sp.DEFAULT_NAMES[seat], [
+                {"value": "share", "label": "Yes, copy my API keys",
+                 "description": "It can answer right away. Your logins stay with your main agent."},
+                {"value": "none", "label": "No, I'll add keys myself",
+                 "description": "Nothing is copied. Set a model for it in Hermes before you chat."},
+            ])
+            r = sp.provision(seat, share_keys=(keys == "share"))
             if r.get("outcome") == "error":
                 failed.append("%s (%s)" % (seat, r.get("error", "failed")))
             else:
-                notes.append("%s → %s (%s)" % (seat, r.get("profile"), r.get("outcome", "").replace("_", " ")))
+                notes.append("%s → %s (new%s)" % (seat, r.get("profile"),
+                                                   ", with your API keys" if r.get("shared_keys") else ", no keys yet"))
+        elif picked:
+            sp.bind(seat, picked)
+            notes.append("%s → %s" % (seat, picked))
+        else:
+            # No answer (or this chat can't ask): nothing is created. The
+            # seat stays unbound; the owner picks in the dashboard.
+            unbound.append(seat)
     org.set_on(True)
     need = sp.seat_install_profiles()
-    parts = ["Your team is set: every job has its own agent."]
+    parts = ["Your team is set up: one profile per seat."]
     if notes:
         parts.append("Who sits where: " + "; ".join(notes) + ".")
+    if unbound:
+        parts.append("Still open: %s. Nothing was created for %s. Open CEO Pack in your Hermes "
+                     "dashboard and press \"Give it an agent\" on %s to link or create one." % (
+                         ", ".join(unbound), "it" if len(unbound) == 1 else "them",
+                         "that seat" if len(unbound) == 1 else "each seat"))
     if failed:
         parts.append("These need a look: " + "; ".join(failed) + ".")
     if need:
         parts.append(
-            "One last thing: %s still need CEO Pack. Open CEO Pack in your Hermes dashboard, press "
-            "\"Get connected\", then \"Connect them\". We'll add it for you in the background." % (
-                "1 of your agents" if len(need) == 1 else "%d of your agents" % len(need)))
-    elif not failed:
+            "One last thing: %s still need CEO Pack. Open CEO Pack in your Hermes dashboard and press "
+            "\"Get connected\". It shows the Hermes command to run for each one, and checks them off as they "
+            "come online." % ("1 of your agents" if len(need) == 1 else "%d of your agents" % len(need)))
+    elif not failed and not unbound:
         parts.append("Each agent now answers as itself, and /ceo on or /ceo off switches the whole team at once.")
     return " ".join(parts)
 

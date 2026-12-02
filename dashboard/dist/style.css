@@ -5,7 +5,7 @@
  * executive command center — dark navy surfaces, gold CEO accent, teal
  * operational accent. All colors reference the host theme CSS vars (with
  * fallbacks) so the tab reskins with the active dashboard theme. No
- * hardcoded palette: gold is --color-warning, teal is --color-accent,
+ * hardcoded palette: gold is --color-warning, teal is --ceo-teal (see below),
  * green is --color-success, red is --color-destructive.
  *
  * v2.4 deepening (owner, Nov 20): the web tab already reads dark and
@@ -20,16 +20,28 @@
  * activity. Unknown timestamps render "unknown".
  */
 
+/* Teal highlight. Host themes use --color-accent as a subtle hover background
+   (shadcn convention), not a highlight, so it can't carry text or borders:
+   on themes like Hermes Teal it is nearly the card color. --ceo-teal is a real
+   teal nudged toward the theme's text color, so it reads on dark and light. */
+:root {
+  --ceo-teal: color-mix(in srgb, #14b8a6 78%, var(--color-primary, #808080));
+  /* Text color. Hermes themes name it --color-card-foreground / --color-midground and
+     leave --color-foreground unset, so a hardcoded light-grey fallback made every
+     label invisible on light themes (Nous Blue). */
+  --ceo-fg: var(--color-foreground, var(--color-card-foreground, var(--color-midground, #e5e5e5)));
+}
+
 .ceo-pack {
   width: 100%;
   max-width: 1280px;
   margin: 0 auto;
   padding: 16px 20px 40px;
-  color: var(--color-foreground, #e5e5e5);
+  color: var(--ceo-fg);
   font-size: 14px;
   line-height: 1.45;
   background:
-    radial-gradient(1000px 420px at 85% -10%, color-mix(in srgb, var(--color-accent, #2aa198) 10%, transparent), transparent 70%),
+    radial-gradient(1000px 420px at 85% -10%, color-mix(in srgb, var(--ceo-teal) 10%, transparent), transparent 70%),
     radial-gradient(800px 360px at 5% -10%, color-mix(in srgb, var(--color-warning, #d4a017) 9%, transparent), transparent 70%);
 }
 
@@ -66,7 +78,7 @@
 }
 
 .ceo-stat-gold { border-top-color: var(--color-warning, #d4a017); box-shadow: 0 0 18px color-mix(in srgb, var(--color-warning, #d4a017) 12%, transparent); }
-.ceo-stat-teal { border-top-color: var(--color-accent, #2aa198); box-shadow: 0 0 18px color-mix(in srgb, var(--color-accent, #2aa198) 12%, transparent); }
+.ceo-stat-teal { border-top-color: var(--ceo-teal); box-shadow: 0 0 18px color-mix(in srgb, var(--ceo-teal) 12%, transparent); }
 .ceo-stat-green { border-top-color: var(--color-success, #2ecc71); box-shadow: 0 0 18px color-mix(in srgb, var(--color-success, #2ecc71) 12%, transparent); }
 .ceo-stat-amber { border-top-color: var(--color-warning, #d4a017); box-shadow: 0 0 18px color-mix(in srgb, var(--color-warning, #d4a017) 12%, transparent); }
 .ceo-stat-red { border-top-color: var(--color-destructive, #c0392b); box-shadow: 0 0 18px color-mix(in srgb, var(--color-destructive, #c0392b) 12%, transparent); }
@@ -77,7 +89,7 @@
 }
 
 .ceo-stat-gold .ceo-stat-icon { color: var(--color-warning, #d4a017); }
-.ceo-stat-teal .ceo-stat-icon { color: var(--color-accent, #2aa198); }
+.ceo-stat-teal .ceo-stat-icon { color: var(--ceo-teal); }
 .ceo-stat-green .ceo-stat-icon { color: var(--color-success, #2ecc71); }
 .ceo-stat-amber .ceo-stat-icon { color: var(--color-warning, #d4a017); }
 .ceo-stat-red .ceo-stat-icon { color: var(--color-destructive, #c0392b); }
@@ -270,7 +282,7 @@
   border-radius: var(--radius, 8px);
   background: var(--color-card, transparent);
   padding: 12px 14px;
-  box-shadow: 0 0 24px color-mix(in srgb, var(--color-accent, #2aa198) 8%, transparent);
+  box-shadow: 0 0 24px color-mix(in srgb, var(--ceo-teal) 8%, transparent);
 }
 
 .ceo-live-panel h3 {
@@ -458,7 +470,7 @@
 .ceo-select,
 .ceo-search {
   background: var(--color-card, transparent);
-  color: var(--color-foreground, inherit);
+  color: var(--ceo-fg);
   border: 1px solid var(--color-border, #333);
   border-radius: var(--radius, 8px);
   padding: 6px 8px;
@@ -526,8 +538,8 @@
 }
 
 .ceo-status-assigned {
-  border: 1px solid var(--color-accent, #2aa198);
-  color: var(--color-accent, #2aa198);
+  border: 1px solid var(--ceo-teal);
+  color: var(--ceo-teal);
 }
 
 .ceo-status-running {
@@ -663,7 +675,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--color-accent, #2aa198);
+  background: var(--ceo-teal);
 }
 
 .ceo-history-meta {
@@ -792,7 +804,7 @@
 .ceo-chat-recent-toggle {
   background: none;
   border: none;
-  color: var(--color-foreground, #e5e5e5);
+  color: var(--ceo-fg);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -806,14 +818,14 @@
   background: none;
   border: none;
   border-bottom: 1px solid var(--color-border, #333);
-  color: var(--color-foreground, #e5e5e5);
+  color: var(--ceo-fg);
   cursor: pointer;
   padding: 6px 0;
 }
 
 .ceo-chat-recent-row:hover,
 .ceo-chat-recent-active {
-  background: color-mix(in srgb, var(--color-accent, #2aa198) 10%, transparent);
+  background: color-mix(in srgb, var(--ceo-teal) 10%, transparent);
 }
 
 .ceo-chat-recent-title {
@@ -858,14 +870,14 @@
 
 .ceo-chat-user {
   align-self: flex-end;
-  background: color-mix(in srgb, var(--color-accent, #2aa198) 22%, transparent);
+  background: color-mix(in srgb, var(--ceo-teal) 22%, transparent);
 }
 
 .ceo-chat-assistant {
   align-self: flex-start;
   /* Works on light and dark themes alike (a fixed dark fallback made
      light-theme replies dark-on-dark). */
-  background: color-mix(in srgb, var(--color-foreground, #e5e5e5) 8%, transparent);
+  background: color-mix(in srgb, var(--ceo-fg) 8%, transparent);
 }
 
 .ceo-chat-text {
@@ -874,8 +886,8 @@
 }
 
 .ceo-chat-code {
-  background: color-mix(in srgb, var(--color-foreground, #e5e5e5) 10%, transparent);
-  color: var(--color-foreground, #e5e5e5);
+  background: color-mix(in srgb, var(--ceo-fg) 10%, transparent);
+  color: var(--ceo-fg);
   padding: 8px;
   border-radius: 6px;
   overflow-x: auto;
@@ -920,7 +932,7 @@
 }
 
 .ceo-chat-notice a {
-  color: var(--color-accent, #2aa198);
+  color: var(--ceo-teal);
 }
 
 .ceo-chat-composer {
@@ -936,7 +948,7 @@
   min-width: 0;
   resize: vertical;
   background: var(--color-background, transparent);
-  color: var(--color-foreground, #e5e5e5);
+  color: var(--ceo-fg);
   border: 1px solid var(--color-border, #333);
   border-radius: 6px;
   padding: 8px;
@@ -1140,7 +1152,7 @@
   margin: 0 0 8px;
 }
 .ceo-tabs { display: flex; gap: 2px; margin: 0; padding: 2px; border-radius: 8px;
-  background: color-mix(in srgb, var(--color-foreground, #fff) 5%, transparent); }
+  background: color-mix(in srgb, var(--ceo-fg) 5%, transparent); }
 .ceo-tab {
   opacity: 1;
   border: 0;
@@ -1153,12 +1165,12 @@
   border-radius: 6px;
   cursor: pointer;
 }
-.ceo-tab:hover { color: var(--color-foreground, #e5e5e5); }
+.ceo-tab:hover { color: var(--ceo-fg); }
 /* Active tab: readable in any theme — normal text color on a raised
    surface with a gold underline (the old gold-on-gold fill was hard to
    read). */
 .ceo-tab-active {
-  color: var(--color-foreground, #e5e5e5) !important;
+  color: var(--ceo-fg) !important;
   background: var(--color-card, #1f1f1f) !important;
   box-shadow: inset 0 -2px 0 var(--color-warning, #d4a017), 0 1px 2px rgba(0,0,0,.2);
   font-weight: 700;
@@ -1170,7 +1182,7 @@
   border: 1px solid var(--color-border, #333);
   border-radius: 999px;
   background: var(--color-card, transparent);
-  color: var(--color-foreground, #e5e5e5);
+  color: var(--ceo-fg);
   font: inherit; font-size: 12px; font-weight: 600;
   cursor: pointer;
 }
@@ -1217,7 +1229,7 @@
 .ceo-stat-hot { border-color: transparent; overflow: hidden; isolation: isolate; }
 .ceo-stat-hot::before {
   content: ""; position: absolute; inset: -60%; z-index: -2;
-  background: conic-gradient(from 0deg, transparent 0 70%, var(--ceo-hot, var(--color-accent, #2aa198)) 85%, transparent 100%);
+  background: conic-gradient(from 0deg, transparent 0 70%, var(--ceo-hot, var(--ceo-teal)) 85%, transparent 100%);
   animation: ceo-team-spin 3s linear infinite;
 }
 .ceo-stat-hot::after {
@@ -1227,7 +1239,7 @@
 }
 .ceo-stat-hot.ceo-stat-red { --ceo-hot: var(--color-destructive, #d04a5a); }
 .ceo-stat-hot.ceo-stat-amber { --ceo-hot: var(--color-warning, #d4a017); }
-.ceo-stat-hot .ceo-stat-value { color: var(--ceo-hot, var(--color-accent, #2aa198)); }
+.ceo-stat-hot .ceo-stat-value { color: var(--ceo-hot, var(--ceo-teal)); }
 
 /* --- Org tab --- */
 .ceo-org-layout { grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; margin-top: 6px; }
@@ -1236,7 +1248,11 @@
 /* Reporting lines: a classic CSS tree. Each <li> draws half of the bar
    above it and the drop to its card; the <ul> draws the stem from the
    parent. */
-.ceo-tree ul { position: relative; display: flex; justify-content: center; margin: 0; padding: 14px 0 0; }
+/* The tree grows to its content and the scroller scrolls it. Centering a
+   flex row wider than its box pushes the first cards past the left edge,
+   where no scrollbar can reach them (narrow windows hid CFO and COO). */
+.ceo-tree { width: max-content; min-width: 100%; }
+.ceo-tree ul { position: relative; display: flex; justify-content: safe center; margin: 0; padding: 14px 0 0; }
 .ceo-tree > ul { padding-top: 0; }
 .ceo-tree li { position: relative; list-style: none; display: flex; flex-direction: column; align-items: center; padding: 14px 4px 0; }
 .ceo-tree > ul > li { padding-top: 0; }
@@ -1294,7 +1310,7 @@
   width: 100%; padding: 5px 4px; gap: 8px; border: 0; border-bottom: 1px solid var(--color-border, #333);
   background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 6px;
 }
-.ceo-live-row:hover, .ceo-live-row-selected { background: color-mix(in srgb, var(--color-foreground, #fff) 5%, transparent); }
+.ceo-live-row:hover, .ceo-live-row-selected { background: color-mix(in srgb, var(--ceo-fg) 5%, transparent); }
 .ceo-live-row-main { display: flex; flex-direction: column; }
 .ceo-live-row-name { font-size: 12px; }
 .ceo-live-row-meta { font-size: 11px; }
@@ -1340,13 +1356,13 @@
 .ceo-team-head .ceo-note { margin: 0; max-width: none; }
 .ceo-icon-btn { border: 0; background: transparent; color: var(--color-muted-foreground, #9a9a9a); cursor: pointer;
   width: 24px; height: 24px; border-radius: 50%; font-size: 16px; line-height: 24px; padding: 0; }
-.ceo-icon-btn:hover { background: color-mix(in srgb, var(--color-foreground, #fff) 8%, transparent); }
+.ceo-icon-btn:hover { background: color-mix(in srgb, var(--ceo-fg) 8%, transparent); }
 .ceo-team-close { position: absolute; top: 6px; right: 6px; }
 .ceo-team-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .ceo-team-pill {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 2px 9px 2px 2px; border-radius: 999px;
-  background: color-mix(in srgb, var(--color-foreground, #fff) 8%, transparent);
+  background: color-mix(in srgb, var(--ceo-fg) 8%, transparent);
   font-size: 12px; font-weight: 600;
 }
 .ceo-team-pill .ceo-avatar-img-sm, .ceo-team-pill .ceo-avatar-initials-sm { width: 22px; height: 22px; font-size: 10px; }
@@ -1392,13 +1408,13 @@
 }
 .ceo-switch-knob {
   width: 28px; height: 16px; border-radius: 999px; position: relative; flex: none;
-  background: color-mix(in srgb, var(--color-foreground, #fff) 20%, transparent); transition: background .15s;
+  background: color-mix(in srgb, var(--ceo-fg) 20%, transparent); transition: background .15s;
 }
 .ceo-switch-knob::after {
   content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%;
   background: #fff; transition: left .15s;
 }
-.ceo-switch-on { color: var(--color-foreground, #e5e5e5); }
+.ceo-switch-on { color: var(--ceo-fg); }
 .ceo-switch-on .ceo-switch-knob { background: var(--color-success, #2ecc71); }
 .ceo-switch-on .ceo-switch-knob::after { left: 14px; }
 
@@ -1409,7 +1425,7 @@
 .ceo-chatbar-row .ceo-chat-input { min-height: 30px; }
 .ceo-chat-table { border-collapse: collapse; margin: 6px 0; font-size: 12px; }
 .ceo-chat-table th, .ceo-chat-table td { border: 1px solid var(--color-border, #333); padding: 3px 8px; text-align: left; vertical-align: top; }
-.ceo-chat-table th { background: color-mix(in srgb, var(--color-foreground, #fff) 6%, transparent); }
+.ceo-chat-table th { background: color-mix(in srgb, var(--ceo-fg) 6%, transparent); }
 
 /* Cards, board, approvals: a size down */
 .ceo-task-card { padding: 8px 10px; }
@@ -1422,3 +1438,10 @@
   .ceo-stat-hot::before, .ceo-dot-busy, .ceo-spin { animation: none; }
   .ceo-chatbar { transition: none; }
 }
+
+/* Get connected: terminal picker + the create card's key-sharing checkbox. */
+.ceo-team-os { display: flex; gap: 14px; margin: 2px 0 6px; }
+.ceo-team-os .ceo-linklike { opacity: .7; }
+.ceo-team-os .ceo-team-os-on { opacity: 1; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.ceo-team-check { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0 2px; font-size: 13px; cursor: pointer; }
+.ceo-team-check input { margin-top: 2px; accent-color: var(--ceo-teal); }

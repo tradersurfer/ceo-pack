@@ -45,14 +45,17 @@ On first setup (the org chart, Settings ⚙, or `/ceo setup` in any chat) you pi
 | | **All-in-one** | **One profile per seat** |
 |---|---|---|
 | Who answers | One agent plays every seat | Each seat is its own Hermes bot |
-| New profiles on your machine | None | Only for seats with no matching agent; your existing agent profiles are linked first |
+| New profiles on your machine | None | Only when you pick **create** for a seat; your existing agent profiles are linked first, and a seat nobody picks for stays unlinked |
 | Each seat's own memory, model, skills, chats | No (shared) | Yes |
-| CEO Pack installed in | The profile you installed it in | Also each seat's own agent. Press **Get connected** on the org chart: it asks first, then adds it for you in the background with Hermes' own installer, at the same version you run |
+| CEO Pack installed in | The profile you installed it in | Also each seat's own agent, by you. Press **Get connected** on the org chart: it shows Hermes' own commands for each seat (install at the exact version you run, enable, and turn on slash-command replies), and checks each seat off as it comes online. CEO Pack never installs itself into another profile or changes its config |
+| Where the task board lives | This profile's Hermes home | Your root Hermes home, shared by every seat. This profile's board is copied there once, when you pick this mode |
 | Switch later | `/ceo setup seats` | `/ceo setup single` |
 
-Either way it is **one org with one registry**: every seat, in any profile and on any gateway (CLI, Desktop, Telegram, Discord…), works off the same task board in your main Hermes home. **`/ceo on` / `/ceo off` are org-wide**: off puts CEO Pack to sleep in every seat (its tools refuse, the approval gate stops watching, commands say it's off).
+In one-profile-per-seat mode every seat, in any profile and on any gateway (CLI, Desktop, Telegram, Discord…), works off the same task board in your root Hermes home. In all-in-one mode (and before you pick) the board stays in the profile CEO Pack runs in. **`/ceo on` / `/ceo off`** switch every seat that shares the board: off puts CEO Pack to sleep (its tools refuse, the approval gate stops watching, commands say it's off).
 
-When a seat has no clear match, `/ceo setup` asks you which agent to use. You can also name them: `/ceo setup seats CRO=sales-bot CFO=cfo-agent`.
+**Keys and logins.** Creating a seat profile copies nothing by default: no API keys, no model, no logins, so give it a model in Hermes before you chat with it. If you tick **share my API keys** when you create it (from your main profile), Hermes copies your API keys and model into it. **Your logins (OAuth) are never copied.** Many providers use single-use refresh tokens, so a copied login would sign your main profile out; the seat reads your main profile's logins in place instead.
+
+When a seat has no clear match, `/ceo setup` asks you which agent to use, or whether to create one and share keys with it. If no answer comes back, the seat stays unlinked and the dashboard's **Give it an agent** button finishes it. You can also name them: `/ceo setup seats CRO=sales-bot CFO=cfo-agent`.
 
 - **Chat bar** — talk to any seat from the bottom of the page while you watch the work; resume recent chats with earlier history paged in. A seat with no agent of its own falls back to the main agent wearing that seat's hat, and the bar says so in plain words. Messages you send create and update tasks on the board.
 - **A compact command center** — six live number cards up top (click one to jump to it; anything running, stuck or waiting on you glows), a slim toolbar (CEO on/off, chat, refresh, open a web page, settings), an org chart with reporting lines, and team setup folded behind one **Get connected** button. Desktop runs the exact same page.
@@ -203,7 +206,7 @@ Known limitations, stated plainly: only the owner can approve a Type 1 task — 
 
 CEO Pack is intentionally conservative:
 
-- Stdlib-only. No network calls, no model calls, no file writes outside the local task registry, no secrets declared.
+- Stdlib-only. No network calls, no model calls, no file writes outside the local task registry (and, in one-profile-per-seat mode, the seat profiles you ask it to create), no secrets declared. It never writes another profile's config.
 - Credential-safe by construction: keys and values are refused at the envelope, nested included, and secret values are never echoed — only their path is named.
 - Type 1 decisions stop for the owner; Type 2 proceeds fast. External actions need owner approval.
 - Business data is read only under a session-bound opt-in naming exact fields, a purpose, and an expiry — every read audited, revoke instant.

@@ -1052,5 +1052,160 @@ class TestSignedTickets(_RegistryCase):
         self.assertEqual(self._decide()["decision"], "would_allow")
 
 
+class TestSeatIsolation(unittest.TestCase):
+    """#29: in "one profile per seat" mode each seat profile sees and uses
+    only its own seat's tasks and tickets; the head seat's profile and the
+    owner surfaces see everything. Single-profile mode is unchanged."""
+
+    ACTION = {"command": "rotate prod db password"}
+
+    def setUp(self):
+        import seat_profiles as sp
+        self.sp = sp
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "root"
+        shared = self.root / "plugins" / "ceo-pack"
+        shared.mkdir(parents=True)
+        self.db = str(shared / tasks_mod.DB_NAME)
+        self._env = {k: os.environ.get(k) for k in ("CEO_PACK_TASK_DB", "HERMES_HOME", tasks_mod.TICKET_KEY_ENV)}
+        os.environ.pop(tasks_mod.TICKET_KEY_ENV, None)
+        os.environ["CEO_PACK_TASK_DB"] = self.db
+        self._head = orch.get_head_seat()
+        self.as_profile("default")
+        tasks_mod.init_db()
+        (shared / tasks_mod.ORG_STATE_FILE).write_text(json.dumps({"mode": "seats"}))
+        sp.save({"CEO": "ceo", "CFO": "cfo", "CTO": "cto"})
+        # Owner-side setup (no scoping needed to create / approve).
+        self.cfo_task = self._task("CFO")
+        self.cto_task = self._task("CTO", action=True)
+
+    def tearDown(self):
+        orch.set_head_seat(self._head)
+        for k, v in self._env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self._tmp.cleanup()
+
+    def as_profile(self, name):
+        home = self.root if name == "default" else self.root / "profiles" / name
+        home.mkdir(parents=True, exist_ok=True)
+        os.environ["HERMES_HOME"] = str(home)
+
+    def _task(self, seat, action=False):
+        run = tasks_mod.create_task_run("goal " + seat, seat)
+        kw = {"approval_required": True, "tool_name": "terminal", "arguments": self.ACTION} if action else {}
+        t = tasks_mod.create_task(run, seat, "%s work" % seat, **kw)
+        if action:
+            self.assertTrue(tasks_mod.approve_task(t, "owner", minted_via="slash"))
+        return t
+
+    def _list(self):
+        out = _call(tools_mod.ceo_task_list, status="proposed")
+        out2 = _call(tools_mod.ceo_task_list, status="approved")
+        return {t["task_id"] for t in out["tasks"] + out2["tasks"]}
+
+    def _gate(self):
+        return gate_mod.decide_pre_tool_call("terminal", self.ACTION, session_id="s", db_path=self.db)
+
+    def test_single_profile_mode_is_unscoped(self):
+        (self.root / "plugins" / "ceo-pack" / tasks_mod.ORG_STATE_FILE).write_text(json.dumps({"mode": "single"}))
+        self.as_profile("cfo")
+        self.assertIsNone(tasks_mod.caller_seats())
+        self.assertEqual(self._list(), {self.cfo_task, self.cto_task})
+
+    def test_current_profile_names(self):
+        self.as_profile("default")
+        self.assertEqual(tasks_mod.current_profile(), "default")
+        self.as_profile("cfo")
+        self.assertEqual(tasks_mod.current_profile(), "cfo")
+
+    def test_seat_profile_sees_only_its_own_tasks(self):
+        self.as_profile("cfo")
+        self.assertEqual(tasks_mod.caller_seats(), frozenset({"CFO"}))
+        self.assertEqual(self._list(), {self.cfo_task})
+        self.assertEqual(_call(tools_mod.ceo_task_list, seat="CTO")["tasks"], [])
+        self.assertEqual(_call(tools_mod.ceo_task_status, task_id=self.cfo_task)["status"], "success")
+        for fn, kw in ((tools_mod.ceo_task_status, {}), (tools_mod.ceo_task_complete, {}),
+                       (tools_mod.ceo_task_assign, {"owner": "cfo"})):
+            out = _call(fn, task_id=self.cto_task, **kw)
+            self.assertEqual(out["status"], "error", fn.__name__)
+            self.assertIn("not found", out["error"])
+        run = tasks_mod.get_task(self.cto_task)["run_id"]
+        self.assertEqual(_call(tools_mod.ceo_run_status, run_id=run)["status"], "error")
+        self.assertEqual(tasks_mod.get_task(self.cto_task)["status"], "approved")   # untouched
+
+    def test_head_seat_profile_sees_everything(self):
+        self.as_profile("ceo")
+        self.assertIsNone(tasks_mod.caller_seats())
+        self.assertEqual(self._list(), {self.cfo_task, self.cto_task})
+        orch.set_head_seat("CFO")
+        self.as_profile("cfo")
+        self.assertIsNone(tasks_mod.caller_seats())
+        self.as_profile("ceo")
+        self.assertEqual(tasks_mod.caller_seats(), frozenset({"CEO"}))
+
+    def test_unbound_profile_and_corrupt_seat_map_see_nothing(self):
+        self.as_profile("intern")
+        self.assertEqual(tasks_mod.caller_seats(), frozenset())
+        self.assertEqual(self._list(), set())
+        self.assertEqual(self._gate()["decision"], "would_block")
+        self.sp.bindings_path().write_text("{not json")
+        self.as_profile("cfo")
+        self.assertEqual(tasks_mod.caller_seats(), frozenset())
+        self.as_profile("ceo")
+        self.assertEqual(tasks_mod.caller_seats(), frozenset())
+
+    def test_other_seats_ticket_never_matches(self):
+        self.as_profile("cfo")
+        d = self._gate()
+        self.assertEqual((d["decision"], d["reason"]), ("would_block", "no_token"))
+        tok = tasks_mod.get_live_token(self.cto_task, "terminal", tasks_mod.canonical_args_hash(self.ACTION))
+        self.assertFalse(tasks_mod.consume_token(tok["token_id"], "s", seats=tasks_mod.caller_seats()))
+        self.as_profile("cto")
+        self.assertEqual(self._gate()["decision"], "would_allow")
+
+    def test_head_seat_matches_any_ticket(self):
+        self.as_profile("ceo")
+        self.assertEqual(self._gate()["decision"], "would_allow")
+
+    def test_observation_only_for_own_seats_tasks(self):
+        h = tasks_mod.canonical_args_hash(self.ACTION)
+        self.as_profile("cfo")
+        self.assertIsNone(tasks_mod.record_observation("terminal", h, "success",
+                                                       seats=tasks_mod.caller_seats()))
+        self.assertEqual(tasks_mod.get_observations(self.cto_task), [])
+        hooks = _load_hooks("ceo_pack_iso_hooks")
+        hooks._observe_recorded_action("terminal", self.ACTION, {"status": "success"}, "s")
+        self.assertEqual(tasks_mod.get_observations(self.cto_task), [])
+        self.as_profile("cto")
+        hooks._observe_recorded_action("terminal", self.ACTION, {"status": "success"}, "s")
+        self.assertEqual(len(tasks_mod.get_observations(self.cto_task)), 1)
+
+    def test_delegation_refuses_other_seats_task(self):
+        import delegation_provider as dp
+        cfg = {"backends": {"ceo_pack": {"seats": [
+            {"seat": "CTO", "type": "profile_route", "profile": "cto"}]}}}
+        tasks_mod.move_to_assigned(self.cto_task)
+        self.as_profile("cfo")
+        with self.assertRaises(dp.DelegationRouteError):
+            dp.CEODelegationProvider().route_task({"seat": "CTO", "goal": "x", "task_id": self.cto_task}, cfg)
+        self.as_profile("ceo")
+        route = dp.CEODelegationProvider().route_task({"seat": "CTO", "goal": "x", "task_id": self.cto_task}, cfg)
+        self.assertEqual(route["profile"], "cto")
+
+    def test_owner_slash_commands_are_not_scoped(self):
+        self.as_profile("cfo")
+        t = self._task("CTO")
+        tasks_mod.move_to_assigned(t)
+        tasks_mod.update_task_status(t, "running", actor="t")
+        tasks_mod.complete_task(t, actor="t")
+        hooks = _load_hooks("ceo_pack_iso_hooks2")
+        out = hooks._task_verify_command(t)
+        self.assertIn("erified", out)
+        self.assertEqual(tasks_mod.get_task(t)["status"], "verified")
+
+
 if __name__ == "__main__":
     unittest.main()

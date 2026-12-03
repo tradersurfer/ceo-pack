@@ -140,7 +140,7 @@ def _observe_recorded_action(tool_name, args, result, session_id):
             except ValueError:
                 parsed = None
         tasks.record_observation(tool_name, tasks.canonical_args_hash(args), _status_of(parsed),
-                                 session_id=session_id)
+                                 session_id=session_id, seats=tasks.caller_seats())
     except Exception:
         logger.debug("CEO Pack: observation not recorded for %s", tool_name, exc_info=True)
 

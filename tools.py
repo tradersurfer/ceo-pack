@@ -657,6 +657,17 @@ def _action_needs_approval(tool_name, arguments):
         return True   # cannot classify the action: fail closed
 
 
+def _seat_scope(tasks):
+    """Review #29: the seats this profile's model may see (None = all)."""
+    return tasks.caller_seats()
+
+
+def _not_visible(tasks, task, scope):
+    """A task outside this seat profile's scope reads as not found, so a
+    seat cannot even learn another seat's task exists."""
+    return not tasks.seat_visible(task, scope)
+
+
 def _agent_actor(claimed=None):
     """History actor for a model-driven tool call. The owner prefix is
     reserved for the slash command and the dashboard; a name the model
@@ -792,7 +803,7 @@ def ceo_task_status(args, **kwargs):
         return _err("Need task_id")
     
     task = tasks.get_task(task_id)
-    if not task:
+    if not task or _not_visible(tasks, task, _seat_scope(tasks)):
         return _err(f"Task {task_id} not found")
     
     history = tasks.get_task_history(task_id)
@@ -852,6 +863,8 @@ def ceo_task_list(args, **kwargs):
     # Apply status filter if run_id provided but seat not
     if run_id and not seat and status:
         task_list = [t for t in task_list if t.get("status") == status]
+    scope = _seat_scope(tasks)
+    task_list = [t for t in task_list if tasks.seat_visible(t, scope)]
     
     # Limit results
     task_list = task_list[:limit]
@@ -896,7 +909,7 @@ def ceo_task_complete(args, **kwargs):
         return e
 
     task = tasks.get_task(task_id)
-    if not task:
+    if not task or _not_visible(tasks, task, _seat_scope(tasks)):
         return _err(f"Task {task_id} not found")
 
     # The legal-transition table allows completed only from running: a
@@ -947,6 +960,8 @@ def ceo_task_assign(args, **kwargs):
     if bad:
         return bad
     model_route = args.get("model_route")
+    if _not_visible(tasks, tasks.get_task(task_id), _seat_scope(tasks)):
+        return _err(f"Task {task_id} not found")
 
     try:
         outcome, task = tasks.try_assign_task(task_id, owner, model_route, actor=_agent_actor(owner))
@@ -1034,6 +1049,11 @@ def ceo_run_status(args, **kwargs):
         return _err(f"Run {run_id} not found")
     
     run_tasks = tasks.get_tasks_by_run(run_id)
+    scope = _seat_scope(tasks)
+    if scope is not None:
+        run_tasks = [t for t in run_tasks if tasks.seat_visible(t, scope)]
+        if not run_tasks and run.get("head_seat") not in scope:
+            return _err(f"Run {run_id} not found")
     
     # Count by status
     status_counts = {}

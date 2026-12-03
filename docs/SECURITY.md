@@ -1,32 +1,52 @@
-# Security Posture
+# CEO Pack security model
 
-This document describes the current security model of the CEO Agent scaffold honestly — what's handled, what isn't yet, and what you're responsible for as an installer.
+This document describes what CEO Pack (the Hermes plugin in this repository) enforces, what it only observes, and what it does not protect against yet. It replaces an earlier file that described a different project.
 
-## What's handled
+## Trust boundaries
 
-- **Dispatch API authentication** — `/api/dispatch` requires a `x-dispatch-secret` header matching `DISPATCH_SECRET` from your `.env`, checked with a timing-safe comparison (`crypto.timingSafeEqual`).
-- **Rate limiting** — the dispatch and chat endpoints limit each caller (by IP) to 30 requests/minute. In-memory sliding window by default (sufficient for a single-instance deployment); a Supabase-backed shared limiter (`ceo-core/RateLimiter.js`) is used automatically when `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY` are configured, for multi-instance deployments. The shared limiter is a count-then-insert sliding window, not a database-transaction-guarded atomic counter — under genuinely concurrent multi-instance bursts at the exact edge of the limit, a narrow, bounded overshoot is possible. It shares state across instances, which the in-memory limiter cannot do at all; it does not claim hard atomicity.
-- **Secrets never committed** — `.env` and `ceo-agent.config.json` are gitignored by default. Never commit real API keys, webhook secrets, or tokens.
-- **Secrets never logged** — the setup wizard and chat IDE never echo back API keys or tokens in console output.
-- **Task-type allowlisting** — every agent bridge (`SalesIntakeBridge`, `OnboardingCommsBridge`, `DisputeAgentBridge`, `HermesBridge`) only accepts pre-approved task types, approvers, and projects, configured via env vars (`CEO_AGENT_APPROVERS`, `CEO_AGENT_PROJECTS`).
-- **No hardcoded credentials or personal paths** anywhere in this codebase.
-- **Web dashboard binds to localhost only** — `npm run web` and `npm run web:start` explicitly bind to 127.0.0.1, not all network interfaces, since this is a single-local-user tool by default.
-- **`off_limits` real code enforcement (ADR-010)** — every agent's `off_limits` list (`registry/agent-registry.json`) is a structured `{id, label, restricts, enforceable}` entry, checked at both `SkillExecutor.run()` and `BaseBridge.validatePermissions()` — a genuinely restricted skill/task type is hard-blocked before it runs, not just documented. Honest limit: today's registry data has zero live-firing entries, because no current skill actually performs a Bucket-C-class action (moving money, deleting files, etc.) yet, and Bucket A/B entries (relational constraints; category-only entries whose real violation depends on an unverifiable qualifier like "unsolicited") are deliberately marked non-enforceable rather than false-blocking legitimate work. The mechanism is real and tested (`tests/OffLimitsEnforcement.test.js`); it starts firing automatically the moment a future skill/task type populates a real `restricts` entry.
-- **Stripe webhook signature verification (`app/api/webhooks/stripe`)** — real HMAC-SHA256 verification of the raw request body against `STRIPE_WEBHOOK_SECRET`, fails closed on any missing/invalid/stale signature (`lib/stripeWebhookVerify.js`). The secret is read for comparison only and never appears in a log or response body.
+| Party | Trusted for | Not trusted for |
+|---|---|---|
+| **Owner** (the human) | Approving Type 1 work, switching CEO Pack on/off, picking the org mode | — |
+| **Agent / model** (every seat) | Planning, routing, recording tasks | Approving its own Type 1 work, reporting its own work as verified, choosing who the history says acted |
+| **Dashboard process** (Hermes web server) | Owner actions, *if* the host authenticates `/api/plugins/ceo-pack/*` | — |
+| **Other profiles** on the same machine | Nothing beyond their own seat, in "one profile per seat" mode | Reading or using other seats' tasks or tickets |
 
-## What's NOT yet handled — you are responsible for these
+## What is enforced today
 
-- **Model API key rotation** — this scaffold doesn't rotate or manage OpenRouter/model provider keys. Rotate them yourself if compromised.
-- **Sandboxing of agent execution** — Hermes and other agent runtimes are not sandboxed by this scaffold. If you wire a real Hermes runtime, apply your own process isolation.
-- **Dependency auditing** — run `npm audit` yourself before production use; this scaffold doesn't automate it.
-- **Tracked transitive dependency advisories** — `GHSA-qx2v-qp2m-jg93`, `GHSA-6g55-p6wh-862q`, and `GHSA-r28c-9q8g-f849` (PostCSS), plus `GHSA-f88m-g3jw-g9cj` (sharp/libvips), are transitive-only through Next.js; the available `npm audit fix --force` would perform a breaking downgrade to Next 9.3.3, so these remain tracked pending a safe non-breaking upstream fix. Confirmed via `npm audit` before and after adding this project's markdown-rendering dependencies (`react-markdown`, `remark-gfm`, `marked`, `marked-terminal`) that none of the four introduce anything new — the audit output is byte-for-byte identical.
-- **`exceljs`'s transitive `archiver`/`glob`/`uuid` chain** — adding `exceljs` (spreadsheet-generation skill) pulls in 9 advisories (8 high, 1 moderate: `archiver`, `archiver-utils`, `brace-expansion`, `glob`, `minimatch`, `readdir-glob`, `rimraf`, `zip-stream`, `uuid` — see `GHSA-w5hq-g745-h8pq` for the `uuid` one), all nested under `exceljs@4.4.0`'s own pinned `archiver@^5.0.0` and `uuid@^8.3.0`. `exceljs@4.4.0` is the latest non-prerelease release (published Dec 2024) and has not bumped either dependency, so there is no non-breaking upstream fix; `npm audit fix --force` would downgrade `exceljs` to `3.4.0`, itself a breaking change with no guarantee the same transitive chain resolves. Confirmed via `npm ls` that `docx` and `pdf-lib` (added alongside `exceljs` for the same document-creation skills) introduce nothing new. Blast-radius note: this scaffold's `generate_spreadsheet` skill only *writes* workbooks from structured input the caller controls (title/headers/rows) via `Workbook.xlsx.writeBuffer()` — it never reads or unzips an untrusted `.xlsx` file and never passes caller-controlled data into a glob pattern, which is the exploit surface for most of the listed advisories (ReDoS via crafted glob/brace patterns, malicious archive entries). Re-evaluate this entry if a future skill starts *reading* untrusted spreadsheets through this same dependency.
-- **Major-version dependency upgrades** — Next.js, React, and TypeScript have major-version upgrades available (15→16, 18→19, and 5→7 respectively) that have not yet been evaluated. These are deferred until after v0.1 to avoid introducing breaking changes immediately before release, not because they are known to be vulnerable.
-- **Human-in-the-loop enforcement beyond task-type allowlisting and `off_limits`** — the bridges block unauthorized task types and (per ADR-010, above) genuinely `off_limits`-restricted actions, but there is still no additional confirmation step for a high-stakes action that isn't already captured by one of those two mechanisms (e.g. sending real client emails, real financial transactions) beyond what you configure in your own runtime wiring. Hermes's async lifecycle (`HermesGatewayClient.awaitResolution()`) never auto-approves a pending `waiting_for_approval` run either — a real human decision is required for that path specifically — but that's narrower than general high-stakes-action confirmation.
-- **TLS/HTTPS** — this scaffold assumes you're deploying behind infrastructure (Vercel, a reverse proxy, etc.) that terminates TLS. It does not handle this itself.
+- **Lifecycle transitions** (`tasks.py`): only legal moves (`proposed → approved → assigned → running → blocked/completed/failed`, `completed → verified`). Every read-decide-write runs in one `BEGIN IMMEDIATE` transaction as a compare-and-set, so concurrent writers cannot double-assign a task or record two terminal states.
+- **Type 1 tasks cannot be assigned before approval** by the chat tools or the dashboard.
+- **No model-callable approval tool.** Calls to any `ceo_*approve*` tool name are blocked in `pre_tool_call`.
+- **A recorded action forces approval.** A task that records an exact action (`tool_name` + `arguments`) is Type 1 whenever that action's arguments carry risk cues or the tool can change something.
+- **Tickets end with their task.** One-time tickets are revoked when the task is rejected, fails, completes or is verified, and only match while the task is approved, assigned or running.
+- **Credential pattern scan** on tool arguments (keys and values, nested, JSON-in-strings). Errors name the path, never the value. This is a denylist, not a guarantee (see below).
+- **History actors.** Model-driven calls are recorded as `agent` / `agent (for X)`. The `owner …` actor is written only by `/task-approve` and the dashboard routes.
+
+## What is only observed (Stage 1, warn mode)
+
+The Type 1 gate (`gate.py`) **never blocks** in Stage 1. It writes what it would have done to `gate_audit` (argument hashes only):
+
+- `would_allow`: a live ticket matches the exact call;
+- `would_block`: Type 1, no live ticket (`no_token`, `token_used`, `token_expired`, `token_revoked`, `modified_arguments`, `uncertain_classification`, `registry_unavailable`);
+- `observed`: an unflagged call to an effect-capable tool (shell, files, code, browser, cron, `delegate_task`, `skill_manage`, `memory`, `browser_vault`, `manage_connections`, paid generators) or to any connector / unknown tool.
+
+The scan reads every argument string and key within a budget. A payload past the budget is `uncertain_classification` and counts as Type 1.
+
+## Known limits — read before relying on the gate
+
+These are tracked as GitHub issues and **must be resolved before the gate moves from warn to block**:
+
+1. **Approvals are not cryptographically bound to the owner** (#14). The registry is a plain SQLite file in the agent's Hermes home. An agent with shell, file or code tools can write it directly, or call the dashboard API from localhost if the host allows it.
+2. **Type 1 detection for host tools is wording-based** (#15). `rm -rf`, a Stripe API `curl`, or a connector call whose arguments are just IDs and amounts are Type 2 by design in Stage 1 (the narrow net). Stage 2 needs default-deny for effect-capable tools.
+3. **The owner approves a hash, not a rendering of the action** (#16). Read the task title as model-written.
+4. **"Verified" is self-reported** (#21). `ceo_verify` checks the result object it is given; nothing yet moves a task to `verified` on observed evidence.
+5. **The org on/off switch also turns off gate observation**, and it lives in a file the agent can write (#22).
+6. **Seats mode shares one registry and ticket table** across every profile under the root Hermes home (#29).
+7. **The credential scan misses** encoded, split and some key-named secrets (#24). Owner chat text is stored as typed.
+
+## Files CEO Pack writes
+
+All under `<hermes home>/plugins/ceo-pack/` (the root home in "one profile per seat" mode): `ceo_pack_tasks.db` (SQLite, WAL), `ceo_pack_org.json`, `ceo_pack_seat_profiles.json`, `ceo_pack_roster.json`. When the owner picks "create" for a seat, Hermes' own `provision_profile` creates a profile (SOUL.md) and, only if the owner opts in, copies API keys and model settings (never OAuth logins).
 
 ## Reporting a vulnerability
 
-This is an early-stage open-source scaffold. If you find a security issue, please open an issue on this repository (or contact [Your Company] directly if the issue involves exposed credentials — do not post exposed secrets publicly).
-
-Copyright (c) 2026 [Your Company]
+Open a GitHub issue. Do not paste real credentials or customer data. If the report itself would expose a live secret, open an issue that asks for a private channel instead.

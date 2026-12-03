@@ -25,4 +25,14 @@ Before pushing this to a public repo or catalog PR, run the local privacy check 
 
 - Tool arguments are scanned for credential-like keys and values. Detected values are never echoed in errors or logs, only their path.
 - The test suite and demo use only fictional inputs and obviously fake strings (for example `sb_secret_FAKE123`).
-- Still true: no network, no file writes, no credential reads.
+
+## What the installed plugin stores and touches (corrected in 0.6.2)
+
+Earlier versions of this file said "no network, no file writes, no credential reads". That was true of 0.3.0. It is not true of the current plugin:
+
+- **Files written** in `<hermes home>/plugins/ceo-pack/` (the root Hermes home in "one profile per seat" mode, shared by every profile there): a SQLite task registry (`ceo_pack_tasks.db`), `ceo_pack_org.json`, `ceo_pack_seat_profiles.json`, `ceo_pack_roster.json`.
+- **What the registry holds, in plain text:** task titles and descriptions, run goals, history notes, and **the owner's chat-bar messages** (the first message of a chat becomes the task title). Gate audit rows hold only SHA-256 hashes of tool arguments.
+- **Profiles:** when the owner picks "create" for a seat, a new Hermes profile is created through Hermes' own `provision_profile`. Only if the owner ticks "share my API keys" are API keys and the model setting copied into it. OAuth logins are never copied.
+- **Reads:** the plugin's own `.git/config` and refs (to show install commands pinned to the same commit), and Hermes config for delegation settings.
+- **Network:** the plugin makes no network calls. The dashboard displays seat avatars from `https://` URLs set in install config, so the viewer's browser fetches those URLs. Delegation routes (owner-configured) send subagent model traffic to the configured provider or `base_url`.
+- **Credential scan limits:** the scan is a pattern denylist. Encoded or split secrets can get past it. Don't paste secrets into chat. See `docs/SECURITY.md`.

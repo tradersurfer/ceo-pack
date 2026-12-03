@@ -190,8 +190,13 @@ def _no_token_reason(tool_name: str, args_hash: Optional[str], db_path: Optional
                 return "token_revoked"
             if not _tasks.token_row_is_live(row, now):
                 return "token_expired"
+            # Live and exact, yet find_live_token skipped it: its signature
+            # does not check out (review #14).
+            state = _tasks.ticket_signature_state(row, db_path)
+            if state != "ok":
+                return {"no_key": "token_unverifiable", "unsigned": "token_unsigned"}.get(state, "token_forged")
         elif row.get("status") == "live" and not row.get("used_at"):
-            if _tasks.token_row_is_live(row, now):
+            if _tasks.token_row_is_live(row, now) and _tasks.ticket_signature_state(row, db_path) == "ok":
                 live_other = True
     if live_other:
         return "modified_arguments"

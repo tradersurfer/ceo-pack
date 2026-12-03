@@ -30,7 +30,7 @@ Before pushing this to a public repo or catalog PR, run the local privacy check 
 
 Earlier versions of this file said "no network, no file writes, no credential reads". That was true of 0.3.0. It is not true of the current plugin:
 
-- **Files written** in `<hermes home>/plugins/ceo-pack/` (the root Hermes home in "one profile per seat" mode, shared by every profile there): a SQLite task registry (`ceo_pack_tasks.db`), `ceo_pack_org.json`, `ceo_pack_seat_profiles.json`, `ceo_pack_roster.json`.
+- **Files written** in `<hermes home>/plugins/ceo-pack/` (the root Hermes home in "one profile per seat" mode, shared by every profile there): a SQLite task registry (`ceo_pack_tasks.db`), `ceo_pack_org.json`, `ceo_pack_seat_profiles.json`, `ceo_pack_roster.json`, and a random ticket-signing key (`ticket.key`, mode 0600; or wherever `CEO_PACK_TICKET_KEY_FILE` points).
 - **What the registry holds, in plain text:** task titles and descriptions, run goals, history notes, and **the owner's chat-bar messages** (the first message of a chat becomes the task title). A task that records an exact action also holds a **redacted preview** of its arguments (secret-looking text masked), so the owner can see what they approve. Gate audit rows hold only SHA-256 hashes of tool arguments, unless the owner turns on `gate_audit_previews`, which adds a redacted preview.
 - **Profiles:** when the owner picks "create" for a seat, a new Hermes profile is created through Hermes' own `provision_profile`. Only if the owner ticks "share my API keys" are API keys and the model setting copied into it. OAuth logins are never copied.
 - **Reads:** the plugin's own `.git/config` and refs (to show install commands pinned to the same commit), and Hermes config for delegation settings.

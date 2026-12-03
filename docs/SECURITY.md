@@ -20,6 +20,7 @@ This document describes what CEO Pack (the Hermes plugin in this repository) enf
 - **A recorded action forces approval.** A task that records an exact action (`tool_name` + `arguments`) is Type 1 whenever that action's arguments carry risk cues or the tool can change something.
 - **Tickets end with their task.** One-time tickets are revoked when the task is rejected, fails, completes or is verified, and only match while the task is approved, assigned or running.
 - **Tickets are single use and session-bound** (#19). The first matched call binds the ticket to its host session. Stage 1 reports a second use as `would_block token_used` and a use from another session as `would_block token_session_mismatch`, without blocking or spending anything. `tasks.consume_token` is the Stage 2 step: one compare-and-set that spends a live, unexpired ticket exactly once, from its bound session, while its task is executable.
+- **Tickets are signed** (#14, partial). Each ticket carries an HMAC-SHA256 over its task, tool, argument hash, approver, times and surface, keyed by a 32-byte owner-only `ticket.key`. A row written straight into SQLite, or a signed row edited afterwards (other action, other task, longer expiry), never matches or spends: the gate reports `token_unsigned`, `token_forged`, or `token_unverifiable` when the key is missing. By default the key sits next to the registry, so this only stops an agent that can write the database but not read the key. Set `CEO_PACK_TICKET_KEY_FILE` (for the gateway and dashboard processes) to a path the agent's shell and file tools can't read for it to hold up. Tickets minted before 0.6.2 are unsigned and stop authorizing; approve again.
 - **Credential pattern scan** on tool arguments: keys and values, nested, JSON-in-strings, base64-wrapped and URL-encoded values, keys split across sibling fields, short key names (`pass`, `pin`, `otp`, `cvv`, `iban`, …) and generated-looking 32+ character tokens. Errors name the path, never the value. This is a denylist, not a guarantee (see below).
 - **Free text is stored redacted.** Task titles, descriptions, run goals and history notes pass through one redaction step in the registry, whatever the write path (chat tools, chat bar, dashboard). Secret-looking substrings are stored as `[redacted]`, and text without one is stored exactly as typed. Registry files are mode 0600 on POSIX.
 - **Verified needs observed evidence** (#21). `post_tool_call` stores a status word (never values) when a call is exactly a task's recorded action. Only the owner moves `completed → verified` (`/task-verify`, dashboard `POST /tasks/{id}/verify`): observed success verifies; observed error/blocked or no observation refuses; an unreadable outcome is recorded as `observed_unreadable`; a task with no recorded action is `owner_attested`. `ceo_verify` / `ceo_status_check` label their verdicts `self_reported`, and a bare `success` from a tool with no known fields is `unverifiable`, never `verified`.
@@ -32,7 +33,7 @@ This document describes what CEO Pack (the Hermes plugin in this repository) enf
 The Type 1 gate (`gate.py`) **never blocks** in Stage 1. It writes what it would have done to `gate_audit` (argument hashes only):
 
 - `would_allow`: a live ticket matches the exact call;
-- `would_block`: Type 1, no usable ticket (`no_token`, `token_used`, `token_session_mismatch`, `token_expired`, `token_revoked`, `modified_arguments`, `uncertain_classification`, `strict_policy`, `registry_unavailable`);
+- `would_block`: Type 1, no usable ticket (`no_token`, `token_used`, `token_session_mismatch`, `token_expired`, `token_revoked`, `token_unsigned`, `token_forged`, `token_unverifiable`, `modified_arguments`, `uncertain_classification`, `strict_policy`, `registry_unavailable`);
 - `org_on` / `org_off`: every flip of the org switch, with the surface that made it (`owner (/ceo)`, `owner (dashboard)`, …). The switch sleeps CEO Pack's features but never the gate.
 - `observed`: an unflagged call to an effect-capable tool (shell, files, code, browser, cron, `delegate_task`, `skill_manage`, `memory`, `browser_vault`, `manage_connections`, paid generators) or to any connector / unknown tool.
 
@@ -41,13 +42,15 @@ The Type 1 gate (`gate.py`) **never blocks** in Stage 1. It writes what it would
 - `narrow` (default): host tools are Type 1 only when their arguments carry risk cues.
 - `strict`: default-deny. Every effect-capable core tool and every connector / MCP / unknown tool is Type 1 (`would_block`, reason `strict_policy`) unless its exact name is in `gate_allow_tools`. Read-only core tools and CEO Pack's own tools are unaffected; a risk cue still makes an allow-listed tool Type 1. Expect a lot of `would_block` rows in Stage 1 — that is the review data for Stage 2.
 
+**Stage 2 decision (#15).** When the gate moves from warn to block, it blocks only under `gate_policy: strict`. `narrow` stays the default and stays warn-only, because its wording-based net misses real Type 1 calls and a block there would give false confidence. Owners who want enforcement choose `strict` and allow-list the tools they trust.
+
 The scan reads every argument string and key within a budget. A payload past the budget is `uncertain_classification` and counts as Type 1.
 
 ## Known limits — read before relying on the gate
 
 These are tracked as GitHub issues and **must be resolved before the gate moves from warn to block**:
 
-1. **Approvals are not cryptographically bound to the owner** (#14). The registry is a plain SQLite file in the agent's Hermes home. An agent with shell, file or code tools can write it directly, or call the dashboard API from localhost if the host allows it.
+1. **Approvals are only partly bound to the owner** (#14). Tickets are now signed, but the key is readable by whatever can read the registry unless the owner moves it (`CEO_PACK_TICKET_KEY_FILE`), and slash-command approvals run in the agent's own process, so they need the key there too. Ticket *state* (used / revoked / bound session) is not signed: an agent that can write the database can reset a spent ticket to live and replay it within its expiry. An agent can also call the dashboard API from localhost if the host allows it. Full binding needs host support (an approval channel the agent can't reach).
 2. **Type 1 detection for host tools is wording-based under the default `narrow` policy** (#15). `rm -rf`, a Stripe API `curl`, or a connector call whose arguments are just IDs and amounts are Type 2 there. `gate_policy: strict` is the default-deny alternative; Stage 2 should block only under `strict`.
 3. **Previews are redacted, not complete.** A secret the masks miss shows in the preview, and a very long payload is shown head and tail only (flagged `truncated`). Tasks recorded before 0.6.2 have no preview; reject them and ask for a new one.
 4. **Observations live in the same registry file** (#21, #14). Verification now rests on host-observed results, but an agent that can write the SQLite file can forge an observation row, the same as a ticket.
@@ -57,7 +60,7 @@ These are tracked as GitHub issues and **must be resolved before the gate moves 
 
 ## Files CEO Pack writes
 
-Task rows hold the redacted action preview (0.6.2). Gate log rows hold an argument hash and, only when the owner turns on `gate_audit_previews`, a redacted preview. All under `<hermes home>/plugins/ceo-pack/` (the root home in "one profile per seat" mode): `ceo_pack_tasks.db` (SQLite, WAL), `ceo_pack_org.json`, `ceo_pack_seat_profiles.json`, `ceo_pack_roster.json`. When the owner picks "create" for a seat, Hermes' own `provision_profile` creates a profile (SOUL.md) and, only if the owner opts in, copies API keys and model settings (never OAuth logins).
+Task rows hold the redacted action preview (0.6.2). Gate log rows hold an argument hash and, only when the owner turns on `gate_audit_previews`, a redacted preview. All under `<hermes home>/plugins/ceo-pack/` (the root home in "one profile per seat" mode): `ceo_pack_tasks.db` (SQLite, WAL), `ticket.key` (0600, or at `CEO_PACK_TICKET_KEY_FILE`), `ceo_pack_org.json`, `ceo_pack_seat_profiles.json`, `ceo_pack_roster.json`. When the owner picks "create" for a seat, Hermes' own `provision_profile` creates a profile (SOUL.md) and, only if the owner opts in, copies API keys and model settings (never OAuth logins).
 
 ## Reporting a vulnerability
 

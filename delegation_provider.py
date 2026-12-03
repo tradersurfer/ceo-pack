@@ -6,7 +6,56 @@ can be configured with either a model route or a Hermes profile route.
 
 import json
 import logging
+import re
 from typing import Any, Mapping, Optional
+
+#: Same rule as delegation_store._NAME_RE (review #26): a profile route
+#: names a plain Hermes profile, nothing else.
+_PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_DELEGABLE_STATUSES = ("assigned", "running")
+
+
+def _tasks_mod():
+    try:
+        from . import tasks
+    except ImportError:
+        import tasks
+    return tasks
+
+
+def _audit_delegation(seat, profile, task_id, reason):
+    try:
+        t = _tasks_mod()
+        if not t._resolve_db_path(None).exists():
+            return   # never create a registry just to audit; no registry, nothing to bind to
+        t.log_gate_decision(
+            decision="delegation", tool_name="delegate_task", task_id=task_id,
+            actor=("%s -> profile %s" % (seat, profile))[:80], reason=reason)
+    except Exception:
+        logger.debug("CEO Pack: delegation audit not written", exc_info=True)
+
+
+def _check_profile_delegation(seat: str, profile: Any, task: Mapping[str, Any]) -> Optional[str]:
+    """Review #26: a profile route runs the subagent with that profile's
+    keys, connectors and memory, so it needs a registry task owned by the
+    seat, assigned or running (a Type 1 task only gets there after the
+    owner approved it). Returns the refusal reason, or None."""
+    if not isinstance(profile, str) or not _PROFILE_NAME_RE.match(profile):
+        return "invalid_profile_name"
+    task_id = task.get("task_id")
+    if not isinstance(task_id, str) or not task_id.strip():
+        return "task_id_required"
+    try:
+        row = _tasks_mod().get_task(task_id.strip())
+    except Exception:
+        return "registry_unavailable"
+    if not row:
+        return "unknown_task"
+    if row.get("seat") != seat:
+        return "task_belongs_to_%s" % row.get("seat")
+    if row.get("status") not in _DELEGABLE_STATUSES:
+        return "task_is_%s" % row.get("status")
+    return None
 
 try:
     from agent.delegation_provider import DelegationProvider, DelegationRouteError
@@ -267,13 +316,20 @@ class CEODelegationProvider(DelegationProvider):
             "Which C-Suite seat executes this subagent. The seat's configured route (model or profile) is used.",
             *(f"{seat}: {cfg['description'] or cfg['type']}" for seat, cfg in seats_config.items()),
         ]
-        return {
+        params = {
             "seat": {
                 "type": "string",
                 "enum": list(seats_config.keys()),
                 "description": "\n".join(lines),
             }
         }
+        if any(cfg.get("type") == "profile_route" for cfg in seats_config.values()):
+            params["task_id"] = {
+                "type": "string",
+                "description": ("CEO Pack task id this subagent works on. Required for a seat that runs in its "
+                                "own profile: the task must belong to that seat and be assigned or running."),
+            }
+        return params
 
     def description(self, config: Mapping[str, Any]) -> str:
         seats_config = configured_seats(self.settings(config))
@@ -314,9 +370,17 @@ class CEODelegationProvider(DelegationProvider):
             return {**route, "label": f"{chosen_seat} (model: {seat_config.get('model')})"}
         
         elif seat_config["type"] == "profile_route":
+            profile = seat_config.get("profile")
+            task_id = task.get("task_id") if isinstance(task.get("task_id"), str) else None
+            refusal = _check_profile_delegation(chosen_seat, profile, task)
+            _audit_delegation(chosen_seat, profile, task_id, refusal and "refused_" + refusal or "routed")
+            if refusal:
+                raise DelegationRouteError(
+                    "CEO Pack: %s runs in its own profile, so delegation needs a task_id for a %s task "
+                    "that is assigned or running (%s)." % (chosen_seat, chosen_seat, refusal.replace("_", " ")))
             return {
-                "profile": seat_config.get("profile"),
-                "label": f"{chosen_seat} (profile: {seat_config.get('profile')})"
+                "profile": profile,
+                "label": f"{chosen_seat} (profile: {profile}, task {task_id[:8]})"
             }
         
         return {}

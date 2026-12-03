@@ -166,7 +166,9 @@ class TestSeatInstallCommands(OrgBase):
             self.assertIn("cfo-agent", cmds[shell])
             self.assertIn("sales-bot", cmds[shell])
             self.assertIn("plugins install https://example.com/ceo-pack.git --enable", cmds[shell])
-            self.assertIn("plugins.entries.ceo-pack.allow_gateway_injection true", cmds[shell])
+            # 0.6.2 (review #27): opt-in, in its own block.
+            self.assertNotIn("allow_gateway_injection", cmds[shell])
+            self.assertIn("plugins.entries.ceo-pack.allow_gateway_injection true", cmds[shell + "_replies"])
         self.assertIn("foreach ($p in", cmds["powershell"])
         self.assertIn("for p in", cmds["bash"])
 

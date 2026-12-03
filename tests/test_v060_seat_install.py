@@ -160,7 +160,9 @@ class TestInstallRoutes(unittest.TestCase):
         import ceo_pack.seat_profiles as sp
         out = sp.install_commands(["cfo-agent"], source="https://github.com/x/ceo-pack.git", revision="e" * 40)
         self.assertIn('hermes -p "$p" plugins install https://github.com/x/ceo-pack.git --ref ' + "e" * 40 + " --enable", out["bash"])
-        self.assertIn('hermes -p "$p" config set plugins.entries.ceo-pack.allow_gateway_injection true', out["bash"])
+        # 0.6.2 (review #27): the reply permission is a separate opt-in line.
+        self.assertNotIn("allow_gateway_injection", out["bash"])
+        self.assertIn('hermes -p "$p" config set plugins.entries.ceo-pack.allow_gateway_injection true', out["bash_replies"])
 
 
 if __name__ == "__main__":

@@ -212,6 +212,8 @@ def validate_seat_config(seat_config: Mapping[str, Any], others: Mapping[str, Ma
     elif route_type == "profile_route":
         if not _text(seat_config.get("profile")):
             problems.append(f"Seat {seat!r} profile_route needs profile name")
+        elif not _NAME_RE.match(_text(seat_config.get("profile"))):
+            problems.append(f"Seat {seat!r} profile name must be letters, numbers, dot, dash or underscore")
     return problems
 
 

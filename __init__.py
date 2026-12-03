@@ -88,15 +88,19 @@ def _task_approve_command(raw_args):
     return "Could not approve (the task may have just moved). Check its status."
 
 
-def _on_post_tool_call(tool_name, args, result, task_id, **kwargs):
+def _on_post_tool_call(tool_name=None, args=None, result=None, task_id=None, **kwargs):
     """Wire verification into the post_tool_call hook (v0.3.0 step 5).
 
     For every ceo_* result, run verify_result and log whether it is
     verified. The hook never raises and never blocks the host — it
     closes the advisory gap by making verification visible on every
     call, while ceo_verify remains the tool a caller uses explicitly.
+    Every parameter has a default and the name check is guarded: a host
+    that passes keywords only, or no tool name, must not make it raise.
     """
     logger.debug("CEO Pack: tool called: %s (session %s)", tool_name, task_id)
+    if not isinstance(tool_name, str):
+        return
     if not tool_name.startswith("ceo_") and tool_name != "q4_closeout_checklist":
         return
     try:

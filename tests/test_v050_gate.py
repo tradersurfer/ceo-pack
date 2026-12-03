@@ -275,20 +275,23 @@ class TestHookWarnMode(GateBase):
             task_id, ACTION_TOOL,
             tasks_mod.canonical_args_hash(ACTION_ARGS), db_path=self.db)["token_id"]
         self.assertIsNone(gate_mod._on_pre_tool_call(ACTION_TOOL, ACTION_ARGS))
-        decision = gate_mod.decide_pre_tool_call(ACTION_TOOL, ACTION_ARGS, db_path=self.db)
-        self.assertEqual(decision["decision"], "would_allow")
-        self.assertEqual(decision["reason"], "token_match")
-        self.assertEqual(decision["token_id"], token_id)
-        self.assertEqual(decision["task_id"], task_id)
         # Stage 1 never consumes: the ticket is still live afterwards.
         self.assertIsNotNone(tasks_mod.get_live_token(
             task_id, ACTION_TOOL,
             tasks_mod.canonical_args_hash(ACTION_ARGS), db_path=self.db))
-        # One row per call: the hook call above wrote one, the direct
-        # decide call wrote the second.
         rows = self.audit(decision="would_allow", tool_name=ACTION_TOOL)
-        self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[0]["token_id"], token_id)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["token_id"], rows[0]["task_id"], rows[0]["reason"]),
+                         (token_id, task_id, "token_match"))
+        # 0.6.2 (review #19): tickets are single use. A second matched call
+        # is reported as what Stage 2 would do — would_block token_used —
+        # while the ticket itself stays live (nothing is blocked or spent).
+        decision = gate_mod.decide_pre_tool_call(ACTION_TOOL, ACTION_ARGS, db_path=self.db)
+        self.assertEqual((decision["decision"], decision["reason"]), ("would_block", "token_used"))
+        self.assertEqual(decision["token_id"], token_id)
+        self.assertIsNotNone(tasks_mod.get_live_token(
+            task_id, ACTION_TOOL,
+            tasks_mod.canonical_args_hash(ACTION_ARGS), db_path=self.db))
 
     def test_modified_arguments_would_block(self):
         task_id = self.make_task(tool_name=ACTION_TOOL, arguments=ACTION_ARGS)
@@ -533,7 +536,7 @@ class TestMigration(GateBase):
         with _db(self.db) as conn:
             version = conn.execute(
                 "SELECT version FROM schema_version LIMIT 1").fetchone()[0]
-        self.assertEqual(version, 3)   # v1 -> v2 -> v3 (0.6.2 previews)
+        self.assertEqual(version, 4)   # v1 -> v2 -> v3 (previews) -> v4 (ticket binding)
         self.assertTrue(self.approve_task(old_task))
         self.assertEqual(
             tasks_mod.get_task(old_task, db_path=self.db)["status"], "approved")
@@ -544,13 +547,13 @@ class TestMigration(GateBase):
             new_task, ACTION_TOOL,
             tasks_mod.canonical_args_hash(ACTION_ARGS), db_path=self.db))
 
-    def test_fresh_db_is_schema_v3(self):
+    def test_fresh_db_is_schema_v4(self):
         with _db(self.db) as conn:
             version = conn.execute(
                 "SELECT version FROM schema_version LIMIT 1").fetchone()[0]
             tables = {r[0] for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()}
-        self.assertEqual(version, 3)
+        self.assertEqual(version, 4)
         self.assertIn("approval_tokens", tables)
         self.assertIn("gate_audit", tables)
         self.assertIn("tool_intents", tables)

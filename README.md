@@ -60,7 +60,7 @@ When a seat has no clear match, `/ceo setup` asks you which agent to use, or whe
 - **Chat bar** — talk to any seat from the bottom of the page while you watch the work; resume recent chats with earlier history paged in. A seat with no agent of its own falls back to the main agent wearing that seat's hat, and the bar says so in plain words. Messages you send create and update tasks on the board.
 - **A compact command center** — six live number cards up top (click one to jump to it; anything running, stuck or waiting on you glows), a slim toolbar (CEO on/off, chat, refresh, open a web page, settings), an org chart with reporting lines, and team setup folded behind one **Get connected** button. Desktop runs the exact same page.
 - **Org chart on both surfaces** — the chart renders the full recursive tree from the roster, so new departments plug in without another redesign.
-- **Task lifecycle you can trust** — a new `ceo_task_complete` tool moves running tasks to completed through the enforced transition table. Completing a task never marks it verified; verification stays a separate step.
+- **Task lifecycle you can trust** — a new `ceo_task_complete` tool moves running tasks to completed through the enforced transition table. Completing a task never marks it verified. Only the owner moves a task to verified (`/task-verify <task_id>` or the dashboard), and only on evidence the host observed: the task's recorded action seen succeeding.
 - **Duplicate-safe assignment** — re-assigning the same task to the same owner is a no-op. Assigning it to a different owner is a conflict, and nothing is overwritten silently.
 - **Cost mode respected** — a model choice that conflicts with the cost mode is rejected with a clear message, never swapped silently.
 - **Type 1 gate, observe-only (Stage 1)** — approved tasks that name an exact action mint a one-time ticket for that call, and the host's tool calls are classified and logged for review. **Warn mode blocks nothing yet.** Blocking waits for the security review.
@@ -129,7 +129,7 @@ Open the **CEO Pack** tab in the Dashboard (after Kanban) or the Desktop sidebar
 2. **Route** — the pack picks the seat for each job: money (CFO), legal (CLO), marketing (CMO), tech (CTO), running the business day to day (COO / Hermes), or the chief of staff. (`ceo_route`)
 3. **Assign** — one owner and one due date per job. (`ceo_assign`)
 4. **Do the work** — the tool runs, with the risk flags on top, never buried inside. (`ceo_tool_call`)
-5. **Verify** — the pack checks the work is really done before it counts. (`ceo_verify`)
+5. **Verify** — the pack checks a result has the fields a real result needs (`ceo_verify`, a self-reported check), and the owner marks the task verified on host-observed evidence (`/task-verify`).
 6. **Log it** — the decision goes in the log. (`ceo_decision_log`)
 
 One tool at a time, check the JSON result before the next step, retry once with corrected arguments then escalate — never retry a write, send, or payment blindly. See [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md).

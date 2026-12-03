@@ -2,7 +2,7 @@
 REAL host method set.
 
 Asserts the exact tool set (22) from plugin.yaml equals what registers,
-the 30 commands, the hook, the delegation provider, the CLI command and
+the 31 commands, the hook, the delegation provider, the CLI command and
 the skills. Fictional data only; the task DB is a temp file.
 """
 
@@ -25,7 +25,7 @@ EXPECTED_COMMANDS = {
     "daily-checks", "eod-checks", "performance-checks", "status-check",
     "roster",
     "task-create", "task-status", "task-list", "task-approve", "task-assign",
-    "task-complete",
+    "task-complete", "task-verify",
     "run-create", "run-status",
     "ceo delegation",
 }
@@ -119,9 +119,9 @@ class TestRegistration(unittest.TestCase):
                 self.assertEqual(entry["schema"].get("name"), name)
                 self.assertTrue(callable(entry["handler"]))
 
-    def test_command_set_is_exactly_30(self):
+    def test_command_set_is_exactly_31(self):
         self.assertEqual(set(self.ctx.commands), EXPECTED_COMMANDS)
-        self.assertEqual(len(self.ctx.commands), 30)
+        self.assertEqual(len(self.ctx.commands), 31)
 
     def test_hook_registered(self):
         # Stage 1 gate (warn/observe only): pre_tool_call joined

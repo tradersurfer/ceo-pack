@@ -90,6 +90,60 @@ def _task_approve_command(raw_args):
     return "Could not approve (the task may have just moved). Check its status."
 
 
+def _observe_recorded_action(tool_name, args, result, session_id):
+    """Security review #21: when a call is exactly the action a task
+    recorded (tool + canonical args hash), store what the host saw — a
+    status word, never values. This observation, not a result the model
+    hands to ceo_verify, is what /task-verify accepts as evidence."""
+    if not isinstance(args, dict):
+        return
+    try:
+        try:
+            from . import tasks
+            from .orchestration import _status_of
+        except ImportError:
+            import tasks
+            from orchestration import _status_of
+        parsed = result
+        if isinstance(result, str):
+            try:
+                parsed = json.loads(result)
+            except ValueError:
+                parsed = None
+        tasks.record_observation(tool_name, tasks.canonical_args_hash(args), _status_of(parsed),
+                                 session_id=session_id)
+    except Exception:
+        logger.debug("CEO Pack: observation not recorded for %s", tool_name, exc_info=True)
+
+
+def _task_verify_command(raw_args):
+    """/task-verify <task_id> [note] — owner-typed, never model-routed.
+    completed -> verified, only on observed evidence (see tasks.verify_task)."""
+    parts = (raw_args or "").strip().split(None, 1)
+    if not parts:
+        return "Usage: /task-verify <task_id> [note]  (owner only; moves a completed task to verified)"
+    try:
+        from . import tasks
+    except ImportError:
+        import tasks
+    task = tasks.get_task(parts[0])
+    if not task:
+        return f"No task with id {parts[0]}."
+    out = tasks.verify_task(parts[0], "owner (/task-verify)", note=parts[1] if len(parts) > 1 else None)
+    if out["ok"]:
+        how = {"observed_success": "the host saw the approved action succeed",
+               "observed_unreadable": "the host saw the approved action run but could not read its outcome — you vouched for it",
+               "owner_attested": "no action was recorded, so this rests on your word"}[out["evidence"]]
+        return f"Verified: {task.get('title')} ({how})."
+    why = {"not_completed": f"it is '{task.get('status')}', not 'completed'",
+           "action_not_observed": "the approved action was never observed running",
+           "observed_error": "the approved action was observed failing",
+           "observed_blocked": "the approved action was observed being blocked",
+           "observed_needs_approval": "the approved action was observed waiting for approval",
+           "moved": "it just moved"}.get(out["reason"], out["reason"])
+    return f"Not verified: {why}."
+
+
 def _on_post_tool_call(tool_name=None, args=None, result=None, task_id=None, **kwargs):
     """Wire verification into the post_tool_call hook (v0.3.0 step 5).
 
@@ -103,6 +157,7 @@ def _on_post_tool_call(tool_name=None, args=None, result=None, task_id=None, **k
     logger.debug("CEO Pack: tool called: %s (session %s)", tool_name, task_id)
     if not isinstance(tool_name, str):
         return
+    _observe_recorded_action(tool_name, args, result, kwargs.get("session_id") or task_id)
     if not tool_name.startswith("ceo_") and tool_name != "q4_closeout_checklist":
         return
     try:
@@ -717,6 +772,10 @@ def register(ctx):
     ctx.register_command(
         "task-approve", _task_approve_command,
         description="Approve a Type 1 task (owner only): /task-approve <task_id>",
+    )
+    ctx.register_command(
+        "task-verify", _task_verify_command,
+        description="Verify a completed task on observed evidence (owner only): /task-verify <task_id> [note]",
     )
     # --- v0.5.0: Unified CEO Delegation Provider ---
     try:

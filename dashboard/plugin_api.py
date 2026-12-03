@@ -616,6 +616,28 @@ def approve_task_route(task_id: str, body: Optional[dict] = None):
     return public
 
 
+@router.post("/tasks/{task_id}/verify")
+def verify_task_route(task_id: str, body: Optional[dict] = None):
+    """Owner verifies a completed task (security review #21). Needs a host
+    observation of the task's recorded action; see tasks.verify_task."""
+    _require_db()
+    _write_task_or_404(task_id)
+    note = None
+    if body is not None:
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="request body must be a JSON object.")
+        note = _optional_text(body, "note")
+    try:
+        out = _tasks.verify_task(task_id, "owner (dashboard)", note=note)
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+    if not out["ok"]:
+        raise HTTPException(status_code=409, detail="Task not verified: %s" % out["reason"])
+    public = _public_task(_tasks.get_task(task_id))
+    public["evidence"] = out["evidence"]
+    return public
+
+
 @router.post("/tasks/{task_id}/reject")
 def reject_task_route(task_id: str, body: Optional[dict] = None):
     _require_db()

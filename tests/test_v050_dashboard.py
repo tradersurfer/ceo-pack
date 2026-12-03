@@ -463,6 +463,7 @@ class TestErrorsVisible(DashboardBase):
             "/tasks/{task_id}/complete",
             "/tasks/{task_id}/reject",
             "/tasks/{task_id}/start",
+            "/tasks/{task_id}/verify",   # owner-only, 0.6.2 (review #21)
         ])
         for methods, path in _routes():
             if methods != {"POST"}:

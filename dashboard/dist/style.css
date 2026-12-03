@@ -1445,3 +1445,9 @@
 .ceo-team-os .ceo-team-os-on { opacity: 1; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 .ceo-team-check { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0 2px; font-size: 13px; cursor: pointer; }
 .ceo-team-check input { margin-top: 2px; accent-color: var(--ceo-teal); }
+
+/* Review #16: the exact action the owner approves, redacted. */
+.ceo-action-preview { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--color-border, #333); border-radius: 6px; }
+.ceo-action-preview p { margin: 4px 0; }
+.ceo-preview-args { margin: 6px 0; padding: 8px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; background: color-mix(in srgb, var(--ceo-fg) 6%, transparent); border-radius: 4px; }
+.ceo-warn { color: var(--color-destructive, #e5484d); font-weight: 600; font-size: 13px; }

@@ -16,6 +16,7 @@ This document describes what CEO Pack (the Hermes plugin in this repository) enf
 - **Lifecycle transitions** (`tasks.py`): only legal moves (`proposed → approved → assigned → running → blocked/completed/failed`, `completed → verified`). Every read-decide-write runs in one `BEGIN IMMEDIATE` transaction as a compare-and-set, so concurrent writers cannot double-assign a task or record two terminal states.
 - **Type 1 tasks cannot be assigned before approval** by the chat tools or the dashboard.
 - **No model-callable approval tool.** Calls to any `ceo_*approve*` tool name are blocked in `pre_tool_call`.
+- **The owner approves what they can read** (#16). A task that records an exact action stores a redacted rendering of it (keys sorted; secret-looking keys and substrings shown as `[redacted]`; long strings shown head + tail with a `truncated` warning). `/task-approve <id>` shows it and a confirm code, and approves only with `/task-approve <id> <code>`. The dashboard card shows the same thing and sends the code. A recorded action can't be swapped for another one at approval.
 - **A recorded action forces approval.** A task that records an exact action (`tool_name` + `arguments`) is Type 1 whenever that action's arguments carry risk cues or the tool can change something.
 - **Tickets end with their task.** One-time tickets are revoked when the task is rejected, fails, completes or is verified, and only match while the task is approved, assigned or running.
 - **Credential pattern scan** on tool arguments (keys and values, nested, JSON-in-strings). Errors name the path, never the value. This is a denylist, not a guarantee (see below).
@@ -44,7 +45,7 @@ These are tracked as GitHub issues and **must be resolved before the gate moves 
 
 1. **Approvals are not cryptographically bound to the owner** (#14). The registry is a plain SQLite file in the agent's Hermes home. An agent with shell, file or code tools can write it directly, or call the dashboard API from localhost if the host allows it.
 2. **Type 1 detection for host tools is wording-based under the default `narrow` policy** (#15). `rm -rf`, a Stripe API `curl`, or a connector call whose arguments are just IDs and amounts are Type 2 there. `gate_policy: strict` is the default-deny alternative; Stage 2 should block only under `strict`.
-3. **The owner approves a hash, not a rendering of the action** (#16). Read the task title as model-written.
+3. **Previews are redacted, not complete.** A secret the masks miss shows in the preview, and a very long payload is shown head and tail only (flagged `truncated`). Tasks recorded before 0.6.2 have no preview; reject them and ask for a new one.
 4. **Observations live in the same registry file** (#21, #14). Verification now rests on host-observed results, but an agent that can write the SQLite file can forge an observation row, the same as a ticket.
 5. **The org on/off switch lives in a file the agent can write** (#22). Fixed in part: it no longer turns off gate observation and every flip is audited, but a direct file write is not audited.
 6. **Seats mode shares one registry and ticket table** across every profile under the root Hermes home (#29).
@@ -52,7 +53,7 @@ These are tracked as GitHub issues and **must be resolved before the gate moves 
 
 ## Files CEO Pack writes
 
-All under `<hermes home>/plugins/ceo-pack/` (the root home in "one profile per seat" mode): `ceo_pack_tasks.db` (SQLite, WAL), `ceo_pack_org.json`, `ceo_pack_seat_profiles.json`, `ceo_pack_roster.json`. When the owner picks "create" for a seat, Hermes' own `provision_profile` creates a profile (SOUL.md) and, only if the owner opts in, copies API keys and model settings (never OAuth logins).
+Task rows hold the redacted action preview (0.6.2). Gate log rows hold an argument hash and, only when the owner turns on `gate_audit_previews`, a redacted preview. All under `<hermes home>/plugins/ceo-pack/` (the root home in "one profile per seat" mode): `ceo_pack_tasks.db` (SQLite, WAL), `ceo_pack_org.json`, `ceo_pack_seat_profiles.json`, `ceo_pack_roster.json`. When the owner picks "create" for a seat, Hermes' own `provision_profile` creates a profile (SOUL.md) and, only if the owner opts in, copies API keys and model settings (never OAuth logins).
 
 ## Reporting a vulnerability
 

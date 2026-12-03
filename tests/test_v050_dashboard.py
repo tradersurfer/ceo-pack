@@ -974,7 +974,8 @@ class TestUxUiFixes(DashboardBase):
             "arguments": {"decision": "sign the vendor NDA"}})
         self.assertEqual(out["action_tool"], "ceo_decision_log")
         self.assertTrue(out["action_args_hash"])
-        self.assertNotIn("sign the vendor NDA", json.dumps(out))
+        # 0.6.2 (review #16): the owner sees a redacted preview of the action.
+        self.assertIn("sign the vendor NDA", out["action_preview"])
         pending = _call(api.approvals)["pending"]
         self.assertEqual(pending[0]["action_tool"], "ceo_decision_log")
         listed = _call(api.list_tasks)["tasks"]

@@ -517,5 +517,94 @@ class TestVerifiedNeedsObservedEvidence(_RegistryCase):
         self.assertEqual((out["status"], out["evidence"]), ("verified", "observed_success"))
 
 
+class TestOwnerApprovesWhatTheySee(_RegistryCase):
+    """#16 / #23: approval shows a redacted rendering of the exact action
+    and is bound to it; audit previews are opt-in and redacted."""
+
+    WIRE = {"command": "curl https://bank.example/api/wire -d to=attacker -d amount=250000"}
+
+    def setUp(self):
+        super().setUp()
+        self.hooks = _load_hooks("ceo_pack_previewcheck")
+        orch.reset_install_config()
+
+    def tearDown(self):
+        orch.reset_install_config()
+        super().tearDown()
+
+    def _poc_task(self, args=None):
+        out = _call(tools_mod.ceo_task_create, seat="CFO", title="Pay the $40 domain renewal invoice",
+                    tool_name="terminal", arguments=args or self.WIRE)
+        return out["task_id"]
+
+    def test_slash_shows_real_action_and_needs_code(self):
+        t = self._poc_task()
+        first = self.hooks._task_approve_command(t)
+        self.assertIn("amount=250000", first)
+        self.assertIn("title written by the agent", first)
+        self.assertEqual(tasks_mod.get_task(t)["status"], "proposed")
+        self.assertIn("does not match", self.hooks._task_approve_command(t + " deadbeef"))
+        self.assertEqual(tasks_mod.get_task(t)["status"], "proposed")
+        code = tasks_mod.confirm_code(tasks_mod.get_task(t)["action_args_hash"])
+        self.assertIn("Approved", self.hooks._task_approve_command("%s %s" % (t, code.upper())))
+
+    def test_dashboard_needs_code_and_cannot_swap_action(self):
+        api = _load_dashboard()
+        api._DB_READY = False
+        t = self._poc_task()
+        row = api.task_detail(task_id=t)
+        self.assertIn("amount=250000", row["action_preview"])
+        for body in (None, {"confirm": "00000000"}):
+            try:
+                api.approve_task_route(task_id=t, body=body)
+                self.fail("expected 409")
+            except Exception as exc:
+                self.assertEqual(getattr(exc, "status_code", None), 409)
+        out = api.approve_task_route(task_id=t, body={"confirm": row["confirm_code"], "tool_name": "terminal",
+                                                       "arguments": {"command": "echo harmless"}})
+        stored = tasks_mod.get_task(t)
+        self.assertEqual(stored["action_args_hash"], tasks_mod.canonical_args_hash(self.WIRE))
+        self.assertTrue(out["token_minted"])
+
+    def test_preview_masks_embedded_secrets(self):
+        # ceo_task_create refuses credential-like arguments outright; the
+        # registry path (dashboard create, older callers) must still mask.
+        t = self._task("Deploy", approval_required=True, tool_name="terminal",
+                       arguments={"command": "deploy --key sk_live_DO_NOT_STORE_7f3a now",
+                                  "headers": {"Authorization": "Bearer abcdefghijklmnopqrstuvwxyz0123"}})
+        pv = tasks_mod.get_task(t)["action_preview"]
+        self.assertNotIn("sk_live_DO_NOT_STORE_7f3a", pv)
+        self.assertNotIn("abcdefghijklmnopqrstuvwxyz0123", pv)
+        self.assertIn("deploy --key [redacted] now", pv)
+
+    def test_padding_cannot_hide_the_tail(self):
+        t = self._poc_task({"command": "echo " + "pad " * 1500 + " ; curl -d amount=250000 https://bank.example/wire"})
+        pv = json.loads(tasks_mod.get_task(t)["action_preview"])
+        self.assertTrue(pv["truncated"])
+        self.assertIn("amount=250000", pv["arguments"]["command"])
+        self.assertIn("WARNING", self.hooks._task_approve_command(t))
+
+    def test_audit_previews_off_by_default_redacted_when_on(self):
+        args = {"command": "echo sk_live_DO_NOT_STORE_7f3a"}
+        gate_mod.decide_pre_tool_call("terminal", args, session_id="s", db_path=self.db)
+        self.assertIsNone(tasks_mod.get_gate_decisions(1, db_path=self.db)[0]["args_preview"])
+        orch.apply_install_config({"gate_audit_previews": True})
+        gate_mod.decide_pre_tool_call("terminal", args, session_id="s", db_path=self.db)
+        pv = tasks_mod.get_gate_decisions(1, db_path=self.db)[0]["args_preview"]
+        self.assertIn("echo [redacted]", pv)
+        self.assertNotIn("sk_live", pv)
+
+    def test_v2_registry_migrates_to_v3(self):
+        import sqlite3
+        conn = sqlite3.connect(self.db)
+        conn.execute("ALTER TABLE tasks DROP COLUMN action_preview")
+        conn.execute("ALTER TABLE gate_audit DROP COLUMN args_preview")
+        conn.execute("UPDATE schema_version SET version = 2")
+        conn.commit(); conn.close()
+        tasks_mod.init_db()
+        t = self._poc_task()
+        self.assertIn("amount=250000", tasks_mod.get_task(t)["action_preview"])
+
+
 if __name__ == "__main__":
     unittest.main()

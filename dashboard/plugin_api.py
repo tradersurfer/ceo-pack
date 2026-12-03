@@ -173,6 +173,8 @@ def _public_task(task: dict) -> dict:
     exec_rec = _tasks.execution_from_metadata(task.get("metadata")) if _tasks else {}
     out["execution"] = exec_rec or None
     out["overdue"] = _is_overdue(task)
+    out["confirm_code"] = (_tasks.confirm_code(task.get("action_args_hash"))
+                           if _tasks and task.get("action_tool") else None)
     return out
 
 
@@ -592,13 +594,21 @@ def approve_task_route(task_id: str, body: Optional[dict] = None):
     # that one is used instead. Raw values are never stored — only the hash.
     tool_name = None
     arguments = None
+    confirm = None
     if body is not None:
         if not isinstance(body, dict):
             raise HTTPException(status_code=400, detail="request body must be a JSON object.")
         tool_name = _optional_text(body, "tool_name")
+        confirm = _optional_text(body, "confirm")
         arguments = body.get("arguments")
         if arguments is not None and not isinstance(arguments, dict):
             raise HTTPException(status_code=400, detail="arguments must be a JSON object.")
+    # Review #16: a recorded action is approved only with its confirm code,
+    # which the approval card shows next to the redacted action — so the
+    # approval names the exact action the owner was shown.
+    code = _tasks.confirm_code(task.get("action_args_hash")) if task.get("action_tool") else None
+    if code and (confirm or "").strip().lower() != code:
+        raise HTTPException(status_code=409, detail="Approve the exact action shown: confirm code missing or wrong.")
     try:
         ok = _tasks.approve_task(task_id, "owner", note="Type 1 approval granted (dashboard)",
                                  tool_name=tool_name, arguments=arguments, minted_via="dashboard")

@@ -235,9 +235,14 @@ class TestTokenLifecycle(GateBase):
         task_id = self.make_task(tool_name=ACTION_TOOL, arguments=ACTION_ARGS)
         self.assertTrue(self.approve_task(task_id))
         gate_mod.decide_pre_tool_call(ACTION_TOOL, ACTION_ARGS, db_path=self.db)
-        # The marker string appears in the arguments and nowhere else.
-        # The registry files must contain the hash, never the value.
-        self.assertNotIn(b"ZULU-7-DELTA", self.db_bytes())
+        # Changed in 0.6.2 (review #16): the task keeps a redacted preview
+        # of its recorded action so the owner approves what they can read.
+        # Tickets and gate rows still hold only the hash (audit previews
+        # are opt-in), so the marker appears in the task row only.
+        task_row = tasks_mod.get_task(task_id, db_path=self.db)
+        self.assertIn("ZULU-7-DELTA", task_row["action_preview"])
+        for row in self.audit():
+            self.assertIsNone(row.get("args_preview"), row)
         for row in self.audit():
             h = row.get("args_hash")
             self.assertTrue(h is None or (len(h) == 64 and all(c in "0123456789abcdef" for c in h)), row)
@@ -428,7 +433,10 @@ class TestDashboardGate(GateBase):
 
     def test_dashboard_approve_mints_and_reports(self):
         task_id = self._create_via_tool(tool_name=ACTION_TOOL, arguments=ACTION_ARGS)
-        response = api.approve_task_route(task_id=task_id, body=None)
+        # 0.6.2 (review #16): a recorded action needs the confirm code the
+        # approval card shows next to the redacted action.
+        code = api.task_detail(task_id=task_id)["confirm_code"]
+        response = api.approve_task_route(task_id=task_id, body={"confirm": code})
         self.assertEqual(response["status"], "approved")
         self.assertTrue(response["token_minted"])
         self.assertIsNotNone(response["token_id"])
@@ -452,7 +460,13 @@ class TestDashboardGate(GateBase):
         # Owner approval in chat is the /task-approve slash command (typed
         # by the user, never model-routed); the model has no approve tool.
         task_id = self._create_via_tool(tool_name=ACTION_TOOL, arguments=ACTION_ARGS)
-        reply = _slash_approve()(task_id)
+        # 0.6.2 (review #16): step 1 shows the redacted action and a code;
+        # step 2 approves with the code.
+        first = _slash_approve()(task_id)
+        self.assertNotIn("Approved", first)
+        self.assertIn("Exact action: " + ACTION_TOOL, first)
+        code = first.rsplit(" ", 1)[1].strip()
+        reply = _slash_approve()(task_id + " " + code)
         self.assertIn("Approved", reply)
         self.assertIn("One-time ticket minted for " + ACTION_TOOL, reply)
         self.assertIsNotNone(tasks_mod.find_live_token(
@@ -519,7 +533,7 @@ class TestMigration(GateBase):
         with _db(self.db) as conn:
             version = conn.execute(
                 "SELECT version FROM schema_version LIMIT 1").fetchone()[0]
-        self.assertEqual(version, 2)
+        self.assertEqual(version, 3)   # v1 -> v2 -> v3 (0.6.2 previews)
         self.assertTrue(self.approve_task(old_task))
         self.assertEqual(
             tasks_mod.get_task(old_task, db_path=self.db)["status"], "approved")
@@ -530,13 +544,13 @@ class TestMigration(GateBase):
             new_task, ACTION_TOOL,
             tasks_mod.canonical_args_hash(ACTION_ARGS), db_path=self.db))
 
-    def test_fresh_db_is_schema_v2(self):
+    def test_fresh_db_is_schema_v3(self):
         with _db(self.db) as conn:
             version = conn.execute(
                 "SELECT version FROM schema_version LIMIT 1").fetchone()[0]
             tables = {r[0] for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()}
-        self.assertEqual(version, 2)
+        self.assertEqual(version, 3)
         self.assertIn("approval_tokens", tables)
         self.assertIn("gate_audit", tables)
         self.assertIn("tool_intents", tables)

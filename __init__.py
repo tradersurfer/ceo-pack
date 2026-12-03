@@ -63,9 +63,31 @@ def _on_pre_tool_call(tool_name=None, args=None, **kwargs):
     return None
 
 
+def _render_preview(preview_json):
+    """Owner-facing text for a stored action preview (review #16)."""
+    try:
+        p = json.loads(preview_json)
+    except (TypeError, ValueError):
+        return None
+    lines = ["Exact action: %s" % p.get("tool"),
+             json.dumps(p.get("arguments"), indent=2, ensure_ascii=False, sort_keys=True)]
+    if p.get("truncated"):
+        lines.append("WARNING: part of this action is too long to show and is hidden above. "
+                     "Do not approve unless you trust where it came from.")
+    lines.append("Secret-looking values show as [redacted].")
+    return "\n".join(lines)
+
+
 def _task_approve_command(raw_args):
-    """/task-approve <task_id> — typed by the user, handled here, never by the model."""
-    task_id = (raw_args or "").strip().split()[0] if (raw_args or "").strip() else ""
+    """/task-approve <task_id> [code] — typed by the user, handled here, never by the model.
+
+    A task that records an exact action is approved in two steps (review
+    #16): the first call shows the redacted action and a short code; the
+    owner approves by typing the code back. The title is model-written,
+    so it is never the thing being approved."""
+    parts = (raw_args or "").strip().split()
+    task_id = parts[0] if parts else ""
+    given_code = parts[1].lower() if len(parts) > 1 else None
     if not task_id:
         return "Usage: /task-approve <task_id>  (owner only; moves a Type 1 task from proposed to approved)"
     try:
@@ -79,6 +101,13 @@ def _task_approve_command(raw_args):
         return "That task does not need approval (it is not a Type 1 task)."
     if task.get("status") != "proposed":
         return f"That task is '{task.get('status')}', not 'proposed'. Only proposed tasks can be approved."
+    code = tasks.confirm_code(task.get("action_args_hash")) if task.get("action_tool") else None
+    if code and given_code != code:
+        shown = _render_preview(task.get("action_preview")) or (
+            "Exact action: %s (recorded before previews existed; its arguments cannot be shown)." % task.get("action_tool"))
+        head = "That code does not match this action.\n\n" if given_code else ""
+        return (f"{head}Task (title written by the agent): {task.get('title')}\n\n{shown}\n\n"
+                f"Approve exactly this action: /task-approve {task_id} {code}")
     if tasks.approve_task(task_id, "owner", note="Type 1 approval granted (slash command)", minted_via="slash"):
         stored = tasks.get_task(task_id) or {}
         tool, digest = stored.get("action_tool"), stored.get("action_args_hash")

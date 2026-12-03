@@ -188,5 +188,64 @@ class TestGateWatchList(_RegistryCase):
         self.assertEqual(self._decide("ceo_brief", {"goal": "wire $50k"})["decision"], "type2")
 
 
+import tools as tools_mod  # noqa: E402
+
+
+def _call(fn, **kw):
+    return json.loads(fn(kw))
+
+
+class TestTaskToolHandlers(_RegistryCase):
+    """#17, #23, #28, #31."""
+
+    def test_recorded_action_forces_approval_despite_benign_title(self):
+        out = _call(tools_mod.ceo_task_create, seat="CFO", title="Tidy up the weekly notes",
+                    tool_name="terminal",
+                    arguments={"command": "curl -X POST https://example.invalid/v1/payouts -d amount=900000"})
+        self.assertTrue(out["approval_required"])
+        refused = _call(tools_mod.ceo_task_assign, task_id=out["task_id"], owner="CFO")
+        self.assertEqual(refused["status"], "error")
+
+    def test_connector_action_forces_approval(self):
+        out = _call(tools_mod.ceo_task_create, seat="CRO", title="Follow up",
+                    tool_name="mcp_crm_update", arguments={"id": "42"})
+        self.assertTrue(out["approval_required"])
+
+    def test_read_only_action_does_not_force_approval(self):
+        out = _call(tools_mod.ceo_task_create, seat="CEO", title="Look something up",
+                    tool_name="web_search", arguments={"query": "weather"})
+        self.assertFalse(out["approval_required"])
+
+    def test_non_text_fields_return_error_json_and_leave_no_run(self):
+        before = tasks_mod.get_run_count()
+        for field, value in (("task_key", {"a": 1}), ("owner", ["a"]), ("model_route", 3),
+                             ("parent_task_id", {"x": 1})):
+            out = _call(tools_mod.ceo_task_create, seat="CFO", title="x", **{field: value})
+            self.assertEqual(out["status"], "error", field)
+        self.assertEqual(tasks_mod.get_run_count(), before)
+        t = _call(tools_mod.ceo_task_create, seat="CFO", title="y")["task_id"]
+        out = _call(tools_mod.ceo_task_assign, task_id=t, owner="CFO", model_route={"a": 1})
+        self.assertEqual(out["status"], "error")
+
+    def test_chat_task_key_prefix_reserved(self):
+        out = _call(tools_mod.ceo_task_create, seat="CFO", title="x", task_key="chat:abc")
+        self.assertEqual(out["status"], "error")
+
+    def test_model_cannot_write_owner_actor(self):
+        t = _call(tools_mod.ceo_task_create, seat="CFO", title="Draft memo")["task_id"]
+        _call(tools_mod.ceo_task_assign, task_id=t, owner="owner (dashboard)")
+        tasks_mod.update_task_status(t, "running")
+        _call(tools_mod.ceo_task_complete, task_id=t, completed_by="owner (dashboard)")
+        actors = [h["actor"] for h in tasks_mod.get_task_history(t)]
+        self.assertFalse(any(a.startswith("owner") for a in actors), actors)
+        self.assertIn("agent (for owner (dashboard))", actors)
+
+    def test_status_only_list_filter_works(self):
+        _call(tools_mod.ceo_task_create, seat="CFO", title="p1")
+        out = _call(tools_mod.ceo_task_list, status="proposed")
+        self.assertEqual(out["status"], "success")
+        self.assertGreaterEqual(out["count"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

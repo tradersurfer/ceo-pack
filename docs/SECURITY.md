@@ -27,7 +27,13 @@ The Type 1 gate (`gate.py`) **never blocks** in Stage 1. It writes what it would
 
 - `would_allow`: a live ticket matches the exact call;
 - `would_block`: Type 1, no live ticket (`no_token`, `token_used`, `token_expired`, `token_revoked`, `modified_arguments`, `uncertain_classification`, `registry_unavailable`);
+- `org_on` / `org_off`: every flip of the org switch, with the surface that made it (`owner (/ceo)`, `owner (dashboard)`, …). The switch sleeps CEO Pack's features but never the gate.
 - `observed`: an unflagged call to an effect-capable tool (shell, files, code, browser, cron, `delegate_task`, `skill_manage`, `memory`, `browser_vault`, `manage_connections`, paid generators) or to any connector / unknown tool.
+
+**Gate policy** (`gate_policy` in install config):
+
+- `narrow` (default): host tools are Type 1 only when their arguments carry risk cues.
+- `strict`: default-deny. Every effect-capable core tool and every connector / MCP / unknown tool is Type 1 (`would_block`, reason `strict_policy`) unless its exact name is in `gate_allow_tools`. Read-only core tools and CEO Pack's own tools are unaffected; a risk cue still makes an allow-listed tool Type 1. Expect a lot of `would_block` rows in Stage 1 — that is the review data for Stage 2.
 
 The scan reads every argument string and key within a budget. A payload past the budget is `uncertain_classification` and counts as Type 1.
 
@@ -36,10 +42,10 @@ The scan reads every argument string and key within a budget. A payload past the
 These are tracked as GitHub issues and **must be resolved before the gate moves from warn to block**:
 
 1. **Approvals are not cryptographically bound to the owner** (#14). The registry is a plain SQLite file in the agent's Hermes home. An agent with shell, file or code tools can write it directly, or call the dashboard API from localhost if the host allows it.
-2. **Type 1 detection for host tools is wording-based** (#15). `rm -rf`, a Stripe API `curl`, or a connector call whose arguments are just IDs and amounts are Type 2 by design in Stage 1 (the narrow net). Stage 2 needs default-deny for effect-capable tools.
+2. **Type 1 detection for host tools is wording-based under the default `narrow` policy** (#15). `rm -rf`, a Stripe API `curl`, or a connector call whose arguments are just IDs and amounts are Type 2 there. `gate_policy: strict` is the default-deny alternative; Stage 2 should block only under `strict`.
 3. **The owner approves a hash, not a rendering of the action** (#16). Read the task title as model-written.
 4. **"Verified" is self-reported** (#21). `ceo_verify` checks the result object it is given; nothing yet moves a task to `verified` on observed evidence.
-5. **The org on/off switch also turns off gate observation**, and it lives in a file the agent can write (#22).
+5. **The org on/off switch lives in a file the agent can write** (#22). Fixed in part: it no longer turns off gate observation and every flip is audited, but a direct file write is not audited.
 6. **Seats mode shares one registry and ticket table** across every profile under the root Hermes home (#29).
 7. **The credential scan misses** encoded, split and some key-named secrets (#24). Owner chat text is stored as typed.
 

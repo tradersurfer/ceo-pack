@@ -51,7 +51,7 @@ On first setup (the org chart, Settings ⚙, or `/ceo setup` in any chat) you pi
 | Where the task board lives | This profile's Hermes home | Your root Hermes home, shared by every seat. This profile's board is copied there once, when you pick this mode |
 | Switch later | `/ceo setup seats` | `/ceo setup single` |
 
-In one-profile-per-seat mode every seat, in any profile and on any gateway (CLI, Desktop, Telegram, Discord…), works off the same task board in your root Hermes home. In all-in-one mode (and before you pick) the board stays in the profile CEO Pack runs in. **`/ceo on` / `/ceo off`** switch every seat that shares the board: off puts CEO Pack to sleep (its tools refuse, the approval gate stops watching, commands say it's off).
+In one-profile-per-seat mode every seat, in any profile and on any gateway (CLI, Desktop, Telegram, Discord…), works off the same task board in your root Hermes home. In all-in-one mode (and before you pick) the board stays in the profile CEO Pack runs in. **`/ceo on` / `/ceo off`** switch every seat that shares the board: off puts CEO Pack to sleep (its tools refuse, commands say it's off). The approval gate keeps logging either way, and every switch is written to the gate log.
 
 **Keys and logins.** Creating a seat profile copies nothing by default: no API keys, no model, no logins, so give it a model in Hermes before you chat with it. If you tick **share my API keys** when you create it (from your main profile), Hermes copies your API keys and model into it. **Your logins (OAuth) are never copied.** Many providers use single-use refresh tokens, so a copied login would sign your main profile out; the seat reads your main profile's logins in place instead.
 

@@ -1281,17 +1281,23 @@ def verify_result(tool_name, result, expect=None, retries_used=0):
 # as ignored: no declared setting is silently dead.
 # ---------------------------------------------------------------------------
 INSTALL = {"business_name": "", "owner_name": "", "model_choice": "free_default",
-           "model_provider": "auto", "cost_mode": "free"}
+           "model_provider": "auto", "cost_mode": "free",
+           "gate_policy": "narrow", "gate_allow_tools": ()}
 CONFIG_KEYS = ("business_name", "owner_name", "approval_required", "model_choice", "model_provider",
-               "cost_mode", "head_seat", "head_profile") + tuple(
+               "cost_mode", "head_seat", "head_profile", "gate_policy", "gate_allow_tools") + tuple(
     "alias_" + s.lower().replace(" ", "_") for s in SEATS)
 _COST_MODES = ("free", "paid_value", "paid_flagship")
 _PROVIDER_RE = re.compile(r"[a-z0-9][a-z0-9._\-]{0,39}")
 
 
+GATE_POLICIES = ("narrow", "strict")
+_TOOL_NAME_RE = re.compile(r"[A-Za-z0-9_.:\-]{1,128}")
+
+
 def reset_install_config():
     INSTALL.update({"business_name": "", "owner_name": "", "model_choice": "free_default",
-                    "model_provider": "auto", "cost_mode": "free"})
+                    "model_provider": "auto", "cost_mode": "free",
+                    "gate_policy": "narrow", "gate_allow_tools": ()})
 
 
 def apply_install_config(cfg):
@@ -1366,6 +1372,24 @@ def apply_install_config(cfg):
                 % (INSTALL["cost_mode"], INSTALL["model_choice"], ", ".join(permitted)))
             INSTALL["cost_mode"] = _prev_cost_mode
             applied.remove("cost_mode")
+    val = cfg.get("gate_policy")
+    if isinstance(val, str) and val.strip():
+        if val.strip().lower() in GATE_POLICIES:
+            INSTALL["gate_policy"] = val.strip().lower()
+            applied.append("gate_policy")
+        else:
+            notes.append("gate_policy %r refused. Valid: %s." % (val, ", ".join(GATE_POLICIES)))
+    val = cfg.get("gate_allow_tools")
+    if isinstance(val, (list, tuple)):
+        val = ",".join(str(v) for v in val)
+    if isinstance(val, str) and val.strip():
+        names = [n.strip() for n in val.split(",") if n.strip()]
+        bad = [n for n in names if not _TOOL_NAME_RE.fullmatch(n)]
+        if bad:
+            notes.append("gate_allow_tools refused: %d name(s) are not plain tool names." % len(bad))
+        else:
+            INSTALL["gate_allow_tools"] = tuple(sorted(set(names)))
+            applied.append("gate_allow_tools")
     if cfg.get("approval_required") is False:
         notes.append("approval_required=false was NOT applied: Type 1 actions always stop for the owner.")
     aliases = {}

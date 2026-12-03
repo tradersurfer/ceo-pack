@@ -19,8 +19,9 @@ Two settings:
     * ``None`` — not chosen yet. Nothing is created or installed until the
       owner picks; the plugin behaves as all-in-one meanwhile.
 - ``ceo_on``: the org-wide switch. ``/ceo off`` in any seat puts CEO Pack to
-  sleep in every seat (tools refuse, the gate stops watching, commands say
-  it's off). ``/ceo on`` wakes all of them.
+  sleep in every seat (tools refuse, commands say it's off). ``/ceo on``
+  wakes all of them. The Type 1 gate keeps observing while off, and every
+  flip is written to the gate audit (security review #22).
 """
 import json
 from pathlib import Path
@@ -106,10 +107,22 @@ def set_mode(mode: str, db_path: Optional[str] = None) -> dict:
     return _save(state, db_path)
 
 
-def set_on(on: bool, db_path: Optional[str] = None) -> dict:
+def set_on(on: bool, db_path: Optional[str] = None, actor: str = "unknown") -> dict:
+    """Flip the org-wide switch. Every flip is written to the gate audit
+    (decision org_on / org_off, with the surface that did it), so a switch
+    the owner did not make shows up in the gate log (security review #22).
+    The switch no longer turns off gate observation."""
     state = load(db_path)
+    before = state.get("ceo_on")
     state["ceo_on"] = bool(on)
-    return _save(state, db_path)
+    saved = _save(state, db_path)
+    try:
+        _tasks().log_gate_decision(
+            decision="org_on" if on else "org_off", actor=str(actor or "unknown")[:80],
+            reason="unchanged" if before == bool(on) else "switched", db_path=db_path)
+    except Exception:
+        pass
+    return saved
 
 
 def is_on(db_path: Optional[str] = None) -> bool:

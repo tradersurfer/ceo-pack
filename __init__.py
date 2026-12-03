@@ -48,12 +48,14 @@ def _on_pre_tool_call(tool_name=None, args=None, **kwargs):
        call names an approval tool anyway, block it.
     2. Type 1 gate, Stage 1 (warn/observe only): log what the gate WOULD
        have stopped. The observer always returns None — it never blocks.
+       It runs whether CEO Pack is on or off: the org switch puts the
+       C-suite features to sleep, never the safety gate (review #22).
     """
     name = str(tool_name or "").lower()
     if name.startswith("ceo_") and "approve" in name:
         return {"action": "block",
                 "message": "Type 1 approval is owner-only. Ask the owner to approve in the CEO dashboard or with /task-approve."}
-    if _GATE_OBSERVER is not None and _org_is_on():
+    if _GATE_OBSERVER is not None:
         try:
             _GATE_OBSERVER(tool_name=tool_name, args=args, **kwargs)
         except Exception:
@@ -279,7 +281,7 @@ def _ceo_setup(args=""):
         return _SETUP_HELP
     if mode == "single":
         org.set_mode("single")
-        org.set_on(True)
+        org.set_on(True, actor="owner (/ceo setup)")
         return ("Done. One agent will do every job on your team. Nothing new was made. "
                 "Change your mind any time with /ceo setup seats.")
 
@@ -333,7 +335,7 @@ def _ceo_setup(args=""):
             # No answer (or this chat can't ask): nothing is created. The
             # seat stays unbound; the owner picks in the dashboard.
             unbound.append(seat)
-    org.set_on(True)
+    org.set_on(True, actor="owner (/ceo setup)")
     need = sp.seat_install_profiles()
     parts = ["Your team is set up: one profile per seat."]
     if notes:
@@ -355,9 +357,9 @@ def _ceo_setup(args=""):
     return " ".join(parts)
 
 
-def _set_org_on(on):
+def _set_org_on(on, actor="owner (/ceo)"):
     try:
-        _org().set_on(on)
+        _org().set_on(on, actor=actor)
     except Exception:
         logger.debug("CEO Pack: org on/off not saved", exc_info=True)
 

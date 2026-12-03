@@ -223,7 +223,10 @@ class GatingFromContent(unittest.TestCase):
         self.assertTrue(plan["steps"][3]["approval_required"])
         calm = call(tools.ceo_orchestrate, goal="Summarize last week's metrics")
         self.assertFalse(calm["steps"][3]["approval_required"])
-        self.assertEqual(plan["run_id"], call(tools.ceo_orchestrate, goal="Send the price list to every customer")["run_id"])
+        # 0.6.2 (review #31): the stable id is plan_id; run_id is no longer a
+        # fake registry id.
+        self.assertEqual(plan["plan_id"], call(tools.ceo_orchestrate, goal="Send the price list to every customer")["plan_id"])
+        self.assertIsNone(plan["run_id"])
 
 
 class Routing(unittest.TestCase):

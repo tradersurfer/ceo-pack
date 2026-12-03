@@ -49,7 +49,7 @@ These are tracked as GitHub issues and **must be resolved before the gate moves 
 3. **Previews are redacted, not complete.** A secret the masks miss shows in the preview, and a very long payload is shown head and tail only (flagged `truncated`). Tasks recorded before 0.6.2 have no preview; reject them and ask for a new one.
 4. **Observations live in the same registry file** (#21, #14). Verification now rests on host-observed results, but an agent that can write the SQLite file can forge an observation row, the same as a ticket.
 5. **The org on/off switch lives in a file the agent can write** (#22). Fixed in part: it no longer turns off gate observation and every flip is audited, but a direct file write is not audited.
-6. **Seats mode shares one registry and ticket table** across every profile under the root Hermes home (#29).
+6. **Seats mode shares one registry and ticket table** across every profile under the root Hermes home (#29). Any profile with CEO Pack there can read every seat's tasks and use any live ticket. (State-file writes are now locked and race-safe; profile isolation is still open.)
 7. **The credential scan is still a denylist** (#24). A bare 40-character hex token can't be told apart from a git commit id, so it isn't flagged, and neither is a secret in a format no pattern knows. Don't paste secrets into chat.
 
 ## Files CEO Pack writes

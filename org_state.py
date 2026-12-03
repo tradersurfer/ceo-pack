@@ -77,17 +77,18 @@ def _save(state: dict, db_path: Optional[str] = None) -> dict:
 
 
 def _save_at(path: Path, state: dict) -> dict:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"mode": state.get("mode"), "ceo_on": bool(state.get("ceo_on", True))}, indent=2),
-                   encoding="utf-8")
-    tmp.replace(path)
+    _tasks().atomic_write_json(path, {"mode": state.get("mode"), "ceo_on": bool(state.get("ceo_on", True))})
     return state
 
 
 def set_mode(mode: str, db_path: Optional[str] = None) -> dict:
     if mode not in MODES:
         raise ValueError("mode must be one of: %s" % ", ".join(MODES))
+    with _tasks().state_lock(state_path(db_path)):
+        return _set_mode_locked(mode, db_path)
+
+
+def _set_mode_locked(mode: str, db_path: Optional[str] = None) -> dict:
     state = load(db_path)
     state["mode"] = mode
     import os
@@ -112,10 +113,11 @@ def set_on(on: bool, db_path: Optional[str] = None, actor: str = "unknown") -> d
     (decision org_on / org_off, with the surface that did it), so a switch
     the owner did not make shows up in the gate log (security review #22).
     The switch no longer turns off gate observation."""
-    state = load(db_path)
-    before = state.get("ceo_on")
-    state["ceo_on"] = bool(on)
-    saved = _save(state, db_path)
+    with _tasks().state_lock(state_path(db_path)):
+        state = load(db_path)
+        before = state.get("ceo_on")
+        state["ceo_on"] = bool(on)
+        saved = _save(state, db_path)
     try:
         _tasks().log_gate_decision(
             decision="org_on" if on else "org_off", actor=str(actor or "unknown")[:80],

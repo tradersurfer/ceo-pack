@@ -111,11 +111,7 @@ def load(db_path: Optional[str] = None) -> dict:
 
 
 def save(bindings: dict, db_path: Optional[str] = None) -> None:
-    path = bindings_path(db_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"version": FILE_VERSION, "bindings": bindings}, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    _tasks().atomic_write_json(bindings_path(db_path), {"version": FILE_VERSION, "bindings": bindings})
 
 
 def apply(db_path: Optional[str] = None) -> int:
@@ -137,9 +133,13 @@ def bind(seat: str, profile: str, db_path: Optional[str] = None) -> tuple:
     name = (profile or "").strip()
     if not _NAME_RE.match(name):
         return False, "Profile names are lowercase letters, numbers, dash or underscore."
-    current = load(db_path)
-    current[canon] = name
-    save(current, db_path)
+    try:
+        with _tasks().state_lock(bindings_path(db_path)):
+            current = load(db_path)
+            current[canon] = name
+            save(current, db_path)
+    except OSError as exc:
+        return False, "Could not save the seat map (%s)." % type(exc).__name__
     orch.set_seat_binding(canon, profile=name)
     return True, None
 

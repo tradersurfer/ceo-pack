@@ -736,10 +736,11 @@ def ceo_task_create(args, **kwargs):
         approval_required = True
 
     try:
-        if run_id is None:
-            run_id = tasks.create_task_run(title, canonical_seat)
+        # A new run (when none was given) opens in the same transaction as
+        # the task, so a failed create leaves no orphan run (review #28).
         task_id = tasks.create_task(
             run_id=run_id,
+            new_run_goal=title if run_id is None else None,
             seat=canonical_seat,
             title=title,
             description=description,
@@ -757,6 +758,7 @@ def ceo_task_create(args, **kwargs):
         # Stage 1 gate: the stored row is the truth about whether the exact
         # action was recorded (invalid tool_name / arguments are ignored).
         stored = tasks.get_task(task_id)
+        run_id = (stored or {}).get("run_id", run_id)
     except Exception as exc:
         return _err(f"Task registry unavailable ({type(exc).__name__}). Nothing was created.")
     action_tool = (stored or {}).get("action_tool")

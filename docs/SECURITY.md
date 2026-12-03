@@ -19,7 +19,8 @@ This document describes what CEO Pack (the Hermes plugin in this repository) enf
 - **The owner approves what they can read** (#16). A task that records an exact action stores a redacted rendering of it (keys sorted; secret-looking keys and substrings shown as `[redacted]`; long strings shown head + tail with a `truncated` warning). `/task-approve <id>` shows it and a confirm code, and approves only with `/task-approve <id> <code>`. The dashboard card shows the same thing and sends the code. A recorded action can't be swapped for another one at approval.
 - **A recorded action forces approval.** A task that records an exact action (`tool_name` + `arguments`) is Type 1 whenever that action's arguments carry risk cues or the tool can change something.
 - **Tickets end with their task.** One-time tickets are revoked when the task is rejected, fails, completes or is verified, and only match while the task is approved, assigned or running.
-- **Credential pattern scan** on tool arguments (keys and values, nested, JSON-in-strings). Errors name the path, never the value. This is a denylist, not a guarantee (see below).
+- **Credential pattern scan** on tool arguments: keys and values, nested, JSON-in-strings, base64-wrapped and URL-encoded values, keys split across sibling fields, short key names (`pass`, `pin`, `otp`, `cvv`, `iban`, …) and generated-looking 32+ character tokens. Errors name the path, never the value. This is a denylist, not a guarantee (see below).
+- **Free text is stored redacted.** Task titles, descriptions, run goals and history notes pass through one redaction step in the registry, whatever the write path (chat tools, chat bar, dashboard). Secret-looking substrings are stored as `[redacted]`, and text without one is stored exactly as typed. Registry files are mode 0600 on POSIX.
 - **Verified needs observed evidence** (#21). `post_tool_call` stores a status word (never values) when a call is exactly a task's recorded action. Only the owner moves `completed → verified` (`/task-verify`, dashboard `POST /tasks/{id}/verify`): observed success verifies; observed error/blocked or no observation refuses; an unreadable outcome is recorded as `observed_unreadable`; a task with no recorded action is `owner_attested`. `ceo_verify` / `ceo_status_check` label their verdicts `self_reported`, and a bare `success` from a tool with no known fields is `unverifiable`, never `verified`.
 - **History actors.** Model-driven calls are recorded as `agent` / `agent (for X)`. The `owner …` actor is written only by `/task-approve` and the dashboard routes.
 
@@ -49,7 +50,7 @@ These are tracked as GitHub issues and **must be resolved before the gate moves 
 4. **Observations live in the same registry file** (#21, #14). Verification now rests on host-observed results, but an agent that can write the SQLite file can forge an observation row, the same as a ticket.
 5. **The org on/off switch lives in a file the agent can write** (#22). Fixed in part: it no longer turns off gate observation and every flip is audited, but a direct file write is not audited.
 6. **Seats mode shares one registry and ticket table** across every profile under the root Hermes home (#29).
-7. **The credential scan misses** encoded, split and some key-named secrets (#24). Owner chat text is stored as typed.
+7. **The credential scan is still a denylist** (#24). A bare 40-character hex token can't be told apart from a git commit id, so it isn't flagged, and neither is a secret in a format no pattern knows. Don't paste secrets into chat.
 
 ## Files CEO Pack writes
 

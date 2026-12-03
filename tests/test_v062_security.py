@@ -606,5 +606,60 @@ class TestOwnerApprovesWhatTheySee(_RegistryCase):
         self.assertIn("amount=250000", tasks_mod.get_task(t)["action_preview"])
 
 
+class TestCredentialScanAndRedaction(_RegistryCase):
+    """#24: scanner misses closed; chat / dashboard text is stored redacted;
+    the registry file is owner-only."""
+
+    KEY = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWx"
+
+    def test_former_misses_are_caught(self):
+        import base64
+        for args in ({"blob": base64.b64encode(self.KEY.encode()).decode()},
+                     {"a": "sk-ant-api03-", "b": "AbCdEfGhIjKlMnOpQrStUvWx"},
+                     {"pass": "hunter2"}, {"pin": "1234"}, {"otp": "123456"}, {"cvv": "123"},
+                     {"url": "https://u%3Ap%40ss@host/x"},
+                     {"note": "use Xk9mQ2vL8pR4tW7nB3cF6hJ1sD5gA0zE now"}):
+            self.assertTrue(orch.find_secret_paths(args), args)
+
+    def test_no_false_positives_on_ids_and_prose(self):
+        import uuid
+        for args in ({"id": str(uuid.uuid4())}, {"rev": "4ae3228" + "0123456789abcdef" * 2 + "01234567"},
+                     {"shipping": "ground", "mapping": "a->b", "spinner": "on"},
+                     {"task": "Close the quarter and email the board"},
+                     {"url": "https://example.com/path/to/resource?query=value"},
+                     {"hash": "3546" + "ab" * 30}):
+            self.assertEqual(orch.find_secret_paths(args), [], args)
+
+    def test_chat_bar_message_stored_redacted(self):
+        task = tasks_mod.record_chat_turn("CFO", "s-key", "Use my key " + self.KEY + " for billing")
+        stored = tasks_mod.get_task(task["id"])
+        blob = json.dumps(stored) + json.dumps(tasks_mod.get_task_history(task["id"]))
+        self.assertNotIn(self.KEY, blob)
+        self.assertIn("[redacted]", stored["title"])
+        self.assertIn("for billing", stored["description"])
+
+    def test_dashboard_create_and_reject_note_redacted(self):
+        api = _load_dashboard()
+        api._DB_READY = False
+        run = tasks_mod.create_task_run("goal with token=abcdef123456", "CFO")
+        out = api.create_task_route(body={"run_id": run, "seat": "CFO", "title": "Rotate " + self.KEY,
+                                          "description": "password: hunter2xyz"})
+        api.reject_task_route(task_id=out["task_id"], body={"note": "bad, key " + self.KEY})
+        import sqlite3
+        raw = open(self.db, "rb").read() + (open(self.db + "-wal", "rb").read() if os.path.exists(self.db + "-wal") else b"")
+        for secret in (self.KEY.encode(), b"hunter2xyz", b"abcdef123456"):
+            self.assertNotIn(secret, raw)
+
+    def test_text_without_secrets_is_untouched(self):
+        title = "Close Q4 — review the board deck…"
+        tid = self._task(title)
+        self.assertEqual(tasks_mod.get_task(tid)["title"], title)
+
+    @unittest.skipUnless(os.name == "posix", "file modes are POSIX-only")
+    def test_registry_file_is_owner_only(self):
+        self._task("x")
+        self.assertEqual(os.stat(self.db).st_mode & 0o077, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

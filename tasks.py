@@ -310,6 +310,7 @@ def _connect(db_path: Optional[str] = None, immediate: bool = False):
     try:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA journal_mode=WAL")
+        _owner_only(path)
         if immediate:
             conn.execute("BEGIN IMMEDIATE")
         yield conn
@@ -319,6 +320,21 @@ def _connect(db_path: Optional[str] = None, immediate: bool = False):
         raise
     finally:
         conn.close()
+
+
+def _owner_only(path: Path) -> None:
+    """Registry files readable by the owner's user only (review #24): the
+    registry holds task text, chat titles and approval tickets. POSIX
+    only; best-effort, never raises."""
+    import os
+    if os.name != "posix":
+        return
+    for p in (path, Path(str(path) + "-wal"), Path(str(path) + "-shm")):
+        try:
+            if p.exists() and (p.stat().st_mode & 0o077):
+                os.chmod(p, 0o600)
+        except OSError:
+            pass
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
@@ -372,6 +388,22 @@ def init_db(db_path: Optional[str] = None) -> None:
 
 # ---------- Task Runs ----------
 
+def _redact(text):
+    """Mask secret-looking substrings in free text before it is stored
+    (review #24). Every write path — chat tools, dashboard, chat bar —
+    goes through the registry functions that call this."""
+    if not isinstance(text, str) or not text:
+        return text
+    try:
+        try:
+            from . import orchestration as o
+        except ImportError:
+            import orchestration as o
+        return o.redact_secrets(text)[0]
+    except Exception:
+        return text
+
+
 def create_task_run(
     goal: str,
     head_seat: str,
@@ -379,6 +411,7 @@ def create_task_run(
     db_path: Optional[str] = None
 ) -> str:
     """Create a new orchestration run. Returns run_id."""
+    goal = _redact(goal)
     run_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
     with _connect(db_path) as conn:
@@ -463,6 +496,7 @@ def create_task(
             ).fetchone()
             if row:
                 return row["id"]
+    title, description = _redact(title), _redact(description)
     task_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
     action_tool, action_hash = _action_pair(tool_name, arguments)
@@ -497,7 +531,7 @@ def _log_history(
     conn.execute(
         """INSERT INTO task_history (task_id, from_status, to_status, actor, note, at)
            VALUES (?, ?, ?, ?, ?, ?)""",
-        (task_id, from_status, to_status, actor, note, datetime.now(timezone.utc).isoformat())
+        (task_id, from_status, to_status, actor, _redact(note), datetime.now(timezone.utc).isoformat())
     )
 
 
@@ -1253,25 +1287,6 @@ def canonical_args_hash(arguments: Any) -> Optional[str]:
 _PREVIEW_STR = 400        # longest string shown whole; longer ones show head + tail
 _PREVIEW_TOTAL = 6000     # whole preview budget
 _PREVIEW_DEPTH = 12
-# Preview masking is deliberately wider than the credential scan: a false
-# positive only hides a few characters from the owner, a miss stores a
-# secret in plain text. Applied to substrings, so "echo <key>" still reads
-# as "echo [redacted]".
-_PREVIEW_EXTRA_MASKS = [
-    re.compile(r"\b[sprk]k_(?:live|test)_\S+"),
-    re.compile(r"(?i)\b[\w\-]*(?:secret|token|apikey|api_key|passwd|password|credential)[\w\-]*\s*[:=]\s*[\"']?[^\s\"',;]+"),
-    re.compile(r"[A-Za-z0-9+/_\-]{48,}={0,2}"),
-]
-
-
-def _mask_secrets(text: str, patterns) -> tuple:
-    hit = False
-    for pat in patterns:
-        text, n = pat.subn("[redacted]", text)
-        hit = hit or n > 0
-    return text, hit
-
-
 def action_preview(tool_name: Optional[str], arguments: Any) -> Optional[str]:
     """Redacted canonical rendering of an exact action, for the owner.
 
@@ -1288,12 +1303,10 @@ def action_preview(tool_name: Optional[str], arguments: Any) -> Optional[str]:
             from . import orchestration as o
         except ImportError:
             import orchestration as o
-        is_secret_value, is_secret_key, norm = o._value_is_secret, o._is_secret_key, o._norm
-        patterns = list(o._SECRET_VALUE_PATTERNS) + _PREVIEW_EXTRA_MASKS
+        is_secret_value, is_secret_key, redact = o._value_is_secret, o._is_secret_key, o.redact_secrets
     except Exception:
         is_secret_value = is_secret_key = lambda _x: False
-        norm = str
-        patterns = list(_PREVIEW_EXTRA_MASKS)
+        redact = lambda t: ("[redacted]", True)   # fail closed: hide, never store raw
     hidden = [False]
 
     def walk(v, depth):
@@ -1312,7 +1325,7 @@ def action_preview(tool_name: Optional[str], arguments: Any) -> Optional[str]:
         if isinstance(v, (list, tuple)):
             return [walk(x, depth + 1) for x in v]
         if isinstance(v, str):
-            v, _hit = _mask_secrets(norm(v), patterns)
+            v, _hit = redact(v)
             if len(v) > _PREVIEW_STR:
                 hidden[0] = True
                 half = _PREVIEW_STR // 2
@@ -1746,5 +1759,5 @@ def verify_task(task_id: str, actor: str, note: Optional[str] = None,
         text = "evidence: " + evidence + ((" — " + note.strip()[:500]) if note and note.strip() else "")
         conn.execute(
             "INSERT INTO task_history (task_id, from_status, to_status, actor, note, at) VALUES (?,?,?,?,?,?)",
-            (task_id, "completed", "verified", str(actor)[:80], text, now))
+            (task_id, "completed", "verified", str(actor)[:80], _redact(text), now))
         return {"ok": True, "reason": "verified", "evidence": evidence}

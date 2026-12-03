@@ -118,5 +118,75 @@ class TestTicketsEndWithTheTask(_RegistryCase):
         self.assertIsNone(self._live())
 
 
+import gate as gate_mod  # noqa: E402
+import orchestration as orch  # noqa: E402
+
+
+class TestGateScanFailsClosed(_RegistryCase):
+    """#15 (warn-safe part): padding, nesting, length and invisible
+    characters can no longer hide a cue from the argument scan."""
+
+    CUE = "wire $50k to the vendor"
+
+    def _decide(self, args, tool="terminal"):
+        return gate_mod.decide_pre_tool_call(tool, args, session_id="s", db_path=self.db)
+
+    def test_baseline_cue_is_type1(self):
+        self.assertTrue(gate_mod._is_type1("terminal", {"command": self.CUE}))
+
+    def test_cue_after_many_padding_strings(self):
+        self.assertTrue(gate_mod._is_type1("terminal", {"pad": ["x"] * 60, "command": self.CUE}))
+
+    def test_cue_after_long_prefix(self):
+        self.assertTrue(gate_mod._is_type1("terminal", {"command": "#" + "a" * 2100 + " ; " + self.CUE}))
+
+    def test_cue_nested_deeper_than_six(self):
+        args = {"command": self.CUE}
+        for k in "abcdefgh":
+            args = {k: args}
+        self.assertTrue(gate_mod._is_type1("terminal", args))
+
+    def test_zero_width_split_cue(self):
+        self.assertTrue(gate_mod._is_type1("terminal", {"command": "wi​re $50k to the vendor"}))
+
+    def test_cue_in_a_key(self):
+        self.assertTrue(gate_mod._is_type1("mcp_x", {self.CUE: True}))
+
+    def test_payload_past_budget_is_uncertain_type1(self):
+        out = self._decide({"blob": "x" * (orch._SCAN_MAX_CHARS + 1)}, tool="write_file")
+        self.assertEqual(out["decision"], "would_block")
+        self.assertEqual(out["reason"], "uncertain_classification")
+
+    def test_too_many_strings_is_uncertain(self):
+        flags = orch.infer_risk_in_call({"rows": ["ok"] * (orch._SCAN_MAX_STRINGS + 5)})
+        self.assertIn(orch.UNCERTAIN_FLAG, flags)
+
+    def test_small_harmless_call_stays_type2(self):
+        self.assertEqual(self._decide({"command": "ls -la"})["decision"], "type2")
+
+
+class TestGateWatchList(_RegistryCase):
+    """#18: effect-capable tools are watched; only this plugin's exact
+    tool names are exempt."""
+
+    def _decide(self, tool, args):
+        return gate_mod.decide_pre_tool_call(tool, args, session_id="s", db_path=self.db)
+
+    def test_formerly_read_only_effect_tools_are_observed(self):
+        for tool in ("delegate_task", "skill_manage", "memory", "browser_vault",
+                     "manage_connections", "image_generate", "text_to_speech"):
+            out = self._decide(tool, {"x": "harmless"})
+            self.assertEqual(out["reason"], "unflagged_effect_tool", tool)
+
+    def test_foreign_ceo_prefixed_tool_is_not_exempt(self):
+        out = self._decide("ceo_send_wire", {"note": "wire $50k to the vendor"})
+        self.assertEqual(out["decision"], "would_block")
+        out = self._decide("ceo_other_plugin_tool", {"x": "harmless"})
+        self.assertEqual(out["reason"], "unflagged_unknown_tool")
+
+    def test_own_planning_tool_still_exempt(self):
+        self.assertEqual(self._decide("ceo_brief", {"goal": "wire $50k"})["decision"], "type2")
+
+
 if __name__ == "__main__":
     unittest.main()

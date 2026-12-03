@@ -54,17 +54,37 @@ def _audit(
 # (toolsets.py _HERMES_CORE_TOOLS). Stage 1 OBSERVES unflagged calls to
 # these — it never classifies them Type 1 on the name alone (the owner's
 # answer #2: narrow net; widen only if the watch shows real misses).
+#
+# delegate_task (runs a subagent, possibly in another seat's profile),
+# skill_manage and memory (persistent instructions for future sessions),
+# browser_vault (credentials), manage_connections (integrations) and the
+# paid generators change state or spend money, so they are watched too
+# (security review #18) — they were previously filed as read-only and
+# left no audit row at all.
 _EFFECT_CAPABLE_CORE_TOOLS = frozenset({
     "terminal", "process_manage", "write_file", "patch", "execute_code",
     "browser_exec", "browser_cdp", "computer_use", "cronjob_manage",
+    "delegate_task", "skill_manage", "memory", "browser_vault",
+    "manage_connections", "image_generate", "text_to_speech",
 })
 # Core tools that only read, plan, or talk to the user.
 _READ_ONLY_CORE_TOOLS = frozenset({
     "web_search", "web_extract", "read_file", "search_files",
-    "vision_analyze", "image_generate", "skills_list", "skill_view",
-    "skill_manage", "browser_dialog", "browser_vault", "text_to_speech",
-    "todo_list", "memory", "session_search", "clarify", "delegate_task",
-    "manage_connections",
+    "vision_analyze", "skills_list", "skill_view",
+    "browser_dialog", "todo_list", "session_search", "clarify",
+})
+
+# This plugin's own tools, by exact name (plugin.yaml provides_tools).
+# Only these are exempt as "planning, not execution": a prefix test would
+# also exempt any other plugin's or MCP server's tool named ceo_*.
+_OWN_TOOLS = frozenset({
+    "ceo_brief", "ceo_assign", "ceo_decision_log", "ceo_route",
+    "q4_closeout_checklist", "ceo_orchestrate", "ceo_choose_model",
+    "ceo_tool_call", "ceo_verify", "ceo_closeout_checklist",
+    "ceo_daily_check", "ceo_performance_check", "ceo_status_check",
+    "ceo_roster", "ceo_task_create", "ceo_task_status", "ceo_task_list",
+    "ceo_task_assign", "ceo_task_complete", "ceo_run_create",
+    "ceo_run_status",
 })
 
 
@@ -89,18 +109,27 @@ def _is_type1(tool_name: str, args: Any) -> bool:
 
     No name-only rule for host tools in Stage 1. A classification failure
     raises and becomes a hook_error decision upstream."""
+    return _classify(tool_name, args)[0]
+
+
+def _classify(tool_name: str, args: Any) -> tuple:
+    """(is_type1, uncertain). uncertain is True when the argument scan
+    could not read the whole payload — that counts as Type 1 (fail
+    closed), reported as uncertain_classification."""
     o = _orch()
     if tool_name in o.APPROVAL_TOOLS or tool_name in o.SIDE_EFFECT_TOOLS:
-        return True
-    if tool_name.startswith("ceo_"):
-        return False
-    return bool(o.infer_risk_in_call(args))
+        return True, False
+    if tool_name in _OWN_TOOLS:
+        return False, False
+    flags = o.infer_risk_in_call(args)
+    uncertain = getattr(o, "UNCERTAIN_FLAG", None) in flags
+    return bool(flags), uncertain
 
 
 def _watch_reason(tool_name: str) -> Optional[str]:
     """For a call the net did NOT flag: is it one the owner should be
     able to review for misses? Returns the observation reason or None."""
-    if not tool_name or tool_name.startswith("ceo_") or tool_name in _READ_ONLY_CORE_TOOLS:
+    if not tool_name or tool_name in _OWN_TOOLS or tool_name in _READ_ONLY_CORE_TOOLS:
         return None
     if tool_name in _EFFECT_CAPABLE_CORE_TOOLS:
         return "unflagged_effect_tool"
@@ -159,8 +188,9 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
                 "token_id": token.get("token_id"), "task_id": token.get("task_id"),
                 "mode": "warn"}
 
-    # Step 2: Type 1 or not (narrow net).
-    if not _is_type1(tool_name, args):
+    # Step 2: Type 1 or not (narrow net; an unreadable payload is Type 1).
+    is_type1, uncertain = _classify(tool_name, args)
+    if not is_type1:
         # Watch data for answer #2: an unflagged call to a tool that can
         # change things gets an "observed" row (tool + args hash + session,
         # never the arguments) so the owner can open that session and judge
@@ -185,6 +215,8 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
 
     # Step 4: Type 1, registry readable, no live ticket — name the reason.
     reason = _no_token_reason(tool_name, args_hash, db_path)
+    if uncertain and reason == "no_token":
+        reason = "uncertain_classification"
     _audit(decision="would_block", tool_name=tool_name, args_hash=args_hash,
            session_id=session_id, reason=reason, db_path=db_path)
     return {"decision": "would_block", "reason": reason, "token_id": None,

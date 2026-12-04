@@ -22,7 +22,7 @@ DB_NAME = "ceo_pack_tasks.db"
 # Registry schema version. v2 adds the Type 1 gate tables (approval_tokens,
 # gate_audit, tool_intents) and the action_tool / action_args_hash columns
 # on tasks. Migrations are additive only; see _migrate().
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 PRAGMA journal_mode = WAL;
@@ -113,7 +113,9 @@ CREATE TABLE IF NOT EXISTS approval_tokens (
     expires_at TEXT NOT NULL,            -- ISO datetime; token dead after this
     used_at TEXT,                        -- ISO datetime of the single use, NULL until used
     status TEXT NOT NULL DEFAULT 'live', -- live | used | expired | revoked
-    minted_via TEXT NOT NULL             -- "slash", "dashboard" (or "chat" on old rows)
+    minted_via TEXT NOT NULL,            -- "slash", "dashboard" (or "chat" on old rows)
+    bound_session TEXT,                  -- v4: host session of the first matched use
+    first_matched_at TEXT                -- v4: ISO datetime of the first matched use
 );
 
 CREATE INDEX IF NOT EXISTS idx_tokens_tool_hash ON approval_tokens(tool_name, args_hash);
@@ -422,6 +424,17 @@ def _migrate(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE gate_audit ADD COLUMN args_preview TEXT")
         conn.execute("DELETE FROM schema_version")
         conn.execute("INSERT INTO schema_version (version) VALUES (3)")
+        version = 3
+    if version < 4:
+        # v4 (security review #19): tickets bind to the session of their
+        # first matched use; consume_token is the Stage 2 single-use step.
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(approval_tokens)").fetchall()}
+        if "bound_session" not in cols:
+            conn.execute("ALTER TABLE approval_tokens ADD COLUMN bound_session TEXT")
+        if "first_matched_at" not in cols:
+            conn.execute("ALTER TABLE approval_tokens ADD COLUMN first_matched_at TEXT")
+        conn.execute("DELETE FROM schema_version")
+        conn.execute("INSERT INTO schema_version (version) VALUES (4)")
 
 
 def _ensure_unique_keys(conn: sqlite3.Connection) -> None:
@@ -1862,3 +1875,56 @@ def verify_task(task_id: str, actor: str, note: Optional[str] = None,
             "INSERT INTO task_history (task_id, from_status, to_status, actor, note, at) VALUES (?,?,?,?,?,?)",
             (task_id, "completed", "verified", str(actor)[:80], _redact(text), now))
         return {"ok": True, "reason": "verified", "evidence": evidence}
+
+
+# ---------- Ticket use: session binding and single use (review #19) ----------
+
+_NO_SESSION = ""
+
+
+def note_token_match(token_id: str, session_id: Optional[str], db_path: Optional[str] = None) -> str:
+    """Record that a live ticket matched a call, atomically. Returns:
+
+    - ``first``: first matched use; the ticket is now bound to this session;
+    - ``repeat``: matched again in the same session — single use means
+      Stage 2 would have spent it on the first match;
+    - ``other_session``: matched from a different session than the one it
+      is bound to;
+    - ``gone``: the ticket is no longer live.
+
+    Stage 1 never blocks; the gate reports the last three as would_block.
+    A host that passes no session id is one "no session" session."""
+    sess = str(session_id)[:200] if session_id else _NO_SESSION
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect(db_path, immediate=True) as conn:
+        row = conn.execute(
+            "SELECT status, used_at, bound_session, first_matched_at FROM approval_tokens WHERE token_id = ?",
+            (token_id,)).fetchone()
+        if not row or row["status"] != "live" or row["used_at"]:
+            return "gone"
+        if row["first_matched_at"] is None:
+            cur = conn.execute(
+                "UPDATE approval_tokens SET bound_session = ?, first_matched_at = ? "
+                "WHERE token_id = ? AND first_matched_at IS NULL", (sess, now, token_id))
+            return "first" if cur.rowcount == 1 else "repeat"
+        return "repeat" if (row["bound_session"] or _NO_SESSION) == sess else "other_session"
+
+
+def consume_token(token_id: str, session_id: Optional[str] = None, db_path: Optional[str] = None) -> bool:
+    """Stage 2 single-use step: spend a live, unexpired ticket exactly once.
+
+    One compare-and-set UPDATE in an IMMEDIATE transaction; True only for
+    the caller whose UPDATE changed the row. A ticket bound to a session
+    can only be spent from that session. Not called in Stage 1 (warn mode)."""
+    sess = str(session_id)[:200] if session_id else _NO_SESSION
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect(db_path, immediate=True) as conn:
+        cur = conn.execute(
+            """UPDATE approval_tokens SET used_at = ?, status = 'used',
+                   bound_session = COALESCE(bound_session, ?), first_matched_at = COALESCE(first_matched_at, ?)
+               WHERE token_id = ? AND status = 'live' AND used_at IS NULL AND expires_at > ?
+                 AND (bound_session IS NULL OR bound_session = ?)
+                 AND task_id IN (SELECT id FROM tasks WHERE status IN (%s))"""
+            % ",".join("?" * len(_TICKET_USABLE_STATUSES)),
+            (now, sess, now, token_id, now, sess, *_TICKET_USABLE_STATUSES))
+        return cur.rowcount == 1

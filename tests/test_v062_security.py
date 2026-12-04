@@ -794,5 +794,75 @@ class TestDelegationAndInstall(_RegistryCase):
             self.assertIn("allow_gateway_injection true", out[shell + "_replies"])
 
 
+class TestTicketsSingleUseAndSessionBound(_RegistryCase):
+    """#19 (rest): session binding at first use, single use, and the
+    Stage 2 consume primitive (atomic under concurrency)."""
+
+    ARGS = {"command": "deploy build-7"}
+
+    def _ticket(self):
+        t = self._task("Deploy", approval_required=True, tool_name="terminal", arguments=self.ARGS)
+        self.assertTrue(tasks_mod.approve_task(t, "owner", minted_via="slash"))
+        tok = tasks_mod.get_live_token(t, "terminal", tasks_mod.canonical_args_hash(self.ARGS))
+        return t, tok["token_id"]
+
+    def _decide(self, session):
+        return gate_mod.decide_pre_tool_call("terminal", self.ARGS, session_id=session, db_path=self.db)
+
+    def test_first_use_binds_session_other_session_and_reuse_would_block(self):
+        self._ticket()
+        self.assertEqual(self._decide("sess-A")["decision"], "would_allow")
+        other = self._decide("sess-B")
+        self.assertEqual((other["decision"], other["reason"]), ("would_block", "token_session_mismatch"))
+        again = self._decide("sess-A")
+        self.assertEqual((again["decision"], again["reason"]), ("would_block", "token_used"))
+
+    def test_concurrent_first_matches_bind_once(self):
+        _t, tok = self._ticket()
+        out = self._race(lambda s: tasks_mod.note_token_match(tok, s), ("sess-A",), ("sess-B",))
+        self.assertEqual(sorted(out), ["first", "other_session"])
+
+    def test_consume_is_single_use_under_concurrency(self):
+        for _ in range(20):
+            _t, tok = self._ticket()
+            out = self._race(lambda: tasks_mod.consume_token(tok, "sess-A"), (), ())
+            self.assertEqual(sorted(out), [False, True])
+            self.assertIsNone(tasks_mod.find_live_token("terminal", tasks_mod.canonical_args_hash(self.ARGS)))
+            self.ARGS = {"command": "deploy build-%d" % (_ + 100)}
+
+    def test_consume_refuses_wrong_session_dead_task_and_expired(self):
+        t, tok = self._ticket()
+        tasks_mod.note_token_match(tok, "sess-A")
+        self.assertFalse(tasks_mod.consume_token(tok, "sess-B"))
+        self.ARGS = {"command": "deploy build-8"}
+        t2, tok2 = self._ticket()
+        tasks_mod.move_to_assigned(t2)
+        tasks_mod.update_task_status(t2, "running", actor="t")
+        tasks_mod.update_task_status(t2, "failed", actor="t")
+        self.assertFalse(tasks_mod.consume_token(tok2, "sess-A"))
+        self.ARGS = {"command": "deploy build-9"}
+        _t3, tok3 = self._ticket()
+        import sqlite3
+        c = sqlite3.connect(self.db)
+        c.execute("UPDATE approval_tokens SET expires_at = '2000-01-01T00:00:00+00:00' WHERE token_id = ?", (tok3,))
+        c.commit(); c.close()
+        self.assertFalse(tasks_mod.consume_token(tok3, "sess-A"))
+
+    def test_v3_registry_migrates_to_v4(self):
+        import sqlite3
+        c = sqlite3.connect(self.db)
+        # Rebuild the v3 table shape (older SQLite can't DROP COLUMN here).
+        keep = ("token_id, task_id, tool_name, args_hash, approved_by, approved_at, "
+                "expires_at, used_at, status, minted_via")
+        c.execute("CREATE TABLE tok_v3 AS SELECT %s FROM approval_tokens" % keep)
+        c.execute("DROP TABLE approval_tokens")
+        c.execute("ALTER TABLE tok_v3 RENAME TO approval_tokens")
+        c.execute("UPDATE schema_version SET version = 3")
+        c.commit(); c.close()
+        tasks_mod.init_db()
+        self._ticket()
+        self.assertEqual(self._decide("s")["decision"], "would_allow")
+
+
 if __name__ == "__main__":
     unittest.main()

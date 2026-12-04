@@ -226,6 +226,20 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
         except Exception:
             registry_error = True
     if token is not None:
+        # Review #19: single use, bound to the session of the first match.
+        # Stage 1 records the binding and reports what Stage 2 would do.
+        try:
+            use = _tasks.note_token_match(token.get("token_id"), session_id, db_path=db_path)
+        except Exception:
+            use = "first"   # cannot record the use: report the match as before
+        if use in ("repeat", "other_session"):
+            reason = "token_used" if use == "repeat" else "token_session_mismatch"
+            _audit(decision="would_block", tool_name=tool_name, args_hash=args_hash,
+                   task_id=token.get("task_id"), token_id=token.get("token_id"),
+                   approved_by=token.get("approved_by"), session_id=session_id,
+                   reason=reason, db_path=db_path)
+            return {"decision": "would_block", "reason": reason, "token_id": token.get("token_id"),
+                    "task_id": token.get("task_id"), "mode": "warn"}
         _audit(decision="would_allow", tool_name=tool_name, args_hash=args_hash,
                task_id=token.get("task_id"), token_id=token.get("token_id"),
                approved_by=token.get("approved_by"), session_id=session_id,

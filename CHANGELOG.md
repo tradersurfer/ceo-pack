@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.2: Security hardening
+
+Fixes from an adversarial security review of 0.6.1. Technical details are in GitHub security advisories.
+
+- **Approvals.** The owner approves a redacted rendering of the exact action, confirmed with a short code, instead of a model-written title. A recorded action can't be swapped at approval. Approval tickets end with their task, are single use, bind to the first session that uses them, and are signed with an owner key (`ticket.key`, or `CEO_PACK_TICKET_KEY_FILE`).
+- **Gate (still warn-only).** The scan fails closed, more effect-capable tools are watched, only CEO Pack's own tools are exempt, and the org on/off switch no longer turns observation off; every flip is audited. New opt-in `gate_policy: strict` (default-deny, with `gate_allow_tools`). When blocking arrives (Stage 2), it will block only under `strict`.
+- **Verification.** "Verified" needs a host-observed result of the task's recorded action, and only the owner moves a task from completed to verified (`/task-verify`, dashboard). `ceo_verify` verdicts are labelled self-reported.
+- **Seats mode.** Each seat profile's task tools, ticket matching, evidence and delegation cover only its own seat's tasks; the head seat's profile and the owner surfaces see everything. Profile delegation needs a task the seat owns.
+- **Data.** Wider credential scan; titles, descriptions, goals and notes are stored redacted; registry files are owner-only (0600).
+- **Robustness.** Atomic task and chat creation, unique task keys, locked atomic writes to state files, atomic lifecycle transitions.
+- **Installs.** Seat install commands are pinned to a commit or release tag; letting `/ceo` commands reply in chat is a separate opt-in line.
+- Registry schema v5 (additive migrations from any older registry). Docs: `docs/SECURITY.md` rewritten for this plugin's real trust model and known limits; `PRIVACY.md` lists what is stored. Tests: `tests/test_v062_security.py`; suite 640.
+
 ## 0.6.1: Nous catalog review fixes, plus dashboard fixes from a live check
 
 Three changes asked for in the Nous catalog review of 0.6.0 (`a06dec64`). They replace the 0.6.0 behavior described further down.

@@ -1207,5 +1207,72 @@ class TestSeatIsolation(unittest.TestCase):
         self.assertEqual(tasks_mod.get_task(t)["status"], "verified")
 
 
+class TestAvatarsNeverFetchRemoteUrls(unittest.TestCase):
+    """#25 (rest): the dashboard only hands the browser an inline image as
+    a seat avatar, never a remote URL a viewer's browser would contact."""
+
+    PNG = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+           "YPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+
+    def setUp(self):
+        self.api = _load_dashboard()
+        self._saved = dict(orch.SEAT_DISPLAY)
+
+    def tearDown(self):
+        orch.SEAT_DISPLAY.clear()
+        orch.SEAT_DISPLAY.update(self._saved)
+
+    def _url(self, avatar):
+        return self.api._seat_node({"seat": "CFO", "display_name": "Sam", "avatar": avatar})["avatar_url"]
+
+    def test_only_inline_raster_images_reach_the_browser(self):
+        self.assertEqual(self._url(self.PNG), self.PNG)
+        for bad in ("https://tracker.example/pixel.png?viewer=1", "http://x/a.png", "//x/a.png",
+                    "/local/a.png", "poseidon.png", "javascript:alert(1)",
+                    "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=", "data:text/html;base64,PGI+",
+                    "data:image/png;base64,ab cd", "data:image/png,rawbytes", None, 42):
+            self.assertIsNone(self._url(bad), bad)
+
+    def test_inline_image_is_accepted_by_install_config_but_capped(self):
+        self.assertEqual(orch.set_seat_display("CFO", avatar=self.PNG), (True, None))
+        self.assertEqual(orch.get_seat_display("CFO")["avatar"], self.PNG)
+        huge = "data:image/png;base64," + "A" * (orch._AVATAR_DATA_MAX)
+        self.assertFalse(orch.set_seat_display("CFO", avatar=huge)[0])
+        self.assertIsNone(self._url(huge))
+
+
+class TestChatSessionsStayWithTheirSeat(_RegistryCase):
+    """#32 (rest): a chat session belongs to the seat it opened with, and
+    the chat route only accepts well-formed session ids."""
+
+    def setUp(self):
+        super().setUp()
+        self.api = _load_dashboard()
+        self.api._DB_READY = False
+
+    def _turn(self, seat, sid, text="hello", phase="submit"):
+        return self.api.chat_turn_route({"seat": seat, "session_id": sid, "text": text, "phase": phase})
+
+    def test_turn_for_another_seat_never_attaches(self):
+        first = self._turn("CFO", "sess-123")["task"]
+        self.assertEqual(first["seat"], "CFO")
+        with self.assertRaises(self.api.HTTPException) as cm:
+            self._turn("CTO", "sess-123", "now as CTO")
+        self.assertEqual(cm.exception.status_code, 409)
+        with self.assertRaises(tasks_mod.ChatSeatMismatch):
+            tasks_mod.record_chat_turn("CTO", "sess-123", "x")
+        hist = tasks_mod.get_task_history(first["id"])
+        self.assertFalse(any("now as CTO" in (h.get("note") or "") for h in hist))
+        self.assertEqual(self._turn("CFO", "sess-123", "again")["task"]["id"], first["id"])
+
+    def test_malformed_session_ids_are_refused(self):
+        for bad in ("", " ", "../../etc", "a b", "x" * 200, "sess\n2", "-lead", "s;drop"):
+            with self.assertRaises(self.api.HTTPException, msg=repr(bad)) as cm:
+                self._turn("CFO", bad)
+            self.assertEqual(cm.exception.status_code, 400)
+        for good in ("20261204_101010_ab12", "3f2c9a1e-7b4d-4c2a-9e0f-1a2b3c4d5e6f", "sess:1.2@host"):
+            self.assertEqual(self._turn("CFO", good)["task"]["seat"], "CFO")
+
+
 if __name__ == "__main__":
     unittest.main()

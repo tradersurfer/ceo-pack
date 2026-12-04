@@ -103,7 +103,10 @@ reply finished). The first `submit` for a session opens a task for the seat
 (own run, assigned, then running, `task_key` = `chat:<session_id>`); later
 turns are history events on it, which is what the Live dot reads. Returns
 `{status, task}` (`task` is null for a `done` with no opening message).
-400 on an unknown seat, bad phase, or empty submit text. The chat itself
+400 on an unknown seat, bad phase, empty submit text, or a `session_id`
+that is not 1–128 characters of letters, digits and `._:@-` (starting with
+a letter or digit). 409 when the session already belongs to another seat:
+a chat session stays with the seat it opened with. The chat itself
 still uses the host endpoints below; this route only mirrors turns.
 
 `POST /tasks` — `run_id` is optional since v0.6.0; with none, a run is
@@ -167,7 +170,9 @@ chat client.
 
 Seat node fields: `kind` (`"seat"`), `seat` (canonical), `display_name`,
 `display` (`"Alias (Canonical)"` or canonical), `avatar_url` (the
-configured avatar **only** when it is an `https://` URL, else `null`),
+configured avatar **only** when it is an inline
+`data:image/(png|jpeg|gif|webp);base64,…` image of at most 64 KB, else
+`null`; remote URLs are never passed to the browser),
 `initials` (derived from the display name), `soul` (owner-typed text or
 `null`), `profile` (bound Hermes profile or `null`), `bound`, `binding`
 (`"full"` / `"name-only"` / `"reference"`), `capabilities`,
@@ -267,7 +272,9 @@ no ticket was consumed.
   registers (install/enable/reload). A config change applies to the
   dashboard on the next plugin load, not instantly.
 - **Profile avatars:** the dashboard shows a seat's configured avatar
-  only when it is an `https://` URL; otherwise initials. Hermes profile
+  only when it is an inline `data:image/…;base64` image (so viewing the
+  dashboard never makes the browser contact another host); otherwise
+  initials. Hermes profile
   assets (`profile_dir/assets/avatar.png`) are host-internal and not
   reachable from the plugin API — resolving them is a host question, not
   something to fake.

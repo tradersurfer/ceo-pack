@@ -625,6 +625,42 @@ def ceo_verify(args, **kwargs):
         return json.dumps(verdict)
     except Exception as exc:
         return _err(f"Verification unavailable: {exc}")
+def _optional_str_fields(args, names):
+    """Error JSON when any named field is present but not text, else None.
+    Non-text values used to reach SQLite and raise a binding error."""
+    for name in names:
+        value = args.get(name)
+        if value is not None and not isinstance(value, str):
+            return _err(f"{name} must be text, got {type(value).__name__}.")
+    return None
+
+
+def _action_needs_approval(tool_name, arguments):
+    """True when the exact action a task records is Type 1 by itself: risk
+    cues anywhere in its arguments, or a tool that can change something
+    (effect-capable core tool, or any connector / unknown tool). The title
+    the model writes cannot lower this (security review #17)."""
+    if not isinstance(tool_name, str) or not tool_name.strip() or not isinstance(arguments, dict):
+        return False
+    try:
+        try:
+            from . import gate
+        except ImportError:
+            import gate
+        name = tool_name.strip()
+        return bool(gate._is_type1(name, arguments) or gate._watch_reason(name))
+    except Exception:
+        return True   # cannot classify the action: fail closed
+
+
+def _agent_actor(claimed=None):
+    """History actor for a model-driven tool call. The owner prefix is
+    reserved for the slash command and the dashboard; a name the model
+    supplies is recorded as a claim, never as the actor (review #23)."""
+    claimed = (claimed or "").strip()
+    return "agent (for %s)" % claimed[:60] if claimed else "agent"
+
+
 def ceo_task_create(args, **kwargs):
     """Create a persistent task with full lifecycle tracking."""
     args, bad = _prep(args)
@@ -634,7 +670,17 @@ def ceo_task_create(args, **kwargs):
         from . import tasks
     except ImportError:
         import tasks
-    
+    bad = _optional_str_fields(args, ("task_key", "owner", "model_route", "parent_task_id", "description"))
+    if bad:
+        return bad
+    if args.get("metadata") is not None and not isinstance(args.get("metadata"), dict):
+        return _err("metadata must be an object.")
+    if args.get("risk_flags") is not None and not isinstance(args.get("risk_flags"), list):
+        return _err("risk_flags must be a list.")
+    task_key = args.get("task_key")
+    if isinstance(task_key, str) and task_key.strip().lower().startswith("chat:"):
+        return _err("task_key prefix 'chat:' is reserved for chat-bar sessions.")
+
     # run_id is optional (v0.6.0): with none, the task opens its own run
     # (goal = title), the same as the dashboard. A run only groups tasks.
     run_id = args.get("run_id")
@@ -681,29 +727,34 @@ def ceo_task_create(args, **kwargs):
     arguments = args.get("arguments")
     if arguments is not None and not isinstance(arguments, dict):
         return _err("arguments must be an object.")
-    
-    if run_id is None:
-        run_id = tasks.create_task_run(title, canonical_seat)
-    task_id = tasks.create_task(
-        run_id=run_id,
-        seat=canonical_seat,
-        title=title,
-        description=description,
-        task_key=task_key,
-        due_date=due_date,
-        owner=owner,
-        model_route=model_route,
-        approval_required=approval_required,
-        risk_flags=risk_flags,
-        parent_task_id=parent_task_id,
-        metadata=metadata,
-        tool_name=tool_name,
-        arguments=arguments,
-    )
-    
-    # Stage 1 gate: the stored row is the truth about whether the exact
-    # action was recorded (invalid tool_name / arguments are ignored).
-    stored = tasks.get_task(task_id)
+    # The recorded action itself can force the Type 1 gate on.
+    if _action_needs_approval(tool_name, arguments):
+        approval_required = True
+
+    try:
+        if run_id is None:
+            run_id = tasks.create_task_run(title, canonical_seat)
+        task_id = tasks.create_task(
+            run_id=run_id,
+            seat=canonical_seat,
+            title=title,
+            description=description,
+            task_key=task_key,
+            due_date=due_date,
+            owner=owner,
+            model_route=model_route,
+            approval_required=approval_required,
+            risk_flags=risk_flags,
+            parent_task_id=parent_task_id,
+            metadata=metadata,
+            tool_name=tool_name,
+            arguments=arguments,
+        )
+        # Stage 1 gate: the stored row is the truth about whether the exact
+        # action was recorded (invalid tool_name / arguments are ignored).
+        stored = tasks.get_task(task_id)
+    except Exception as exc:
+        return _err(f"Task registry unavailable ({type(exc).__name__}). Nothing was created.")
     action_tool = (stored or {}).get("action_tool")
     note = "Task created with status 'proposed'. Type 1 tasks wait for the owner to approve them (dashboard or /task-approve); the model cannot approve."
     if action_tool:
@@ -786,6 +837,8 @@ def ceo_task_list(args, **kwargs):
         task_list = tasks.get_tasks_by_run(run_id)
     elif seat:
         task_list = tasks.get_tasks_by_seat(seat, status)
+    elif status:
+        task_list = tasks.list_tasks(limit=limit, status=status)
     else:
         # No filter - get all would be too much, require a filter
         return _err("Provide at least one filter: run_id, seat, or status")
@@ -849,14 +902,15 @@ def ceo_task_complete(args, **kwargs):
             return _err(f"Task is already '{status}'. A {status} task cannot be completed again.")
         return _err(f"Task is '{status}', not 'running'. Only a running task can be marked complete.")
 
-    ok = tasks.complete_task(task_id, actor=completed_by or "owner", note="Marked complete from chat")
+    ok = tasks.complete_task(task_id, actor=_agent_actor(completed_by), note="Marked complete from chat")
     if not ok:
         return _err("Failed to complete task (it may have moved already)")
 
     return _ok({
         "task_id": task_id,
         "task_status": "completed",
-        "completed_by": completed_by or "owner",
+        "completed_by": completed_by or None,
+        "recorded_actor": _agent_actor(completed_by),
         "note": "Task completed — completed, not verified. Verification is a separate step (completed -> verified).",
     }, ignored=_ignored("ceo_task_complete", args))
 
@@ -883,9 +937,15 @@ def ceo_task_assign(args, **kwargs):
     owner, e = _text(args, "owner")
     if e:
         return _err("Need owner")
+    bad = _optional_str_fields(args, ("model_route",))
+    if bad:
+        return bad
     model_route = args.get("model_route")
 
-    outcome, task = tasks.try_assign_task(task_id, owner, model_route, actor=owner)
+    try:
+        outcome, task = tasks.try_assign_task(task_id, owner, model_route, actor=_agent_actor(owner))
+    except Exception as exc:
+        return _err(f"Task registry unavailable ({type(exc).__name__}). Nothing was assigned.")
     if outcome == "not_found":
         return _err(f"Task {task_id} not found")
     if outcome == "refused":

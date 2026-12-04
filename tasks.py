@@ -271,7 +271,16 @@ def _resolve_db_path(custom_path: Optional[str] = None) -> Path:
 
 
 @contextmanager
-def _connect(db_path: Optional[str] = None):
+def _connect(db_path: Optional[str] = None, immediate: bool = False):
+    """Open the registry. ``immediate=True`` starts the transaction with
+    BEGIN IMMEDIATE *before* the caller's first read.
+
+    Python's sqlite3 only issues BEGIN before the first DML statement, so a
+    SELECT-then-UPDATE without ``immediate`` reads outside the write
+    transaction: two processes (agent + dashboard, or two seat profiles)
+    can both read the old state and both write. Every read-decide-write
+    path (lifecycle transitions, assign, approve) must use immediate=True.
+    """
     path = _resolve_db_path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # WAL + a real busy timeout: the agent process and the dashboard
@@ -284,6 +293,8 @@ def _connect(db_path: Optional[str] = None):
     try:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA journal_mode=WAL")
+        if immediate:
+            conn.execute("BEGIN IMMEDIATE")
         yield conn
         conn.commit()
     except Exception:
@@ -548,6 +559,11 @@ _LEGAL_TRANSITIONS = {
     ("failed", "running"),
 }
 
+# Statuses in which a task's approval tickets stop authorizing anything.
+_TICKET_ENDING_STATUSES = frozenset({"rejected", "failed", "completed", "verified"})
+# Statuses in which a live ticket may authorize its exact action.
+_TICKET_USABLE_STATUSES = ("approved", "assigned", "running")
+
 
 def update_task_status(
     task_id: str,
@@ -568,8 +584,8 @@ def update_task_status(
         raise ValueError(f"Invalid status: {new_status}. Valid: {valid_statuses}")
 
     now = datetime.now(timezone.utc).isoformat()
-    with _connect(db_path) as conn:
-        # Get current status for history
+    with _connect(db_path, immediate=True) as conn:
+        # Get current status for history (inside the write transaction)
         row = conn.execute("SELECT status FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if not row:
             return False
@@ -596,16 +612,21 @@ def update_task_status(
             updates.append("error_json = ?")
             params.append(json.dumps(error))
 
-        params.append(task_id)
-        conn.execute(f"UPDATE tasks SET {', '.join(updates)} WHERE id = ?", params)
-        changed = conn.total_changes > 0
+        # Compare-and-set: only move the row if it is still in the state we
+        # read. Belt and braces with BEGIN IMMEDIATE above.
+        params.extend([task_id, old_status])
+        cur = conn.execute(
+            f"UPDATE tasks SET {', '.join(updates)} WHERE id = ? AND status = ?", params)
+        changed = cur.rowcount == 1
         if changed:
             _log_history(conn, task_id, old_status, new_status, actor, note)
-            if new_status == "rejected":
-                # Rejecting revokes the task's live tickets: a rejected
-                # action must never be executable on a stale approval.
+            if new_status in _TICKET_ENDING_STATUSES:
+                # A task that is rejected, failed, completed or verified
+                # must never be executable on a stale approval: revoke its
+                # live tickets in the same transaction. A retry after
+                # failure needs a fresh owner approval.
                 _revoke_tokens_for_task_conn(conn, task_id, actor)
-    return True
+    return changed
 
 
 def assign_task(task_id: str, owner: str, model_route: Optional[str] = None, db_path: Optional[str] = None) -> bool:
@@ -631,20 +652,18 @@ def move_to_assigned(task_id: str, actor: str = "system", note: str = "", db_pat
     Returns True if the task moved to assigned.
     """
     now = datetime.now(timezone.utc).isoformat()
-    with _connect(db_path) as conn:
-        row = conn.execute("SELECT status FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    with _connect(db_path, immediate=True) as conn:
+        row = conn.execute("SELECT status, approval_required FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if not row or row["status"] not in ("proposed", "approved"):
             return False
         old_status = row["status"]
-        if old_status == "proposed":
-            gate = conn.execute("SELECT approval_required FROM tasks WHERE id = ?", (task_id,)).fetchone()
-            if gate and gate["approval_required"]:
-                return False   # Type 1: only the owner's approval opens this gate
-        conn.execute(
-            "UPDATE tasks SET status = 'assigned', updated_at = ? WHERE id = ?",
-            (now, task_id)
+        if old_status == "proposed" and row["approval_required"]:
+            return False   # Type 1: only the owner's approval opens this gate
+        cur = conn.execute(
+            "UPDATE tasks SET status = 'assigned', updated_at = ? WHERE id = ? AND status = ?",
+            (now, task_id, old_status)
         )
-        changed = conn.total_changes > 0
+        changed = cur.rowcount == 1
         if changed:
             _log_history(conn, task_id, old_status, "assigned", actor, note)
         return changed
@@ -662,7 +681,7 @@ def approve_task(task_id: str, approved_by: str, note: Optional[str] = None, too
     approving alone authorizes nothing. Minting is idempotent per
     (task, tool, args), in the same transaction as the approval."""
     now = datetime.now(timezone.utc).isoformat()
-    with _connect(db_path) as conn:
+    with _connect(db_path, immediate=True) as conn:
         row = conn.execute(
             "SELECT action_tool, action_args_hash FROM tasks WHERE id = ? AND status = 'proposed'",
             (task_id,),
@@ -673,11 +692,11 @@ def approve_task(task_id: str, approved_by: str, note: Optional[str] = None, too
         if action_tool is None and row["action_tool"] and row["action_args_hash"]:
             action_tool = row["action_tool"]
             action_hash = row["action_args_hash"]
-        conn.execute(
+        cur = conn.execute(
             "UPDATE tasks SET status = 'approved', approved_at = ?, approved_by = ?, updated_at = ?, action_tool = COALESCE(?, action_tool), action_args_hash = COALESCE(?, action_args_hash) WHERE id = ? AND status = 'proposed'",
             (now, approved_by, now, action_tool, action_hash, task_id)
         )
-        changed = conn.total_changes > 0
+        changed = cur.rowcount == 1
         if changed:
             _log_history(conn, task_id, "proposed", "approved", approved_by, note or "Type 1 approval granted")
             if action_tool and action_hash:
@@ -716,7 +735,9 @@ def try_assign_task(task_id: str, owner: str, model_route: Optional[str] = None,
     design): this stops duplicate work, it authorizes nothing.
     """
     now = datetime.now(timezone.utc).isoformat()
-    with _connect(db_path) as conn:
+    # BEGIN IMMEDIATE: the read below happens inside the write transaction,
+    # so two concurrent assigns cannot both see "proposed" and both write.
+    with _connect(db_path, immediate=True) as conn:
         row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if not row:
             return "not_found", None
@@ -730,10 +751,12 @@ def try_assign_task(task_id: str, owner: str, model_route: Optional[str] = None,
             return "refused", dict(row)
         if row["approval_required"] and status != "approved":
             return "awaiting_approval", dict(row)
-        conn.execute(
-            "UPDATE tasks SET owner = ?, model_route = ?, status = 'assigned', updated_at = ? WHERE id = ?",
-            (owner, model_route, now, task_id)
+        cur = conn.execute(
+            "UPDATE tasks SET owner = ?, model_route = ?, status = 'assigned', updated_at = ? WHERE id = ? AND status = ?",
+            (owner, model_route, now, task_id, status)
         )
+        if cur.rowcount != 1:
+            return "refused", dict(row)
         _log_history(conn, task_id, status, "assigned", actor, "Assigned to %s" % owner)
         row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         return "assigned", dict(row)
@@ -1402,12 +1425,17 @@ def find_live_token(
         return None
     if not isinstance(args_hash, str) or not _GATE_HASH_RE.fullmatch(args_hash):
         return None
+    # A ticket only authorizes while its task is still in an executable
+    # state (approved / assigned / running). A task that failed, completed,
+    # was verified or rejected never lends its ticket to a later call.
     with _read_connect(db_path, timeout=timeout) as conn:
         rows = conn.execute(
-            """SELECT * FROM approval_tokens
-               WHERE tool_name = ? AND args_hash = ?
-               AND status = 'live' AND used_at IS NULL""",
-            (tool_name, args_hash),
+            """SELECT a.* FROM approval_tokens a
+               JOIN tasks t ON t.id = a.task_id
+               WHERE a.tool_name = ? AND a.args_hash = ?
+               AND a.status = 'live' AND a.used_at IS NULL
+               AND t.status IN (%s)""" % ",".join("?" * len(_TICKET_USABLE_STATUSES)),
+            (tool_name, args_hash, *_TICKET_USABLE_STATUSES),
         ).fetchall()
     now = datetime.now(timezone.utc).isoformat()
     for row in rows:

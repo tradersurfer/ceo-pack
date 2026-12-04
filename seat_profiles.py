@@ -371,6 +371,14 @@ def link_all(db_path: Optional[str] = None) -> list:
 PLUGIN_NAME = "ceo-pack"
 DEFAULT_SOURCE = "https://github.com/tradersurfer/ceo-pack.git"
 
+# The install source is pasted by the owner into a real terminal, so it
+# must be a plain repository URL: no spaces, quotes, $, `, ;, |, &, etc.
+# Anything else (e.g. a tampered .git/config) falls back to DEFAULT_SOURCE.
+_SAFE_SOURCE_RE = re.compile(
+    r"^(?:https://[A-Za-z0-9.-]+(?::\d{1,5})?(?:/[A-Za-z0-9._~-]+)+/?"
+    r"|git@[A-Za-z0-9.-]+:[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*)$")
+_SAFE_REV_RE = re.compile(r"^[0-9a-f]{40}$")
+
 
 def _git_dir() -> Optional[Path]:
     here = Path(__file__).resolve().parent
@@ -397,7 +405,7 @@ def install_source() -> str:
             m = re.search(r'\[remote "origin"\][^\[]*?url\s*=\s*(\S+)', cfg, re.S)
             url = m.group(1).strip() if m else ""
             url = re.sub(r"^(https://)[^@/]+@", r"\1", url)
-            if url.startswith(("https://", "git@")):
+            if _SAFE_SOURCE_RE.fullmatch(url):
                 return url
         except (OSError, ValueError):
             pass
@@ -451,7 +459,12 @@ def install_commands(profiles: list, source: Optional[str] = None, revision: Opt
     PowerShell and for bash/zsh. Each installs + enables CEO Pack and turns
     on slash-command replies (allow_gateway_injection) for that profile."""
     src = source or install_source()
+    if not _SAFE_SOURCE_RE.fullmatch(src):
+        src = DEFAULT_SOURCE   # never paste an unvetted string into a shell
     rev = revision if revision is not None else install_revision()
+    if rev and not _SAFE_REV_RE.fullmatch(rev):
+        rev = None
+    profiles = [p for p in profiles if isinstance(p, str) and _NAME_RE.match(p)]
     pin = (" --ref %s" % rev) if rev else ""
     key = "plugins.entries.%s.allow_gateway_injection" % PLUGIN_NAME
     if not profiles:

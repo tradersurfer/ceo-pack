@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Dashboard avatars.** Only inline images (`data:image/png|jpeg|gif|webp;base64`, up to 64 KB) are shown; remote avatar URLs are no longer handed to the browser, so opening the dashboard contacts no third-party host. Other values are still stored, and shown as initials.
+- **Chat turns.** `POST /chat/turn` checks the `session_id` format and refuses (409) a turn for a session that belongs to another seat.
+
 ## 0.6.2: Security hardening
 
 Fixes from an adversarial security review of 0.6.1. Technical details are in GitHub security advisories.

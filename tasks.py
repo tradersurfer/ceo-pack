@@ -1263,6 +1263,10 @@ def _chat_title(text: str) -> str:
     return line if len(line) <= CHAT_TITLE_MAX else line[:CHAT_TITLE_MAX - 1].rstrip() + "…"
 
 
+class ChatSeatMismatch(ValueError):
+    """A chat turn named a different seat than the one its session opened with."""
+
+
 def record_chat_turn(
     seat: str,
     session_id: str,
@@ -1297,9 +1301,13 @@ def record_chat_turn(
     # way leaves nothing behind (review #28).
     with _connect(db_path, immediate=True) as conn:
         row = conn.execute(
-            "SELECT id, status FROM tasks WHERE task_key = ? ORDER BY created_at LIMIT 1",
+            "SELECT id, status, seat FROM tasks WHERE task_key = ? ORDER BY created_at LIMIT 1",
             (key,),
         ).fetchone()
+        if row is not None and row["seat"] != seat:
+            # Review #32: one chat session is one seat's task. A turn for
+            # another seat never attaches to it.
+            raise ChatSeatMismatch("chat session %s belongs to %s" % (session_id, row["seat"]))
         if row is None:
             if phase != "submit":
                 return None   # a reply with no opening message has nothing to attach to

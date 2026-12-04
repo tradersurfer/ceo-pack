@@ -230,6 +230,19 @@ _RESERVED_SEAT_WORDS = {"CEO", "CFO", "COO", "CTO", "CMO", "CLO", "CRO", "CHIEF 
 _RESERVED_SQUASHED = {re.sub(r"[^A-Z0-9]", "", w) for w in _RESERVED_SEAT_WORDS}
 _ALIAS_COUNT_MAX = 16
 _TEXT_MAX = {"avatar": 500, "soul": 2000}
+# Review #25: the dashboard only shows an avatar that is an inline image
+# (a data: URI), so showing it never makes the viewer's browser fetch a
+# third-party URL (which would leak the viewer's IP / be a beacon). SVG is
+# excluded (it can carry script). Inline images may be larger than other
+# display text, and their base64 body is exempt from the secret scan.
+_AVATAR_DATA_MAX = 65536
+_AVATAR_DATA_RE = re.compile(r"data:image/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}")
+
+
+def avatar_is_inline_image(value):
+    """True when *value* is a data: URI for a raster image within the size cap."""
+    return (isinstance(value, str) and len(value.strip()) <= _AVATAR_DATA_MAX
+            and _AVATAR_DATA_RE.fullmatch(value.strip()) is not None)
 
 
 def _display_text_problem(value, label, max_len, pattern=None):
@@ -326,6 +339,8 @@ def set_seat_display(seat, display_name=None, avatar=None, soul=None):
                                      ("avatar", avatar, _TEXT_MAX["avatar"], None),
                                      ("soul", soul, _TEXT_MAX["soul"], None)):
         if value is not None and value.strip():
+            if label == "avatar" and avatar_is_inline_image(value):
+                continue   # an inline image: size-capped and shape-checked above
             bad = _display_text_problem(value, label, limit, pat)
             if bad:
                 return False, bad

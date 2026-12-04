@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import sys
 from datetime import date, datetime, timezone
@@ -205,7 +206,10 @@ def _seat_node(entry: dict, last_activity=None) -> dict:
     None when the seat has no recorded activity — the UI shows "unknown",
     never an invented timestamp."""
     avatar = entry.get("avatar")
-    avatar_url = avatar if isinstance(avatar, str) and avatar.startswith("https://") else None
+    # Review #25: only an inline (data: URI) raster image is ever handed to
+    # the browser. A remote URL would make every viewer's browser contact
+    # that host; anything else falls back to initials.
+    avatar_url = avatar.strip() if _orch is not None and _orch.avatar_is_inline_image(avatar) else None
     name = entry.get("display_name") or entry.get("seat") or "?"
     initials = "".join(w[0] for w in name.replace("(", " ").split() if w)[:2].upper() or "?"
     return {
@@ -853,6 +857,9 @@ def seat_profile_route(seat: str, body: Optional[dict] = None):
 
 
 CHAT_TEXT_MAX = 4000
+# Review #32: a chat session id is an opaque token from Hermes; anything
+# outside this shape is refused rather than turned into a task key.
+_CHAT_SESSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}")
 
 
 @router.post("/chat/turn")
@@ -869,6 +876,8 @@ def chat_turn_route(body: dict):
         raise HTTPException(status_code=400, detail="request body must be a JSON object.")
     seat = _text_field(body, "seat")
     session_id = _text_field(body, "session_id")
+    if not _CHAT_SESSION_RE.fullmatch(session_id):
+        raise HTTPException(status_code=400, detail="session_id is not a valid chat session id.")
     phase = _optional_text(body, "phase") or "submit"
     if phase not in ("submit", "done"):
         raise HTTPException(status_code=400, detail="phase must be 'submit' or 'done'.")
@@ -882,6 +891,10 @@ def chat_turn_route(body: dict):
         raise HTTPException(status_code=400, detail="Unknown seat. Valid: %s" % ", ".join(_orch.SEATS))
     try:
         task = _tasks.record_chat_turn(canonical_seat, session_id, text, phase, actor="owner (chat bar)")
+    except _tasks.ChatSeatMismatch:
+        # Review #32: a chat session belongs to the seat it opened with; a
+        # turn naming another seat never attaches to (or lights) that task.
+        raise HTTPException(status_code=409, detail="That chat session belongs to another seat.")
     except sqlite3.Error:
         raise HTTPException(status_code=503, detail="task registry unavailable")
     return {"status": "success", "task": _public_task(task) if task else None}

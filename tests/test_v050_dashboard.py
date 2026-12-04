@@ -363,10 +363,14 @@ class TestApprovals(DashboardBase):
 
 
 class TestRosterMatchesReality(DashboardBase):
+    # A 1x1 PNG. Review #25: only inline images reach the browser.
+    AVATAR = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+              "YPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+
     def _seed_snapshot(self):
         orch.set_seat_aliases({"Sam": "CFO"})
         orch.set_head_seat("CFO")
-        orch.set_seat_display("CFO", display_name="Sam", avatar="https://example.invalid/avatar.png")
+        orch.set_seat_display("CFO", display_name="Sam", avatar=self.AVATAR)
         orch.set_seat_binding("CFO", profile="cfo-profile", provided=["read numbers and summaries"])
         orch.write_roster_snapshot(tasks_mod.roster_snapshot_path(self.db))
 
@@ -376,7 +380,7 @@ class TestRosterMatchesReality(DashboardBase):
         self.assertTrue(roster["snapshot_loaded"])
         cfo = next(s for s in roster["seats"] if s["seat"] == "CFO")
         self.assertEqual(cfo["display_name"], "Sam")
-        self.assertEqual(cfo["avatar_url"], "https://example.invalid/avatar.png")
+        self.assertEqual(cfo["avatar_url"], self.AVATAR)
         self.assertEqual(cfo["profile"], "cfo-profile")
         self.assertTrue(cfo["bound"])
         self.assertEqual(roster["head_seat"], "CFO")

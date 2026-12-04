@@ -661,5 +661,85 @@ class TestCredentialScanAndRedaction(_RegistryCase):
         self.assertEqual(os.stat(self.db).st_mode & 0o077, 0)
 
 
+class TestRobustness(_RegistryCase):
+    """#28, #29, #31, #33."""
+
+    def _runs(self):
+        import sqlite3
+        c = sqlite3.connect(self.db)
+        try:
+            return c.execute("SELECT COUNT(*) FROM task_runs").fetchone()[0]
+        finally:
+            c.close()
+
+    def test_failed_create_leaves_no_orphan_run(self):
+        before = self._runs()
+        for bad in ({"task_key": {"a": 1}}, {"owner": ["a"]}, {"model_route": 3}):
+            out = _call(tools_mod.ceo_task_create, seat="CFO", title="x", **bad)
+            self.assertIn("error", json.dumps(out).lower(), bad)
+        self.assertEqual(self._runs(), before)
+
+    def test_registry_error_rolls_back_the_run(self):
+        before = self._runs()
+        with self.assertRaises(Exception):
+            tasks_mod.create_task(None, "CFO", "x", new_run_goal="g", metadata={"x": object()})
+        self.assertEqual(self._runs(), before)
+
+    def test_concurrent_first_chat_messages_open_one_task(self):
+        out = self._race(lambda sid: tasks_mod.record_chat_turn("CFO", sid, "hello")["id"],
+                         ("same-session",), ("same-session",))
+        self.assertEqual(len(set(out)), 1)
+        task = tasks_mod.get_task(out[0])
+        self.assertEqual(task["status"], "running")
+        run = tasks_mod.get_task_run(task["run_id"])
+        self.assertEqual(run["status"], "running")
+        steps = [(h["from_status"], h["to_status"]) for h in tasks_mod.get_task_history(out[0])]
+        self.assertEqual(steps[:3], [(None, "proposed"), ("proposed", "assigned"), ("assigned", "running")])
+
+    def test_task_key_unique_under_race(self):
+        run = tasks_mod.create_task_run("g", "CFO")
+        out = self._race(lambda: tasks_mod.create_task(run, "CFO", "t", task_key="k1"), (), ())
+        self.assertEqual(len(set(out)), 1)
+
+    def test_state_writes_survive_concurrency(self):
+        import seat_profiles as sp
+        errors = []
+
+        def flip(i):
+            try:
+                org_mod.set_on(i % 2 == 0, actor="t")
+                ok, err = sp.bind(("CFO", "CTO", "CMO", "CLO")[i % 4], "prof%d" % i)
+                if not ok:
+                    errors.append(err)
+            except Exception as exc:   # noqa: BLE001
+                errors.append(repr(exc))
+        th = [threading.Thread(target=flip, args=(i,)) for i in range(24)]
+        for t in th:
+            t.start()
+        for t in th:
+            t.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(set(sp.load()), {"CFO", "CTO", "CMO", "CLO"})   # no lost binding
+        self.assertIn(org_mod.load()["ceo_on"], (True, False))
+        leftovers = [p for p in os.listdir(os.path.dirname(org_mod.state_path())) if p.endswith(".tmp")]
+        self.assertEqual(leftovers, [])
+
+    def test_orchestrate_returns_no_fake_run_id(self):
+        plan = _call(tools_mod.ceo_orchestrate, goal="Plan the launch")
+        self.assertIsNone(plan["run_id"])
+        self.assertTrue(plan["plan_id"].startswith("plan-"))
+
+    def test_dashboard_create_infers_type1_like_chat(self):
+        api = _load_dashboard()
+        api._DB_READY = False
+        risky = api.create_task_route(body={"seat": "CFO", "title": "Wire $50k to the vendor"})
+        self.assertTrue(risky["approval_required"])
+        action = api.create_task_route(body={"seat": "CTO", "title": "Tidy", "tool_name": "terminal",
+                                             "arguments": {"command": "ls"}})
+        self.assertTrue(action["approval_required"])
+        calm = api.create_task_route(body={"seat": "COO", "title": "Summarize the week"})
+        self.assertFalse(calm["approval_required"])
+
+
 if __name__ == "__main__":
     unittest.main()

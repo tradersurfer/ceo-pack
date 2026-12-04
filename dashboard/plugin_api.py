@@ -79,6 +79,10 @@ try:
         import tasks as _tasks
         import seat_profiles as _seats
         import org_state as _org
+        try:
+            import gate as _gate
+        except Exception:
+            _gate = None
     finally:
         sys.path.remove(str(_PLUGIN_ROOT))
 except Exception:
@@ -549,13 +553,26 @@ def create_task_route(body: dict):
     arguments = body.get("arguments")
     if arguments is not None and not isinstance(arguments, dict):
         raise HTTPException(status_code=400, detail="arguments must be a JSON object.")
+    # Review #33: the same Type 1 rules as ceo_task_create. The body can
+    # raise the gate, never lower it: risky wording or a recorded action
+    # that can change something makes the task Type 1.
+    approval_required = bool(body.get("approval_required", False))
+    if not approval_required:
+        try:
+            approval_required = bool(_orch.infer_risk({"task": title, "notes": description}))
+        except Exception:
+            approval_required = True
+    if not approval_required and tool_name and isinstance(arguments, dict):
+        try:
+            approval_required = bool(_gate._is_type1(tool_name, arguments) or _gate._watch_reason(tool_name))
+        except Exception:
+            approval_required = True   # cannot classify the action: fail closed
     try:
-        if run_id is None:
-            run_id = _tasks.create_task_run(title, canonical_seat)
-        elif _tasks.get_task_run(run_id) is None:
+        if run_id is not None and _tasks.get_task_run(run_id) is None:
             raise HTTPException(status_code=400, detail="unknown run_id")
         task_id = _tasks.create_task(
             run_id=run_id,
+            new_run_goal=title if run_id is None else None,
             seat=canonical_seat,
             title=title,
             description=description,
@@ -563,7 +580,7 @@ def create_task_route(body: dict):
             due_date=due_date,
             owner=owner,
             model_route=model_route,
-            approval_required=bool(body.get("approval_required", False)),
+            approval_required=approval_required,
             risk_flags=risk_flags or [],
             parent_task_id=parent_task_id,
             metadata=metadata or {},
@@ -746,7 +763,10 @@ def org_mode_route(body: dict):
     mode = (body or {}).get("mode") if isinstance(body, dict) else None
     if mode not in _org.MODES:
         raise HTTPException(status_code=400, detail="mode must be 'single' or 'seats'.")
-    state = _org.set_mode(mode)
+    try:
+        state = _org.set_mode(mode)
+    except OSError:
+        raise HTTPException(status_code=503, detail="org state could not be saved")
     return {"status": "success", "mode": state["mode"], "ceo_on": state["ceo_on"]}
 
 
@@ -758,7 +778,10 @@ def org_on_route(body: dict):
     on = (body or {}).get("on") if isinstance(body, dict) else None
     if not isinstance(on, bool):
         raise HTTPException(status_code=400, detail="on must be true or false.")
-    state = _org.set_on(on, actor="owner (dashboard)")
+    try:
+        state = _org.set_on(on, actor="owner (dashboard)")
+    except OSError:
+        raise HTTPException(status_code=503, detail="org state could not be saved")
     return {"status": "success", "mode": state["mode"], "ceo_on": state["ceo_on"]}
 
 

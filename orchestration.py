@@ -882,7 +882,12 @@ def plan_tool_calls(goal, model_key="free_default", cost_mode=None):
         steps[3]["approval_required"] = True
     return {
         "status": "success",
-        "run_id": "run-" + hashlib.sha1(goal.strip().encode("utf-8")).hexdigest()[:8],
+        # Review #31: a plan is not a registry run. plan_id is a stable
+        # label for the plan text; run_id stays None until a real run is
+        # created (ceo_run_create), so it can't be passed on by mistake.
+        "plan_id": "plan-" + hashlib.sha1(goal.strip().encode("utf-8")).hexdigest()[:8],
+        "run_id": None,
+        "run_note": "This plan is not saved. To track it, create a run with ceo_run_create (or leave run_id out of ceo_task_create).",
         "inferred_risk": inferred,
         "head_seat": head,
         "goal": goal.strip(),

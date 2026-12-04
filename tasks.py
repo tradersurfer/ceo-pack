@@ -322,6 +322,62 @@ def _connect(db_path: Optional[str] = None, immediate: bool = False):
         conn.close()
 
 
+@contextmanager
+def state_lock(path: Path):
+    """Advisory lock around a state file's read-modify-write (review #29),
+    shared by the agent and dashboard processes and every seat profile.
+    fcntl on POSIX, msvcrt on Windows; degrades to no lock elsewhere."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(str(path) + ".lock", "a+")
+    locked = None
+    try:
+        try:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            locked = "fcntl"
+        except ImportError:
+            try:
+                import msvcrt
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                locked = "msvcrt"
+            except Exception:
+                locked = None
+        yield
+    finally:
+        try:
+            if locked == "fcntl":
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            elif locked == "msvcrt":
+                import msvcrt
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        finally:
+            fh.close()
+
+
+def atomic_write_json(path: Path, data: Any) -> None:
+    """Write JSON through a uniquely named temp file in the same directory,
+    then replace — two writers never share a temp file (review #29)."""
+    import os
+    import tempfile
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def _owner_only(path: Path) -> None:
     """Registry files readable by the owner's user only (review #24): the
     registry holds task text, chat titles and approval tickets. POSIX
@@ -368,6 +424,20 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("INSERT INTO schema_version (version) VALUES (3)")
 
 
+def _ensure_unique_keys(conn: sqlite3.Connection) -> None:
+    """Review #28: one task per (run_id, task_key) and one task per chat
+    session. An old registry that already holds duplicates keeps working
+    (the index is skipped and the app-level checks still apply)."""
+    for sql in (
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_tasks_run_key ON tasks(run_id, task_key) WHERE task_key IS NOT NULL",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_tasks_chat_key ON tasks(task_key) WHERE task_key LIKE 'chat:%'",
+    ):
+        try:
+            conn.execute(sql)
+        except sqlite3.IntegrityError:
+            logger.warning("CEO Pack: duplicate task keys in the registry; unique index skipped")
+
+
 def init_db(db_path: Optional[str] = None) -> None:
     """Initialize the task database. Idempotent."""
     with _connect(db_path) as conn:
@@ -384,6 +454,7 @@ def init_db(db_path: Optional[str] = None) -> None:
                 (SCHEMA_VERSION,)
             )
         _migrate(conn)
+        _ensure_unique_keys(conn)
 
 
 # ---------- Task Runs ----------
@@ -411,16 +482,8 @@ def create_task_run(
     db_path: Optional[str] = None
 ) -> str:
     """Create a new orchestration run. Returns run_id."""
-    goal = _redact(goal)
-    run_id = str(uuid.uuid4())
-    now = datetime.now(timezone.utc).isoformat()
     with _connect(db_path) as conn:
-        conn.execute(
-            """INSERT INTO task_runs (run_id, goal, head_seat, model_key, status, created_at, updated_at)
-               VALUES (?, ?, ?, ?, 'planned', ?, ?)""",
-            (run_id, goal, head_seat, model_key, now, now)
-        )
-    return run_id
+        return _insert_run_conn(conn, goal, head_seat, model_key)
 
 
 def get_task_run(run_id: str, db_path: Optional[str] = None) -> Optional[dict]:
@@ -460,7 +523,7 @@ def set_task_run_plan(run_id: str, plan_json: str, db_path: Optional[str] = None
 # ---------- Tasks ----------
 
 def create_task(
-    run_id: str,
+    run_id: Optional[str],
     seat: str,
     title: str,
     description: str = "",
@@ -474,49 +537,83 @@ def create_task(
     metadata: Optional[dict] = None,
     tool_name: Optional[str] = None,
     arguments: Optional[dict] = None,
-    db_path: Optional[str] = None
+    db_path: Optional[str] = None,
+    new_run_goal: Optional[str] = None,
 ) -> str:
     """Create a new task. Returns task_id (UUID).
 
     Idempotent on task_key within a run: creating twice with the same
     (run_id, task_key) returns the existing task id instead of a
-    duplicate row.
+    duplicate row. The lookup and the insert happen in one IMMEDIATE
+    transaction, backed by a unique index (review #28).
+
+    ``run_id=None`` with ``new_run_goal`` opens a new run for the task in
+    the same transaction, so a failed create never leaves an orphan run.
 
     Stage 1 gate: tool_name + arguments record the exact action this
-    task will execute (tool name + SHA-256 of the canonical arguments;
-    raw values are never stored). Approving the task later mints a
-    one-time ticket for that exact action. Invalid action params are
-    ignored (the task is still created, with no action recorded).
+    task will execute (tool name, SHA-256 of the canonical arguments and
+    a redacted preview). Approving the task later mints a one-time
+    ticket for that exact action. Invalid action params are ignored (the
+    task is still created, with no action recorded).
     """
-    if task_key is not None:
-        with _connect(db_path) as conn:
+    if run_id is None and not new_run_goal:
+        raise ValueError("run_id or new_run_goal is required")
+    with _connect(db_path, immediate=True) as conn:
+        if task_key is not None and run_id is not None:
             row = conn.execute(
                 "SELECT id FROM tasks WHERE run_id = ? AND task_key = ?",
                 (run_id, task_key)
             ).fetchone()
             if row:
                 return row["id"]
+        if run_id is None:
+            run_id = _insert_run_conn(conn, new_run_goal, seat)
+        return _insert_task_conn(
+            conn, run_id, seat, title, description=description, task_key=task_key,
+            due_date=due_date, owner=owner, model_route=model_route,
+            approval_required=approval_required, risk_flags=risk_flags,
+            parent_task_id=parent_task_id, metadata=metadata,
+            tool_name=tool_name, arguments=arguments)
+
+
+def _insert_run_conn(conn: sqlite3.Connection, goal: str, head_seat: str,
+                     model_key: str = "free_default", status: str = "planned") -> str:
+    run_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    conn.execute(
+        """INSERT INTO task_runs (run_id, goal, head_seat, model_key, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (run_id, _redact(goal), head_seat, model_key, status, now, now))
+    return run_id
+
+
+def _insert_task_conn(conn: sqlite3.Connection, run_id: str, seat: str, title: str,
+                      description: str = "", task_key: Optional[str] = None,
+                      due_date: Optional[str] = None, owner: Optional[str] = None,
+                      model_route: Optional[str] = None, approval_required: bool = False,
+                      risk_flags: Optional[list] = None, parent_task_id: Optional[str] = None,
+                      metadata: Optional[dict] = None, tool_name: Optional[str] = None,
+                      arguments: Optional[dict] = None, status: str = "proposed") -> str:
     title, description = _redact(title), _redact(description)
     task_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
     action_tool, action_hash = _action_pair(tool_name, arguments)
-    with _connect(db_path) as conn:
-        conn.execute(
-            """INSERT INTO tasks (
-                id, run_id, task_key, seat, title, description, status, priority,
-                owner, model_route, due_date, created_at, updated_at,
-                approval_required, risk_flags, parent_task_id, metadata,
-                action_tool, action_args_hash, action_preview
-            ) VALUES (?, ?, ?, ?, ?, ?, 'proposed', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                task_id, run_id, task_key, seat, title, description,
-                owner, model_route, due_date, now, now,
-                approval_required, json.dumps(risk_flags or []), parent_task_id,
-                json.dumps(metadata or {}), action_tool, action_hash,
-                action_preview(action_tool, arguments) if action_tool else None
-            )
+    conn.execute(
+        """INSERT INTO tasks (
+            id, run_id, task_key, seat, title, description, status, priority,
+            owner, model_route, due_date, created_at, updated_at, started_at,
+            approval_required, risk_flags, parent_task_id, metadata,
+            action_tool, action_args_hash, action_preview
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            task_id, run_id, task_key, seat, title, description, status,
+            owner, model_route, due_date, now, now, now if status == "running" else None,
+            approval_required, json.dumps(risk_flags or []), parent_task_id,
+            json.dumps(metadata or {}), action_tool, action_hash,
+            action_preview(action_tool, arguments) if action_tool else None
         )
-        _log_history(conn, task_id, None, "proposed", "system", "Task created")
+    )
+    _log_history(conn, task_id, None, "proposed", "system", "Task created")
     return task_id
 
 
@@ -1167,27 +1264,31 @@ def record_chat_turn(
     if not seat or not session_id:
         raise ValueError("seat and session_id are required")
     key = "chat:" + str(session_id)
-    with _connect(db_path) as conn:
+    # One IMMEDIATE transaction for the lookup and the whole opening
+    # (run + task + assigned + running), backed by a unique index on chat
+    # keys: two first messages at once open one task, and a failure part
+    # way leaves nothing behind (review #28).
+    with _connect(db_path, immediate=True) as conn:
         row = conn.execute(
             "SELECT id, status FROM tasks WHERE task_key = ? ORDER BY created_at LIMIT 1",
             (key,),
         ).fetchone()
+        if row is None:
+            if phase != "submit":
+                return None   # a reply with no opening message has nothing to attach to
+            title = _chat_title(text)
+            run_id = _insert_run_conn(conn, title, seat, status="running")
+            task_id = _insert_task_conn(
+                conn, run_id, seat, title,
+                description=str(text or ""),
+                task_key=key,
+                owner=seat,
+                metadata={"source": "chat", "chat_session_id": str(session_id)},
+                status="running",
+            )
+            _log_history(conn, task_id, "proposed", "assigned", actor, "Assigned to %s from chat" % seat)
+            _log_history(conn, task_id, "assigned", "running", actor, "Owner started a chat")
     if row is None:
-        if phase != "submit":
-            return None   # a reply with no opening message has nothing to attach to
-        title = _chat_title(text)
-        run_id = create_task_run(title, seat, db_path=db_path)
-        task_id = create_task(
-            run_id, seat, title,
-            description=str(text or ""),
-            task_key=key,
-            owner=seat,
-            metadata={"source": "chat", "chat_session_id": str(session_id)},
-            db_path=db_path,
-        )
-        move_to_assigned(task_id, actor=actor, note="Assigned to %s from chat" % seat, db_path=db_path)
-        update_task_status(task_id, "running", actor=actor, note="Owner started a chat", db_path=db_path)
-        update_task_run_status(run_id, "running", db_path=db_path)
         return get_task(task_id, db_path=db_path)
 
     task_id, status = row["id"], row["status"]

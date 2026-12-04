@@ -391,5 +391,131 @@ class TestStrictGatePolicy(_RegistryCase):
         return tid
 
 
+def _load_hooks(name):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, ROOT / "__init__.py",
+                                                  submodule_search_locations=[str(ROOT)])
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _load_dashboard():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ceo_pack_dash_sec", ROOT / "dashboard" / "plugin_api.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["ceo_pack_dash_sec"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class TestVerifiedNeedsObservedEvidence(_RegistryCase):
+    """#21: verified is never self-reported."""
+
+    ARGS = {"command": "deploy --prod build-42"}
+
+    def setUp(self):
+        super().setUp()
+        self.hooks = _load_hooks("ceo_pack_verifycheck")
+
+    def _completed_task(self, with_action=True):
+        kw = {"approval_required": True, "tool_name": "terminal", "arguments": self.ARGS} if with_action else {}
+        t = self._task("Deploy build 42", **kw)
+        if with_action:
+            self.assertTrue(tasks_mod.approve_task(t, "owner", minted_via="slash"))
+        else:
+            tasks_mod.update_task_status(t, "approved", actor="test")
+        tasks_mod.move_to_assigned(t)
+        tasks_mod.update_task_status(t, "running", actor="test")
+        return t
+
+    def _finish(self, t):
+        self.assertTrue(tasks_mod.update_task_status(t, "completed", actor="agent"))
+
+    def test_unknown_tool_success_is_unverifiable(self):
+        out = json.loads(tools_mod.ceo_verify({"tool_name": "send_wire", "result": {"status": "success"}}))
+        self.assertFalse(out["verified"])
+        self.assertTrue(out["unverifiable"])
+        self.assertEqual(out["evidence"], "self_reported")
+        self.assertEqual(out["next"]["action"], "define_done")
+
+    def test_caller_expect_still_checks_fields(self):
+        out = json.loads(tools_mod.ceo_verify({"tool_name": "send_wire", "expect": ["wire_id"],
+                                               "result": {"status": "success", "wire_id": "w1"}}))
+        self.assertTrue(out["verified"])
+        self.assertEqual(out["evidence"], "self_reported")
+
+    def test_post_hook_records_only_the_recorded_action(self):
+        t = self._completed_task()
+        self.hooks._on_post_tool_call(tool_name="terminal", args={"command": "ls"}, result='{"status":"success"}')
+        self.assertEqual(tasks_mod.get_observations(t), [])
+        self.hooks._on_post_tool_call(tool_name="terminal", args=dict(self.ARGS),
+                                      result='{"status":"success"}', session_id="s1")
+        obs = tasks_mod.get_observations(t)
+        self.assertEqual([(o["status"], o["session_id"]) for o in obs], [("success", "s1")])
+        self.assertNotIn("deploy", json.dumps(obs))     # hashes only
+
+    def test_completed_without_observation_cannot_verify(self):
+        t = self._completed_task()
+        self._finish(t)
+        self.assertEqual(tasks_mod.verify_task(t, "owner")["reason"], "action_not_observed")
+        self.assertEqual(tasks_mod.get_task(t)["status"], "completed")
+
+    def test_observed_success_verifies(self):
+        t = self._completed_task()
+        self.hooks._on_post_tool_call(tool_name="terminal", args=dict(self.ARGS), result={"status": "success"})
+        self._finish(t)
+        self.assertIn("Verified", self.hooks._task_verify_command(t))
+        self.assertEqual(tasks_mod.get_task(t)["status"], "verified")
+        hist = tasks_mod.get_task_history(t)
+        last = [h for h in hist if h["to_status"] == "verified"][0]
+        self.assertEqual(last["actor"], "owner (/task-verify)")
+        self.assertIn("observed_success", last["note"])
+
+    def test_observed_error_refuses(self):
+        t = self._completed_task()
+        self.hooks._on_post_tool_call(tool_name="terminal", args=dict(self.ARGS), result={"error": "boom"})
+        self._finish(t)
+        self.assertIn("observed failing", self.hooks._task_verify_command(t))
+        self.assertEqual(tasks_mod.get_task(t)["status"], "completed")
+
+    def test_unreadable_host_output_is_owner_vouched(self):
+        t = self._completed_task()
+        self.hooks._on_post_tool_call(tool_name="terminal", args=dict(self.ARGS), result="Deployed OK")
+        self._finish(t)
+        self.assertEqual(tasks_mod.verify_task(t, "owner")["evidence"], "observed_unreadable")
+
+    def test_no_action_task_is_owner_attested(self):
+        t = self._completed_task(with_action=False)
+        self._finish(t)
+        self.assertEqual(tasks_mod.verify_task(t, "owner", note="checked the invoice")["evidence"], "owner_attested")
+
+    def test_only_completed_tasks_verify(self):
+        t = self._completed_task()
+        self.assertEqual(tasks_mod.verify_task(t, "owner")["reason"], "not_completed")
+
+    def test_model_has_no_verify_transition(self):
+        t = self._completed_task(with_action=False)
+        self._finish(t)
+        json.loads(tools_mod.ceo_task_complete({"task_id": t}))
+        self.assertEqual(tasks_mod.get_task(t)["status"], "completed")
+        self.assertFalse(any("verif" in n and n.startswith("ceo_task") for n in dir(tools_mod)))
+
+    def test_dashboard_route(self):
+        api = _load_dashboard()
+        api._DB_READY = False
+        t = self._completed_task()
+        self._finish(t)
+        try:
+            api.verify_task_route(task_id=t)
+            self.fail("expected 409")
+        except Exception as exc:
+            self.assertEqual(getattr(exc, "status_code", None), 409)
+        self.hooks._on_post_tool_call(tool_name="terminal", args=dict(self.ARGS), result={"status": "success"})
+        out = api.verify_task_route(task_id=t, body={"note": "looks right"})
+        self.assertEqual((out["status"], out["evidence"]), ("verified", "observed_success"))
+
+
 if __name__ == "__main__":
     unittest.main()

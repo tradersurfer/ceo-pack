@@ -528,6 +528,7 @@ def ceo_status_check(args, **kwargs):
         "reference": reference or None,
         "status": status,
         "verified": verdict["verified"] if verdict else None,
+        "evidence": "self_reported" if verdict else None,
         "missing_fields": verdict["missing_fields"] if verdict else [],
         "next": verdict["next"] if verdict else None,
     })
@@ -622,6 +623,9 @@ def ceo_verify(args, **kwargs):
         verdict = _orch().verify_result(tool_name, result, expect=args.get("expect"),
                                         retries_used=args.get("retries_used", 0))
         # The verified tool's status stays in "status"; this call itself is metadata, not a business action.
+        # The result was handed in by the caller, so this is a self-reported
+        # check — never evidence that moves a task to verified (review #21).
+        verdict["evidence"] = "self_reported"
         return json.dumps(verdict)
     except Exception as exc:
         return _err(f"Verification unavailable: {exc}")

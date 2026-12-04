@@ -1262,7 +1262,10 @@ def verify_result(tool_name, result, expect=None, retries_used=0):
     missing = []
     if status == "success" and expect:
         missing = [f for f in expect if f not in result or result[f] in (None, "", [], {})]
-    verified = status == "success" and not missing
+    # No expected fields known for this tool: a bare "success" proves
+    # nothing (security review #21). Report it as unverifiable.
+    unverifiable = status == "success" and expect_source == "none"
+    verified = status == "success" and not missing and not unverifiable
     executed = result.get("executed") if isinstance(result, dict) else None
     nxt = next_action(tool_name, "error" if (status == "success" and missing) else status,
                       retries_used=retries_used, executed=executed)
@@ -1272,7 +1275,9 @@ def verify_result(tool_name, result, expect=None, retries_used=0):
         "verified": verified,
         "missing_fields": missing,
         "expect_source": expect_source,
-        "next": nxt,
+        "unverifiable": unverifiable,
+        "next": ({"action": "define_done", "reason": "No expected fields are known for this tool. Pass expect (the fields a real result must carry), or let the owner verify the task from observed evidence."}
+                 if unverifiable else nxt),
     }
 
 

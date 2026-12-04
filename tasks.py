@@ -135,6 +135,21 @@ CREATE TABLE IF NOT EXISTS gate_audit (
 
 CREATE INDEX IF NOT EXISTS idx_audit_at ON gate_audit(at);
 
+-- Host-observed results (security review #21). Written by post_tool_call
+-- only when a call matches a task's recorded action (tool + args hash).
+-- Hashes and a status word only, never argument or result values.
+CREATE TABLE IF NOT EXISTS tool_observations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    args_hash TEXT NOT NULL,
+    session_id TEXT,
+    status TEXT NOT NULL                 -- success | error | blocked | needs_approval | unknown
+);
+
+CREATE INDEX IF NOT EXISTS idx_obs_task ON tool_observations(task_id);
+
 CREATE TABLE IF NOT EXISTS tool_intents (
     intent_id TEXT PRIMARY KEY,          -- UUID
     task_id TEXT NOT NULL,               -- ceo-pack task
@@ -1544,3 +1559,82 @@ def get_gate_decisions(limit: int = 50, db_path: Optional[str] = None) -> list[d
             (max(0, int(limit)),),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+# ---------- Observed results and owner verification (review #21) ----------
+
+_OBSERVABLE_STATUSES = ("approved", "assigned", "running", "completed")
+_OBS_STATUSES = frozenset({"success", "error", "blocked", "needs_approval", "unknown"})
+
+
+def record_observation(tool_name: str, args_hash: str, status: str,
+                       session_id: Optional[str] = None, db_path: Optional[str] = None) -> Optional[str]:
+    """Store what the host saw when a task's recorded action actually ran.
+    Returns the matched task id, or None when no task records this exact
+    call (nothing is stored then)."""
+    if not tool_name or not args_hash:
+        return None
+    status = status if status in _OBS_STATUSES else "unknown"
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT id FROM tasks WHERE action_tool = ? AND action_args_hash = ? "
+            "AND status IN (?,?,?,?) ORDER BY updated_at DESC LIMIT 1",
+            (tool_name, args_hash) + _OBSERVABLE_STATUSES).fetchone()
+        if not row:
+            return None
+        conn.execute(
+            "INSERT INTO tool_observations (at, task_id, tool_name, args_hash, session_id, status) "
+            "VALUES (?,?,?,?,?,?)",
+            (datetime.now(timezone.utc).isoformat(), row["id"], tool_name, args_hash,
+             str(session_id)[:200] if session_id else None, status))
+        return row["id"]
+
+
+def get_observations(task_id: str, db_path: Optional[str] = None) -> list[dict]:
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM tool_observations WHERE task_id = ? ORDER BY id DESC", (task_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def verify_task(task_id: str, actor: str, note: Optional[str] = None,
+                db_path: Optional[str] = None) -> dict:
+    """completed -> verified, owner surfaces only (/task-verify, dashboard).
+
+    Evidence rule: a task that records an exact action needs a host
+    observation of that action — success verifies; error/blocked refuses;
+    no observation refuses; an unreadable outcome verifies as
+    observed_unreadable (the owner looked at it). A task with no recorded
+    action can only be owner_attested. Returns {"ok", "reason", "evidence"}.
+    """
+    with _connect(db_path, immediate=True) as conn:
+        task = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not task:
+            return {"ok": False, "reason": "not_found", "evidence": None}
+        if task["status"] != "completed":
+            return {"ok": False, "reason": "not_completed", "evidence": None}
+        evidence = "owner_attested"
+        if task["action_tool"] and task["action_args_hash"]:
+            obs = conn.execute(
+                "SELECT status FROM tool_observations WHERE task_id = ? AND tool_name = ? AND args_hash = ? "
+                "ORDER BY id DESC LIMIT 1",
+                (task_id, task["action_tool"], task["action_args_hash"])).fetchone()
+            if obs is None:
+                return {"ok": False, "reason": "action_not_observed", "evidence": None}
+            if obs["status"] == "success":
+                evidence = "observed_success"
+            elif obs["status"] == "unknown":
+                evidence = "observed_unreadable"
+            else:
+                return {"ok": False, "reason": "observed_" + obs["status"], "evidence": None}
+        now = datetime.now(timezone.utc).isoformat()
+        cur = conn.execute(
+            "UPDATE tasks SET status = 'verified', updated_at = ? WHERE id = ? AND status = 'completed'",
+            (now, task_id))
+        if cur.rowcount != 1:
+            return {"ok": False, "reason": "moved", "evidence": None}
+        text = "evidence: " + evidence + ((" — " + note.strip()[:500]) if note and note.strip() else "")
+        conn.execute(
+            "INSERT INTO task_history (task_id, from_status, to_status, actor, note, at) VALUES (?,?,?,?,?,?)",
+            (task_id, "completed", "verified", str(actor)[:80], text, now))
+        return {"ok": True, "reason": "verified", "evidence": evidence}

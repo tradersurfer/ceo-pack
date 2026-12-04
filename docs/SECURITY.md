@@ -19,6 +19,7 @@ This document describes what CEO Pack (the Hermes plugin in this repository) enf
 - **A recorded action forces approval.** A task that records an exact action (`tool_name` + `arguments`) is Type 1 whenever that action's arguments carry risk cues or the tool can change something.
 - **Tickets end with their task.** One-time tickets are revoked when the task is rejected, fails, completes or is verified, and only match while the task is approved, assigned or running.
 - **Credential pattern scan** on tool arguments (keys and values, nested, JSON-in-strings). Errors name the path, never the value. This is a denylist, not a guarantee (see below).
+- **Verified needs observed evidence** (#21). `post_tool_call` stores a status word (never values) when a call is exactly a task's recorded action. Only the owner moves `completed → verified` (`/task-verify`, dashboard `POST /tasks/{id}/verify`): observed success verifies; observed error/blocked or no observation refuses; an unreadable outcome is recorded as `observed_unreadable`; a task with no recorded action is `owner_attested`. `ceo_verify` / `ceo_status_check` label their verdicts `self_reported`, and a bare `success` from a tool with no known fields is `unverifiable`, never `verified`.
 - **History actors.** Model-driven calls are recorded as `agent` / `agent (for X)`. The `owner …` actor is written only by `/task-approve` and the dashboard routes.
 
 ## What is only observed (Stage 1, warn mode)
@@ -44,7 +45,7 @@ These are tracked as GitHub issues and **must be resolved before the gate moves 
 1. **Approvals are not cryptographically bound to the owner** (#14). The registry is a plain SQLite file in the agent's Hermes home. An agent with shell, file or code tools can write it directly, or call the dashboard API from localhost if the host allows it.
 2. **Type 1 detection for host tools is wording-based under the default `narrow` policy** (#15). `rm -rf`, a Stripe API `curl`, or a connector call whose arguments are just IDs and amounts are Type 2 there. `gate_policy: strict` is the default-deny alternative; Stage 2 should block only under `strict`.
 3. **The owner approves a hash, not a rendering of the action** (#16). Read the task title as model-written.
-4. **"Verified" is self-reported** (#21). `ceo_verify` checks the result object it is given; nothing yet moves a task to `verified` on observed evidence.
+4. **Observations live in the same registry file** (#21, #14). Verification now rests on host-observed results, but an agent that can write the SQLite file can forge an observation row, the same as a ticket.
 5. **The org on/off switch lives in a file the agent can write** (#22). Fixed in part: it no longer turns off gate observation and every flip is audited, but a direct file write is not audited.
 6. **Seats mode shares one registry and ticket table** across every profile under the root Hermes home (#29).
 7. **The credential scan misses** encoded, split and some key-named secrets (#24). Owner chat text is stored as typed.

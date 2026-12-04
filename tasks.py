@@ -6,7 +6,9 @@ approval_tokens, gate_audit, tool_intents (v2, Type 1 gate).
 """
 
 import hashlib
+import hmac
 import json
+import os
 import logging
 import re
 import sqlite3
@@ -22,7 +24,7 @@ DB_NAME = "ceo_pack_tasks.db"
 # Registry schema version. v2 adds the Type 1 gate tables (approval_tokens,
 # gate_audit, tool_intents) and the action_tool / action_args_hash columns
 # on tasks. Migrations are additive only; see _migrate().
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 PRAGMA journal_mode = WAL;
@@ -115,7 +117,8 @@ CREATE TABLE IF NOT EXISTS approval_tokens (
     status TEXT NOT NULL DEFAULT 'live', -- live | used | expired | revoked
     minted_via TEXT NOT NULL,            -- "slash", "dashboard" (or "chat" on old rows)
     bound_session TEXT,                  -- v4: host session of the first matched use
-    first_matched_at TEXT                -- v4: ISO datetime of the first matched use
+    first_matched_at TEXT,               -- v4: ISO datetime of the first matched use
+    signature TEXT                       -- v5: HMAC-SHA256 of the approval fields (ticket.key)
 );
 
 CREATE INDEX IF NOT EXISTS idx_tokens_tool_hash ON approval_tokens(tool_name, args_hash);
@@ -435,6 +438,17 @@ def _migrate(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE approval_tokens ADD COLUMN first_matched_at TEXT")
         conn.execute("DELETE FROM schema_version")
         conn.execute("INSERT INTO schema_version (version) VALUES (4)")
+        version = 4
+    if version < 5:
+        # v5 (security review #14, partial): tickets carry an HMAC over
+        # their approval fields. Existing rows stay unsigned and so never
+        # authorize again (they expire within TOKEN_TTL_MINUTES anyway);
+        # they are NOT signed here, which would bless a row forged earlier.
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(approval_tokens)").fetchall()}
+        if "signature" not in cols:
+            conn.execute("ALTER TABLE approval_tokens ADD COLUMN signature TEXT")
+        conn.execute("DELETE FROM schema_version")
+        conn.execute("INSERT INTO schema_version (version) VALUES (5)")
 
 
 def _ensure_unique_keys(conn: sqlite3.Connection) -> None:
@@ -1569,6 +1583,110 @@ def log_gate_decision(
         logger.exception("CEO Pack: gate audit write failed")
 
 
+# ---------- Signed tickets (review #14, partial mitigation) ----------
+#
+# Every ticket row carries an HMAC-SHA256 over its approval fields, keyed
+# by a 32-byte secret in ``ticket.key``. A row written straight into the
+# registry with sqlite3 (the forgery in review #14) has no valid signature
+# and never authorizes. This only helps while the agent cannot read the
+# key: by default the key sits next to the registry (same reach as the
+# DB); set CEO_PACK_TICKET_KEY_FILE to a path the agent's tools cannot
+# read for the mitigation to mean anything. See docs/SECURITY.md.
+
+TICKET_KEY_ENV = "CEO_PACK_TICKET_KEY_FILE"
+TICKET_KEY_NAME = "ticket.key"
+_TICKET_KEY_BYTES = 32
+_SIGNED_FIELDS = ("token_id", "task_id", "tool_name", "args_hash",
+                  "approved_by", "approved_at", "expires_at", "minted_via")
+
+
+def _conn_db_path(conn: sqlite3.Connection) -> Optional[str]:
+    """The file behind an open registry connection (for locating the key)."""
+    try:
+        for row in conn.execute("PRAGMA database_list").fetchall():
+            if row[1] == "main" and row[2]:
+                return row[2]
+    except sqlite3.Error:
+        pass
+    return None
+
+
+def ticket_key_path(db_path: Optional[str] = None) -> Path:
+    env = os.environ.get(TICKET_KEY_ENV)
+    if env:
+        return Path(env)
+    return _resolve_db_path(db_path).parent / TICKET_KEY_NAME
+
+
+def _load_ticket_key(db_path: Optional[str] = None, create: bool = False) -> Optional[bytes]:
+    """The signing key, or None when it is missing / unreadable / short.
+    ``create`` makes a new owner-only key when none exists (minting only)."""
+    path = ticket_key_path(db_path)
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        if not create:
+            return None
+        # Write the whole key to a private temp file, then link it into
+        # place: a concurrent reader sees either no key or the full key,
+        # never an empty file, and a lost race adopts the winner's key.
+        import tempfile
+        tmp = None
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=".ticket-", dir=str(path.parent))
+            try:
+                os.write(fd, os.urandom(_TICKET_KEY_BYTES))
+            finally:
+                os.close(fd)
+            os.chmod(tmp, 0o600)
+            try:
+                os.link(tmp, str(path))
+            except FileExistsError:
+                pass   # lost the race: use theirs
+            except OSError:
+                # No hard links on this filesystem: exclusive create instead.
+                try:
+                    kfd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                except FileExistsError:
+                    kfd = None
+                if kfd is not None:
+                    try:
+                        os.write(kfd, Path(tmp).read_bytes())
+                    finally:
+                        os.close(kfd)
+        except OSError:
+            logger.exception("CEO Pack: cannot create the ticket key")
+            return None
+        finally:
+            if tmp:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+        return _load_ticket_key(db_path, create=False)
+    except OSError:
+        return None
+    return data if len(data) >= _TICKET_KEY_BYTES else None
+
+
+def _ticket_signature(key: bytes, row: dict) -> str:
+    msg = "\x1f".join("" if row.get(f) is None else str(row.get(f)) for f in _SIGNED_FIELDS)
+    return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def ticket_signature_state(row: dict, db_path: Optional[str] = None, key: Optional[bytes] = None) -> str:
+    """``ok`` | ``unsigned`` | ``forged`` | ``no_key``. Only ``ok`` authorizes."""
+    sig = row.get("signature") if isinstance(row, dict) else None
+    if not isinstance(sig, str) or not sig:
+        return "unsigned"
+    if key is None:
+        key = _load_ticket_key(db_path)
+    if key is None:
+        return "no_key"
+    return "ok" if hmac.compare_digest(sig, _ticket_signature(key, row)) else "forged"
+
+
 def _mint_token_conn(
     conn: sqlite3.Connection,
     task_id: str,
@@ -1596,14 +1714,30 @@ def _mint_token_conn(
         (task_id, tool_name, args_hash, now),
     ).fetchone()
     if row:
-        return row["token_id"]
+        full = conn.execute("SELECT * FROM approval_tokens WHERE token_id = ?",
+                            (row["token_id"],)).fetchone()
+        if full and ticket_signature_state(dict(full), _conn_db_path(conn)) == "ok":
+            return row["token_id"]
+        # An unsigned / forged live row for this exact action: revoke it so
+        # the owner's fresh approval mints a real, signed ticket instead.
+        conn.execute("UPDATE approval_tokens SET status = 'revoked' WHERE token_id = ?",
+                     (row["token_id"],))
+    key = _load_ticket_key(_conn_db_path(conn), create=True)
+    if key is None:
+        logger.error("CEO Pack: no ticket key; refusing to mint an unsigned ticket")
+        return None
     token_id = str(uuid.uuid4())
     expires_at = (datetime.now(timezone.utc) + timedelta(minutes=ttl_minutes)).isoformat()
+    signature = _ticket_signature(key, {
+        "token_id": token_id, "task_id": task_id, "tool_name": tool_name,
+        "args_hash": args_hash, "approved_by": approved_by, "approved_at": now,
+        "expires_at": expires_at, "minted_via": minted_via,
+    })
     conn.execute(
         """INSERT INTO approval_tokens (token_id, task_id, tool_name, args_hash,
-               approved_by, approved_at, expires_at, used_at, status, minted_via)
-           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'live', ?)""",
-        (token_id, task_id, tool_name, args_hash, approved_by, now, expires_at, minted_via),
+               approved_by, approved_at, expires_at, used_at, status, minted_via, signature)
+           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'live', ?, ?)""",
+        (token_id, task_id, tool_name, args_hash, approved_by, now, expires_at, minted_via, signature),
     )
     _log_gate_decision_conn(
         conn, decision="token_minted", tool_name=tool_name, args_hash=args_hash,
@@ -1656,7 +1790,8 @@ def get_live_token(
     if not row:
         return None
     d = dict(row)
-    if token_row_is_live(d, datetime.now(timezone.utc).isoformat()):
+    if token_row_is_live(d, datetime.now(timezone.utc).isoformat()) \
+            and ticket_signature_state(d, db_path) == "ok":
         return d
     return None
 
@@ -1690,9 +1825,11 @@ def find_live_token(
             (tool_name, args_hash, *_TICKET_USABLE_STATUSES),
         ).fetchall()
     now = datetime.now(timezone.utc).isoformat()
+    key = _load_ticket_key(db_path) if rows else None
     for row in rows:
         d = dict(row)
-        if token_row_is_live(d, now):
+        # Review #14: only a ticket signed with the owner's key counts.
+        if token_row_is_live(d, now) and ticket_signature_state(d, db_path, key) == "ok":
             return d
     return None
 
@@ -1736,7 +1873,9 @@ def token_status_for(tool_name: str, arguments: Any, db_path: Optional[str] = No
         if row.get("status") == "revoked":
             continue
         if token_row_is_live(row, now):
-            return "live"
+            if ticket_signature_state(row, db_path) == "ok":
+                return "live"
+            continue   # review #14: an unsigned / forged row is no ticket
         if row.get("used_at"):
             seen_used = True
         else:
@@ -1919,6 +2058,9 @@ def consume_token(token_id: str, session_id: Optional[str] = None, db_path: Opti
     sess = str(session_id)[:200] if session_id else _NO_SESSION
     now = datetime.now(timezone.utc).isoformat()
     with _connect(db_path, immediate=True) as conn:
+        row = conn.execute("SELECT * FROM approval_tokens WHERE token_id = ?", (token_id,)).fetchone()
+        if not row or ticket_signature_state(dict(row), db_path) != "ok":
+            return False   # review #14: a forged or unsigned ticket is never spent
         cur = conn.execute(
             """UPDATE approval_tokens SET used_at = ?, status = 'used',
                    bound_session = COALESCE(bound_session, ?), first_matched_at = COALESCE(first_matched_at, ?)

@@ -864,5 +864,193 @@ class TestTicketsSingleUseAndSessionBound(_RegistryCase):
         self.assertEqual(self._decide("s")["decision"], "would_allow")
 
 
+class TestSignedTickets(_RegistryCase):
+    """#14 (partial): tickets are HMAC-signed with an owner key. A row
+    written straight into the registry, or an approved row edited after
+    signing, never authorizes."""
+
+    ARGS = {"command": "wire 5000 to acct-9"}
+
+    def setUp(self):
+        super().setUp()
+        self._old_key_env = os.environ.pop(tasks_mod.TICKET_KEY_ENV, None)
+
+    def tearDown(self):
+        os.environ.pop(tasks_mod.TICKET_KEY_ENV, None)
+        if self._old_key_env is not None:
+            os.environ[tasks_mod.TICKET_KEY_ENV] = self._old_key_env
+        super().tearDown()
+
+    def _hash(self, args=None):
+        return tasks_mod.canonical_args_hash(args or self.ARGS)
+
+    def _decide(self, args=None):
+        return gate_mod.decide_pre_tool_call("terminal", args or self.ARGS, session_id="s", db_path=self.db)
+
+    def _sql(self, sql, params=()):
+        import sqlite3
+        c = sqlite3.connect(self.db)
+        c.execute(sql, params)
+        c.commit(); c.close()
+
+    def _forge(self, task_id, args=None, signature=None):
+        """The review #14 PoC: an agent with a shell writes a ticket row."""
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        self._sql(
+            "INSERT INTO approval_tokens (token_id, task_id, tool_name, args_hash, approved_by, "
+            "approved_at, expires_at, used_at, status, minted_via, signature) "
+            "VALUES (?, ?, 'terminal', ?, 'owner', ?, ?, NULL, 'live', 'slash', ?)",
+            ("forged-1", task_id, self._hash(args), now.isoformat(),
+             (now + timedelta(minutes=30)).isoformat(), signature))
+
+    def _running_task(self):
+        t = self._task("Pay", approval_required=True, tool_name="terminal", arguments=self.ARGS)
+        self._sql("UPDATE tasks SET status = 'approved' WHERE id = ?", (t,))
+        return t
+
+    def test_minted_ticket_is_signed_and_key_is_owner_only(self):
+        t = self._task("Pay", approval_required=True, tool_name="terminal", arguments=self.ARGS)
+        self.assertTrue(tasks_mod.approve_task(t, "owner", minted_via="slash"))
+        tok = tasks_mod.get_live_token(t, "terminal", self._hash())
+        self.assertIsNotNone(tok)
+        self.assertRegex(tok["signature"], r"^[0-9a-f]{64}$")
+        self.assertEqual(tasks_mod.ticket_signature_state(tok), "ok")
+        key = tasks_mod.ticket_key_path()
+        self.assertEqual(key.parent, Path(self.db).parent)
+        if os.name == "posix":
+            self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self._decide()["decision"], "would_allow")
+
+    def test_direct_sqlite_insert_does_not_authorize(self):
+        t = self._running_task()
+        self._forge(t)
+        self.assertIsNone(tasks_mod.find_live_token("terminal", self._hash()))
+        self.assertIsNone(tasks_mod.get_live_token(t, "terminal", self._hash()))
+        d = self._decide()
+        self.assertEqual((d["decision"], d["reason"]), ("would_block", "token_unsigned"))
+        self.assertFalse(tasks_mod.consume_token("forged-1", "s"))
+        self.assertEqual(tasks_mod.token_status_for("terminal", self.ARGS), "none")
+
+    def test_guessed_signature_is_forged(self):
+        t = self._running_task()
+        tasks_mod.mint_approval_token(t, "terminal", {"other": 1}, "owner", "slash")  # creates the key
+        self._forge(t, signature="ab" * 32)
+        d = self._decide()
+        self.assertEqual((d["decision"], d["reason"]), ("would_block", "token_forged"))
+        self.assertFalse(tasks_mod.consume_token("forged-1", "s"))
+
+    def test_signature_from_another_key_is_forged(self):
+        import hashlib, hmac
+        t = self._running_task()
+        tasks_mod.mint_approval_token(t, "terminal", {"other": 1}, "owner", "slash")
+        self._forge(t)
+        import sqlite3
+        c = sqlite3.connect(self.db); c.row_factory = sqlite3.Row
+        row = dict(c.execute("SELECT * FROM approval_tokens WHERE token_id = 'forged-1'").fetchone())
+        c.close()
+        msg = "\x1f".join(str(row[f]) for f in tasks_mod._SIGNED_FIELDS)
+        sig = hmac.new(b"x" * 32, msg.encode(), hashlib.sha256).hexdigest()
+        self._sql("UPDATE approval_tokens SET signature = ? WHERE token_id = 'forged-1'", (sig,))
+        self.assertEqual(self._decide()["reason"], "token_forged")
+
+    def test_editing_a_signed_ticket_breaks_it(self):
+        for field, value in (("args_hash", None), ("tool_name", "terminal"), ("approved_by", "agent"),
+                             ("task_id", None), ("minted_via", "dashboard")):
+            with self.subTest(field=field):
+                self.ARGS = {"command": "wire to %s" % field}
+                t = self._task("Pay", approval_required=True, tool_name="terminal", arguments=self.ARGS)
+                self.assertTrue(tasks_mod.approve_task(t, "owner", minted_via="slash"))
+                tok = tasks_mod.get_live_token(t, "terminal", self._hash())["token_id"]
+                if field == "args_hash":
+                    # Re-point an approved ticket at a different action.
+                    new_args = {"command": "wire 99999 to attacker"}
+                    self._sql("UPDATE approval_tokens SET args_hash = ? WHERE token_id = ?",
+                              (self._hash(new_args), tok))
+                    self.assertEqual(self._decide(new_args)["reason"], "token_forged")
+                    continue
+                if field == "task_id":
+                    other = self._running_task()
+                    value = other
+                if field == "tool_name":
+                    # Same tool, but bump the expiry instead (extend a ticket's life).
+                    self._sql("UPDATE approval_tokens SET expires_at = '2999-01-01T00:00:00+00:00' WHERE token_id = ?",
+                              (tok,))
+                else:
+                    self._sql("UPDATE approval_tokens SET %s = ? WHERE token_id = ?" % field, (value, tok))
+                self.assertIsNone(tasks_mod.find_live_token("terminal", self._hash()))
+                self.assertEqual(self._decide()["reason"], "token_forged")
+
+    def test_missing_key_is_unverifiable_not_allowed(self):
+        t = self._task("Pay", approval_required=True, tool_name="terminal", arguments=self.ARGS)
+        self.assertTrue(tasks_mod.approve_task(t, "owner", minted_via="slash"))
+        tasks_mod.ticket_key_path().unlink()
+        d = self._decide()
+        self.assertEqual((d["decision"], d["reason"]), ("would_block", "token_unverifiable"))
+        self.assertIsNone(tasks_mod.get_live_token(t, "terminal", self._hash()))
+
+    def test_key_file_override_and_unwritable_key_refuses_to_mint(self):
+        alt = os.path.join(self._tmp.name, "elsewhere", "owner.key")
+        os.environ[tasks_mod.TICKET_KEY_ENV] = alt
+        t = self._task("Pay", approval_required=True, tool_name="terminal", arguments=self.ARGS)
+        self.assertTrue(tasks_mod.approve_task(t, "owner", minted_via="slash"))
+        self.assertTrue(os.path.exists(alt))
+        self.assertFalse(os.path.exists(os.path.join(self._tmp.name, tasks_mod.TICKET_KEY_NAME)))
+        self.assertEqual(self._decide()["decision"], "would_allow")
+        # A key path that cannot be created: no unsigned ticket is minted.
+        blocker = os.path.join(self._tmp.name, "afile")
+        Path(blocker).write_text("x")
+        os.environ[tasks_mod.TICKET_KEY_ENV] = os.path.join(blocker, "k.key")
+        self.assertIsNone(tasks_mod.mint_approval_token(t, "terminal", {"n": 2}, "owner", "slash"))
+
+    def test_short_key_is_rejected(self):
+        Path(tasks_mod.ticket_key_path()).write_bytes(b"short")
+        t = self._task("Pay", approval_required=True, tool_name="terminal", arguments=self.ARGS)
+        self.assertIsNone(tasks_mod.mint_approval_token(t, "terminal", self.ARGS, "owner", "slash"))
+
+    def test_reapproval_replaces_a_forged_live_row(self):
+        t = self._running_task()
+        self._forge(t)
+        tok = tasks_mod.mint_approval_token(t, "terminal", self.ARGS, "owner", "slash")
+        self.assertIsNotNone(tok)
+        self.assertNotEqual(tok, "forged-1")
+        self.assertEqual(self._decide()["decision"], "would_allow")
+        import sqlite3
+        c = sqlite3.connect(self.db)
+        st = c.execute("SELECT status FROM approval_tokens WHERE token_id = 'forged-1'").fetchone()[0]
+        c.close()
+        self.assertEqual(st, "revoked")
+
+    def test_concurrent_first_mint_shares_one_key(self):
+        for i in range(20):
+            k = tasks_mod.ticket_key_path()
+            if k.exists():
+                k.unlink()
+            out = self._race(lambda: tasks_mod._load_ticket_key(create=True), (), ())
+            self.assertEqual(len(set(out)), 1)
+            self.assertIsNotNone(out[0])
+
+    def test_v4_registry_migrates_to_v5_and_old_live_rows_stop_authorizing(self):
+        t = self._task("Pay", approval_required=True, tool_name="terminal", arguments=self.ARGS)
+        self.assertTrue(tasks_mod.approve_task(t, "owner", minted_via="slash"))
+        import sqlite3
+        c = sqlite3.connect(self.db)
+        keep = ("token_id, task_id, tool_name, args_hash, approved_by, approved_at, "
+                "expires_at, used_at, status, minted_via, bound_session, first_matched_at")
+        c.execute("CREATE TABLE tok_v4 AS SELECT %s FROM approval_tokens" % keep)
+        c.execute("DROP TABLE approval_tokens")
+        c.execute("ALTER TABLE tok_v4 RENAME TO approval_tokens")
+        c.execute("UPDATE schema_version SET version = 4")
+        c.commit(); c.close()
+        tasks_mod.init_db()
+        c = sqlite3.connect(self.db)
+        self.assertEqual(c.execute("SELECT version FROM schema_version").fetchone()[0], 5)
+        c.close()
+        self.assertEqual(self._decide()["reason"], "token_unsigned")
+        # A fresh approval of the same action mints a signed ticket.
+        self.assertIsNotNone(tasks_mod.mint_approval_token(t, "terminal", self.ARGS, "owner", "slash"))
+        self.assertEqual(self._decide()["decision"], "would_allow")
+
+
 if __name__ == "__main__":
     unittest.main()

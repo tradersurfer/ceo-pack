@@ -290,5 +290,106 @@ class TestCompatAndHooks(unittest.TestCase):
         self.assertIsNone(mod._on_post_tool_call())
 
 
+import org_state as org_mod  # noqa: E402
+
+
+class TestOrgSwitchCannotBlindTheGate(_RegistryCase):
+    """#22: switching CEO Pack off no longer stops gate observation, and
+    every flip is audited with the surface that made it."""
+
+    def _hook_module(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "ceo_pack_gatecheck", ROOT / "__init__.py", submodule_search_locations=[str(ROOT)])
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["ceo_pack_gatecheck"] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_flip_is_audited_with_actor(self):
+        org_mod.set_on(False, actor="owner (dashboard)")
+        org_mod.set_on(False, actor="agent?")
+        org_mod.set_on(True, actor="owner (/ceo)")
+        rows = tasks_mod.get_gate_decisions(10, db_path=self.db)
+        got = [(r["decision"], r["reason"]) for r in reversed(rows)]
+        self.assertEqual(got, [("org_off", "switched"), ("org_off", "unchanged"), ("org_on", "switched")])
+        self.assertEqual(rows[0]["actor"], "owner (/ceo)")
+
+    def test_gate_observes_while_org_is_off(self):
+        mod = self._hook_module()
+        seen = []
+        mod._GATE_OBSERVER = lambda **kw: seen.append(kw.get("tool_name"))
+        org_mod.set_on(False, actor="test")
+        self.assertIsNone(mod._on_pre_tool_call(tool_name="terminal", args={"command": "ls"}))
+        self.assertEqual(seen, ["terminal"])
+
+    def test_approval_tool_still_blocked_while_off(self):
+        mod = self._hook_module()
+        org_mod.set_on(False, actor="test")
+        out = mod._on_pre_tool_call(tool_name="ceo_task_approve", args={})
+        self.assertEqual(out["action"], "block")
+
+
+class TestStrictGatePolicy(_RegistryCase):
+    """#15: opt-in default-deny. Effect-capable and unknown tools are
+    Type 1 unless allow-listed; read-only and own tools are untouched."""
+
+    def setUp(self):
+        super().setUp()
+        orch.reset_install_config()
+
+    def tearDown(self):
+        orch.reset_install_config()
+        super().tearDown()
+
+    def _decide(self, tool, args):
+        return gate_mod.decide_pre_tool_call(tool, args, session_id="s", db_path=self.db)
+
+    def test_narrow_is_default_and_unchanged(self):
+        self.assertEqual(orch.INSTALL["gate_policy"], "narrow")
+        self.assertEqual(self._decide("terminal", {"command": "rm -rf build"})["decision"], "type2")
+
+    def test_strict_blocks_effect_and_unknown_tools(self):
+        orch.apply_install_config({"gate_policy": "strict"})
+        for tool in ("terminal", "write_file", "mcp_stripe_create_refund", "delegate_task"):
+            out = self._decide(tool, {"id": "re_123", "amount": 4200})
+            self.assertEqual((out["decision"], out["reason"]), ("would_block", "strict_policy"), tool)
+        self.assertTrue(gate_mod._is_type1("terminal", {"command": "ls"}))
+
+    def test_strict_leaves_read_only_and_own_tools(self):
+        orch.apply_install_config({"gate_policy": "strict"})
+        for tool in ("read_file", "web_search", "ceo_brief"):
+            self.assertEqual(self._decide(tool, {"q": "x"})["decision"], "type2", tool)
+
+    def test_allow_list_exempts_exact_names(self):
+        orch.apply_install_config({"gate_policy": "strict", "gate_allow_tools": "mcp_calendar_list, todo_write"})
+        self.assertEqual(self._decide("mcp_calendar_list", {"d": "today"})["decision"], "type2")
+        self.assertEqual(self._decide("mcp_calendar_list_all", {"d": "today"})["decision"], "would_block")
+
+    def test_risk_cue_still_wins_over_allow_list(self):
+        orch.apply_install_config({"gate_policy": "strict", "gate_allow_tools": "mcp_pay"})
+        out = self._decide("mcp_pay", {"note": "wire $50k to the vendor"})
+        self.assertEqual((out["decision"], out["reason"]), ("would_block", "no_token"))
+
+    def test_bad_values_refused(self):
+        out = orch.apply_install_config({"gate_policy": "off", "gate_allow_tools": "ok_tool,rm -rf /"})
+        self.assertEqual(orch.INSTALL["gate_policy"], "narrow")
+        self.assertEqual(orch.INSTALL["gate_allow_tools"], ())
+        self.assertTrue(out)
+
+    def test_ticket_still_allows_under_strict(self):
+        orch.apply_install_config({"gate_policy": "strict"})
+        args = {"command": "deploy --prod"}
+        tid = self._task_with_ticket("terminal", args)
+        out = self._decide("terminal", args)
+        self.assertEqual((out["decision"], out["task_id"]), ("would_allow", tid))
+
+    def _task_with_ticket(self, tool, args):
+        run = tasks_mod.create_task_run("goal", "CTO")
+        tid = tasks_mod.create_task(run, "CTO", "deploy", approval_required=True, tool_name=tool, arguments=args)
+        self.assertTrue(tasks_mod.approve_task(tid, "owner", minted_via="slash"))
+        return tid
+
+
 if __name__ == "__main__":
     unittest.main()

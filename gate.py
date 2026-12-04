@@ -116,14 +116,47 @@ def _classify(tool_name: str, args: Any) -> tuple:
     """(is_type1, uncertain). uncertain is True when the argument scan
     could not read the whole payload — that counts as Type 1 (fail
     closed), reported as uncertain_classification."""
+    is_type1, uncertain, _strict = _classify_ex(tool_name, args)
+    return is_type1, uncertain
+
+
+def _policy() -> str:
+    try:
+        p = _orch().INSTALL.get("gate_policy", "narrow")
+    except Exception:
+        return "narrow"
+    return p if p in ("narrow", "strict") else "narrow"
+
+
+def _strict_type1(tool_name: str) -> bool:
+    """Strict policy (security review #15): default-deny. Any tool that
+    can change something — effect-capable core tools and every connector,
+    MCP or unknown tool — is Type 1 unless the owner listed it in
+    gate_allow_tools. Read-only core tools and CEO Pack's own tools stay
+    Type 2."""
+    if _policy() != "strict" or _watch_reason(tool_name) is None:
+        return False
+    try:
+        allowed = set(_orch().INSTALL.get("gate_allow_tools") or ())
+    except Exception:
+        allowed = set()
+    return tool_name not in allowed
+
+
+def _classify_ex(tool_name: str, args: Any) -> tuple:
+    """(is_type1, uncertain, strict_hit)."""
     o = _orch()
     if tool_name in o.APPROVAL_TOOLS or tool_name in o.SIDE_EFFECT_TOOLS:
-        return True, False
+        return True, False, False
     if tool_name in _OWN_TOOLS:
-        return False, False
+        return False, False, False
     flags = o.infer_risk_in_call(args)
     uncertain = getattr(o, "UNCERTAIN_FLAG", None) in flags
-    return bool(flags), uncertain
+    if flags:
+        return True, uncertain, False
+    if _strict_type1(tool_name):
+        return True, False, True
+    return False, False, False
 
 
 def _watch_reason(tool_name: str) -> Optional[str]:
@@ -189,7 +222,7 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
                 "mode": "warn"}
 
     # Step 2: Type 1 or not (narrow net; an unreadable payload is Type 1).
-    is_type1, uncertain = _classify(tool_name, args)
+    is_type1, uncertain, strict_hit = _classify_ex(tool_name, args)
     if not is_type1:
         # Watch data for answer #2: an unflagged call to a tool that can
         # change things gets an "observed" row (tool + args hash + session,
@@ -217,6 +250,8 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
     reason = _no_token_reason(tool_name, args_hash, db_path)
     if uncertain and reason == "no_token":
         reason = "uncertain_classification"
+    elif strict_hit and reason == "no_token":
+        reason = "strict_policy"
     _audit(decision="would_block", tool_name=tool_name, args_hash=args_hash,
            session_id=session_id, reason=reason, db_path=db_path)
     return {"decision": "would_block", "reason": reason, "token_id": None,

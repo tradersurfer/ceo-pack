@@ -726,7 +726,7 @@ def org_on_route(body: dict):
     on = (body or {}).get("on") if isinstance(body, dict) else None
     if not isinstance(on, bool):
         raise HTTPException(status_code=400, detail="on must be true or false.")
-    state = _org.set_on(on)
+    state = _org.set_on(on, actor="owner (dashboard)")
     return {"status": "success", "mode": state["mode"], "ceo_on": state["ceo_on"]}
 
 

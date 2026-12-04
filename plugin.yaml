@@ -38,6 +38,8 @@ config_schema:
   model_choice: {type: str, default: "free_default", label: "Model choice", description: "free_default (Nemotron 3 Ultra free), free_worker, free_worker_2, paid_value, or paid_flagship. Free lineups change — verify live."}
   model_provider: {type: str, default: "auto", label: "Model provider", description: "openrouter, zen, nous, or auto."}
   cost_mode: {type: str, default: "free", label: "Cost mode", description: "free, paid_value, or paid_flagship. Paid flagship is an override, not a default."}
+  gate_policy: {type: str, default: "narrow", label: "Type 1 gate policy", description: "narrow (default): host tools are Type 1 only when their arguments read as risky. strict: every tool that can change something (shell, files, code, browser, connectors, unknown tools) needs an owner ticket unless listed in gate_allow_tools. Stage 1 only logs either way."}
+  gate_allow_tools: {type: str, default: "", label: "Tools allowed without a ticket (strict policy)", description: "Comma-separated exact tool names the strict policy treats as read-only, e.g. mcp_calendar_list. Ignored under narrow."}
   head_seat: {type: str, default: "CEO", label: "Head seat", description: "The seat that holds priorities and the decision log. Default CEO. The human owner is still the final approval gate."}
   head_profile: {type: str, default: "", label: "Head profile", description: "Optional Hermes profile bound to the head seat. Empty uses the reference agent."}
   alias_ceo: {type: str, default: "", label: "CEO display name", description: "Optional display name for the CEO seat, e.g. Billy. Empty uses CEO."}

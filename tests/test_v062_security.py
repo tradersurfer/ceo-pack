@@ -741,5 +741,58 @@ class TestRobustness(_RegistryCase):
         self.assertFalse(calm["approval_required"])
 
 
+class TestDelegationAndInstall(_RegistryCase):
+    """#26: profile delegation is bound to a seat's task; #27: install
+    commands are pinned and the reply permission is opt-in."""
+
+    CONFIG = {"backends": {"ceo_pack": {"seats": [
+        {"seat": "CFO", "type": "profile_route", "profile": "finance-bot"},
+        {"seat": "CMO", "type": "profile_route", "profile": "marketing-bot"}]}}}
+
+    def setUp(self):
+        super().setUp()
+        import delegation_provider as dp
+        self.dp = dp
+        self.provider = dp.CEODelegationProvider()
+
+    def _assigned(self, seat):
+        run = tasks_mod.create_task_run("g", seat)
+        t = tasks_mod.create_task(run, seat, "work")
+        tasks_mod.move_to_assigned(t)
+        return t
+
+    def test_cmo_task_cannot_borrow_cfo_profile(self):
+        cmo_task = self._assigned("CMO")
+        with self.assertRaises(self.dp.DelegationRouteError):
+            self.provider.route_task({"seat": "CFO", "goal": "x", "task_id": cmo_task}, self.CONFIG)
+        route = self.provider.route_task({"seat": "CMO", "goal": "x", "task_id": cmo_task}, self.CONFIG)
+        self.assertEqual(route["profile"], "marketing-bot")
+        rows = [r for r in tasks_mod.get_gate_decisions(10) if r["decision"] == "delegation"]
+        self.assertEqual([r["reason"] for r in reversed(rows)], ["refused_task_belongs_to_CMO", "routed"])
+
+    def test_bad_profile_name_refused_and_not_savable(self):
+        _load_hooks("ceo_pack_storecheck")
+        import importlib
+        ds = importlib.import_module("ceo_pack_storecheck.delegation_store")
+        cfg = {"backends": {"ceo_pack": {"seats": [
+            {"seat": "CFO", "type": "profile_route", "profile": "../other; rm -rf"}]}}}
+        with self.assertRaises(self.dp.DelegationRouteError):
+            self.provider.route_task({"seat": "CFO", "goal": "x", "task_id": self._assigned("CFO")}, cfg)
+        self.assertTrue(ds.validate_seat_config({"seat": "CFO", "type": "profile_route", "profile": "a b"}, {}))
+
+    def test_task_id_offered_when_a_profile_seat_exists(self):
+        self.assertIn("task_id", self.provider.task_parameters(self.CONFIG))
+
+    def test_install_pins_release_without_git_and_reply_line_is_separate(self):
+        import seat_profiles as sp
+        from unittest import mock
+        with mock.patch.object(sp, "install_revision", return_value=None):
+            out = sp.install_commands(["cfo-agent"], source=sp.DEFAULT_SOURCE)
+        self.assertRegex(out["bash"], r"--ref v\d+\.\d+\.\d+ --enable")
+        for shell in ("bash", "powershell"):
+            self.assertNotIn("allow_gateway_injection", out[shell])
+            self.assertIn("allow_gateway_injection true", out[shell + "_replies"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1955,6 +1955,10 @@ function createCeoChatWire(deps) {
 
     var cmds = st.commands || {};
     var text = cmds[os] || "";
+    var replies = cmds[os + "_replies"] || "";
+    function copyReplies() {
+      try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(replies); } catch (e) { /* ignore */ }
+    }
     function copy() {
       var done = function () { setCopied(true); setTimeout(function () { setCopied(false); }, 1600); };
       try {
@@ -1994,8 +1998,17 @@ function createCeoChatWire(deps) {
                 className: cn("ceo-linklike", os === "bash" && "ceo-team-os-on"), onClick: function () { setOs("bash"); } }, "Mac / Linux")),
             h("pre", { className: "ceo-chat-code ceo-install-cmd" }, text),
             h("p", { className: "ceo-note" },
-              "For each agent this installs CEO Pack at the same version you run, switches it on, and lets its /ceo commands reply in chat. " +
-              "Then restart that agent's gateway, or Hermes Desktop, so it loads."))
+              "For each agent this installs CEO Pack at the same version you run and switches it on. " +
+              "Then restart that agent's gateway, or Hermes Desktop, so it loads."),
+            replies
+              ? h("details", { className: "ceo-team-optional" },
+                  h("summary", null, "Optional: let each agent's /ceo commands reply in chat"),
+                  h("p", { className: "ceo-note" },
+                    "This turns on Hermes' allow_gateway_injection for CEO Pack in each agent, so a /ceo command can start the agent's reply itself. " +
+                    "It also lets CEO Pack add messages to those chats. Leave it off if you'd rather type the follow-up yourself."),
+                  h("pre", { className: "ceo-chat-code ceo-install-cmd" }, replies),
+                  h("button", { type: "button", className: "ceo-btn", onClick: copyReplies }, "Copy this line"))
+              : null)
         : null,
       props.error ? h("p", { className: "ceo-note ceo-setup-errors" }, props.error) : null,
       h("div", { className: "ceo-team-actions" },

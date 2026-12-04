@@ -557,29 +557,32 @@ class TestMigration(GateBase):
 
 
 class TestDelegationGap(GateBase):
-    """Stage 1 leaves routing unchanged: route_task cannot know whether
-    the target profile has ceo-pack installed (no cross-profile plugin
-    list exists in the host APIs the provider can call), so there is no
-    verifiable mechanism to refuse a profile-routed Type 1 task. The gap
-    is documented in the design doc §10; this test pins the current
-    behavior so a future refusal is a deliberate, tested change."""
+    """Changed in 0.6.2 (security review #26): the deliberate, tested
+    change this class used to anticipate. A profile route runs the
+    subagent with that profile's keys and connectors, so it now needs a
+    registry task owned by the seat that is assigned or running — an
+    unapproved Type 1 task can never get there."""
 
-    def test_profile_routed_type1_task_is_not_refused(self):
+    CONFIG = {"backends": {"ceo_pack": {"seats": [
+        {"seat": "CFO", "type": "profile_route", "profile": "builder"}]}}}
+
+    def test_profile_routed_type1_task_without_task_id_is_refused(self):
         provider = dp.CEODelegationProvider()
-        # settings() reads config["backends"]["ceo_pack"] directly (no
-        # "delegation" wrapper); seats is a list of seat configs.
-        config = {
-            "backends": {"ceo_pack": {
-                "seats": [
-                    {"seat": "CFO", "type": "profile_route", "profile": "builder"},
-                ],
-            }},
-        }
         task = {"seat": "CFO", "goal": "Pay invoice",
                 "approval_required": True, "action_tool": ACTION_TOOL,
                 "arguments": ACTION_ARGS}
-        route = provider.route_task(task, config)
-        self.assertEqual(route, {"profile": "builder", "label": "CFO (profile: builder)"})
+        with self.assertRaises(dp.DelegationRouteError):
+            provider.route_task(task, self.CONFIG)
+
+    def test_unapproved_type1_task_is_refused_approved_one_routes(self):
+        provider = dp.CEODelegationProvider()
+        task_id = self.make_task(tool_name=ACTION_TOOL, arguments=ACTION_ARGS)
+        with self.assertRaises(dp.DelegationRouteError):
+            provider.route_task({"seat": "CFO", "goal": "Pay", "task_id": task_id}, self.CONFIG)
+        self.assertTrue(self.approve_task(task_id))
+        tasks_mod.move_to_assigned(task_id, db_path=self.db)
+        route = provider.route_task({"seat": "CFO", "goal": "Pay", "task_id": task_id}, self.CONFIG)
+        self.assertEqual(route["profile"], "builder")
 
 
 if __name__ == "__main__":

@@ -377,7 +377,19 @@ DEFAULT_SOURCE = "https://github.com/tradersurfer/ceo-pack.git"
 _SAFE_SOURCE_RE = re.compile(
     r"^(?:https://[A-Za-z0-9.-]+(?::\d{1,5})?(?:/[A-Za-z0-9._~-]+)+/?"
     r"|git@[A-Za-z0-9.-]+:[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*)$")
-_SAFE_REV_RE = re.compile(r"^[0-9a-f]{40}$")
+_SAFE_REV_RE = re.compile(r"^(?:[0-9a-f]{40}|v\d+\.\d+\.\d+)$")
+
+
+def release_tag() -> Optional[str]:
+    """``v<version>`` from plugin.yaml: the pin used when there is no .git to
+    read a commit from, so seats never install whatever is on main at that
+    moment (review #27). None when the manifest can't be read."""
+    try:
+        text = (Path(__file__).resolve().parent / "plugin.yaml").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    m = re.search(r"^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$", text, re.M)
+    return "v" + m.group(1) if m else None
 
 
 def _git_dir() -> Optional[Path]:
@@ -456,29 +468,35 @@ def seat_install_profiles(db_path: Optional[str] = None) -> list:
 
 def install_commands(profiles: list, source: Optional[str] = None, revision: Optional[str] = None) -> dict:
     """Hermes' own commands to put CEO Pack in each seat profile, for
-    PowerShell and for bash/zsh. Each installs + enables CEO Pack and turns
-    on slash-command replies (allow_gateway_injection) for that profile."""
+    PowerShell and for bash/zsh: install (pinned) + enable.
+
+    Letting /ceo commands reply in chat (allow_gateway_injection) widens
+    where plugin code can add user-role turns, so it is a separate,
+    explained, opt-in block (``*_replies``), never part of the install
+    lines (review #27)."""
     src = source or install_source()
     if not _SAFE_SOURCE_RE.fullmatch(src):
         src = DEFAULT_SOURCE   # never paste an unvetted string into a shell
-    rev = revision if revision is not None else install_revision()
+    rev = revision if revision is not None else (install_revision() or release_tag())
     if rev and not _SAFE_REV_RE.fullmatch(rev):
         rev = None
     profiles = [p for p in profiles if isinstance(p, str) and _NAME_RE.match(p)]
     pin = (" --ref %s" % rev) if rev else ""
     key = "plugins.entries.%s.allow_gateway_injection" % PLUGIN_NAME
     if not profiles:
-        return {"powershell": "", "bash": "", "source": src}
+        return {"powershell": "", "bash": "", "powershell_replies": "", "bash_replies": "",
+                "source": src, "ref": rev}
     names = ", ".join("'%s'" % p for p in profiles)
     ps = ("foreach ($p in @(%s)) {\n"
           "  hermes -p $p plugins install %s%s --enable\n"
-          "  hermes -p $p config set %s true\n"
-          "}") % (names, src, pin, key)
+          "}") % (names, src, pin)
     sh = ("for p in %s; do\n"
           "  hermes -p \"$p\" plugins install %s%s --enable\n"
-          "  hermes -p \"$p\" config set %s true\n"
-          "done") % (" ".join(profiles), src, pin, key)
-    return {"powershell": ps, "bash": sh, "source": src}
+          "done") % (" ".join(profiles), src, pin)
+    ps_r = "foreach ($p in @(%s)) { hermes -p $p config set %s true }" % (names, key)
+    sh_r = "for p in %s; do hermes -p \"$p\" config set %s true; done" % (" ".join(profiles), key)
+    return {"powershell": ps, "bash": sh, "powershell_replies": ps_r, "bash_replies": sh_r,
+            "source": src, "ref": rev}
 
 
 def _profile_dir(name: str) -> Optional[Path]:

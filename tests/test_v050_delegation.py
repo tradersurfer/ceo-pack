@@ -172,8 +172,22 @@ class ProviderRouteTests(unittest.TestCase):
         self.assertNotIn("api_mode", route)
 
     def test_profile_route(self):
-        route = self.provider.route_task({"seat": "CTO", "goal": "Deploy"}, self.config)
-        self.assertEqual(route, {"profile": "builder", "label": "CTO (profile: builder)"})
+        # 0.6.2 (review #26): a profile route needs a registry task owned by
+        # the seat, assigned or running.
+        import tasks as tasks_mod
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        with mock.patch.dict(os.environ, {"CEO_PACK_TASK_DB": os.path.join(tmp.name, "d.db")}):
+            tasks_mod.init_db()
+            run = tasks_mod.create_task_run("Deploy", "CTO")
+            tid = tasks_mod.create_task(run, "CTO", "Deploy")
+            with self.assertRaises(dp.DelegationRouteError):
+                self.provider.route_task({"seat": "CTO", "goal": "Deploy"}, self.config)
+            with self.assertRaises(dp.DelegationRouteError):     # proposed, not assigned
+                self.provider.route_task({"seat": "CTO", "goal": "Deploy", "task_id": tid}, self.config)
+            tasks_mod.move_to_assigned(tid)
+            route = self.provider.route_task({"seat": "CTO", "goal": "Deploy", "task_id": tid}, self.config)
+        self.assertEqual(route, {"profile": "builder", "label": "CTO (profile: builder, task %s)" % tid[:8]})
 
     def test_no_seat_and_unknown_seat_fall_back_to_parent(self):
         self.assertEqual(self.provider.route_task({"goal": "x"}, self.config), {})

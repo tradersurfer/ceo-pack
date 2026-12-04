@@ -1360,6 +1360,27 @@ function createCeoChatWire(deps) {
   // Stage 1 gate: the note under the buttons says whether approving this
   // task mints a one-time ticket for its recorded action, or is approval
   // only (no action recorded). Warn mode only — nothing is enforced yet.
+  // Review #16: the owner approves the exact action, shown redacted, not
+  // the agent-written title. Approve sends the action's confirm code.
+  function ActionPreview(props) {
+    var t = props.task;
+    if (!t.action_tool) return null;
+    var parsed = null;
+    try { parsed = t.action_preview ? JSON.parse(t.action_preview) : null; } catch (e) { parsed = null; }
+    return h("div", { className: "ceo-action-preview" },
+      h("p", { className: "ceo-note" },
+        h("strong", null, "You are approving this exact action. "),
+        "The title above is written by the agent; check the action, not the title."),
+      h("p", null, h("strong", null, "Tool: "), t.action_tool),
+      parsed
+        ? h("pre", { className: "ceo-preview-args" }, JSON.stringify(parsed.arguments, null, 2))
+        : h("p", { className: "ceo-note" }, "Recorded before previews existed: its arguments cannot be shown. Reject it and ask for a new one."),
+      parsed && parsed.truncated
+        ? h("p", { className: "ceo-warn" }, "Part of this action is too long to show and is hidden. Do not approve unless you trust where it came from.")
+        : null,
+      h("p", { className: "ceo-note" }, "Secret-looking values show as [redacted]. Confirm code: " + (t.confirm_code || "—")));
+  }
+
   function ApprovalRow(props) {
     var t = props.task;
     var _s = useState(t.seat || "");
@@ -1374,11 +1395,12 @@ function createCeoChatWire(deps) {
         h("span", { className: "ceo-pending-badge" }, "Pending"),
         t.approval_required ? h(Badge, { className: "ceo-type1" }, "Type 1") : null),
       h(TaskCard, { task: t, selected: props.selected, onSelect: props.onSelect, changed: props.changed }),
+      h(ActionPreview, { task: t }),
       h("div", { className: "ceo-approval-actions" },
         h(Button, {
           className: "ceo-approve",
           disabled: props.busy === "approve:" + key,
-          onClick: function () { props.onApprove(key); },
+          onClick: function () { props.onApprove(key, t.confirm_code); },
         }, props.busy === "approve:" + key ? "Approving…" : "Approve"),
         h(Button, {
           className: "ceo-reject",
@@ -2556,7 +2578,7 @@ function createCeoChatWire(deps) {
                 changed: changed.tasks[t.task_id],
                 seats: roster ? roster.seats : [],
                 busy: writeBusy,
-                onApprove: function (id) { doWrite("approve:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/approve", {})); },
+                onApprove: function (id, code) { doWrite("approve:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/approve", code ? { confirm: code } : {})); },
                 onReject: function (id) { doWrite("reject:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/reject", {})); },
                 onAssign: function (id, seat) { doWrite("assign:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/assign", { owner: seat })); },
               });

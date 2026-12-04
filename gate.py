@@ -39,11 +39,13 @@ def _audit(
     token_id: Optional[str] = None,
     approved_by: Optional[str] = None,
     reason: Optional[str] = None,
+    args_preview: Optional[str] = None,
 ) -> None:
     """Best-effort audit write; never raises (log_gate_decision already
     swallows its own errors)."""
     _tasks.log_gate_decision(
         decision=decision, tool_name=tool_name, args_hash=args_hash,
+        args_preview=args_preview,
         task_id=task_id, token_id=token_id, approved_by=approved_by,
         actor="gate", session_id=session_id, reason=reason, mode="warn",
         db_path=db_path,
@@ -196,6 +198,17 @@ def _no_token_reason(tool_name: str, args_hash: Optional[str], db_path: Optional
     return "no_token"
 
 
+def _preview(tool_name: str, args: Any) -> Optional[str]:
+    """Redacted preview for reviewable audit rows (review #23), only when
+    the owner turned on gate_audit_previews. Never raises."""
+    try:
+        if not _orch().INSTALL.get("gate_audit_previews"):
+            return None
+        return _tasks.action_preview(tool_name, args)
+    except Exception:
+        return None
+
+
 def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optional[str]) -> dict:
     """The §4 decision order (warn mode). May raise on registry /
     classification errors; decide_pre_tool_call turns those into
@@ -231,7 +244,8 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
         watch = _watch_reason(tool_name)
         if watch:
             _audit(decision="observed", tool_name=tool_name, args_hash=args_hash,
-                   session_id=session_id, reason=watch, db_path=db_path)
+                   session_id=session_id, reason=watch, db_path=db_path,
+                   args_preview=_preview(tool_name, args))
         return {"decision": "type2", "reason": watch, "token_id": None,
                 "task_id": None, "mode": "warn"}
 
@@ -253,7 +267,8 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
     elif strict_hit and reason == "no_token":
         reason = "strict_policy"
     _audit(decision="would_block", tool_name=tool_name, args_hash=args_hash,
-           session_id=session_id, reason=reason, db_path=db_path)
+           session_id=session_id, reason=reason, db_path=db_path,
+           args_preview=_preview(tool_name, args))
     return {"decision": "would_block", "reason": reason, "token_id": None,
             "task_id": None, "mode": "warn"}
 

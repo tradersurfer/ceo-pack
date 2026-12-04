@@ -22,7 +22,7 @@ DB_NAME = "ceo_pack_tasks.db"
 # Registry schema version. v2 adds the Type 1 gate tables (approval_tokens,
 # gate_audit, tool_intents) and the action_tool / action_args_hash columns
 # on tasks. Migrations are additive only; see _migrate().
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 PRAGMA journal_mode = WAL;
@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     parent_task_id TEXT,                 -- for subtasks
     metadata TEXT,                       -- JSON for extensible fields
     action_tool TEXT,                    -- exact host tool the task will execute (Type 1 gate, Stage 1)
-    action_args_hash TEXT                -- SHA-256 hex of the canonical arguments (hash only, never values)
+    action_args_hash TEXT,               -- SHA-256 hex of the canonical arguments
+    action_preview TEXT                  -- v3: redacted canonical rendering shown to the owner at approval (secrets masked)
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_run_id ON tasks(run_id);
@@ -130,7 +131,8 @@ CREATE TABLE IF NOT EXISTS gate_audit (
     actor TEXT,                          -- "gate" for hook decisions; approver for mint/revoke events
     session_id TEXT,                     -- host session id from hook kwargs, when present
     reason TEXT,                         -- token_match | no_token | token_expired | token_used | token_revoked | modified_arguments | registry_unavailable | hook_error | uncertain_classification | unflagged_effect_tool | unflagged_unknown_tool
-    mode TEXT NOT NULL                   -- enforcement mode live at decision time ("warn" in Stage 1)
+    mode TEXT NOT NULL,                  -- enforcement mode live at decision time ("warn" in Stage 1)
+    args_preview TEXT                    -- v3: redacted preview for would_block / observed rows (secrets masked)
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_at ON gate_audit(at);
@@ -336,6 +338,18 @@ def _migrate(conn: sqlite3.Connection) -> None:
         # two rows, and UPDATE would collide on the PRIMARY KEY.
         conn.execute("DELETE FROM schema_version")
         conn.execute("INSERT INTO schema_version (version) VALUES (2)")
+        version = 2
+    if version < 3:
+        # v3 (security review #16 / #23): redacted previews so the owner
+        # approves and audits a rendering of the action, not a hash.
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+        if "action_preview" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN action_preview TEXT")
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(gate_audit)").fetchall()}
+        if "args_preview" not in cols:
+            conn.execute("ALTER TABLE gate_audit ADD COLUMN args_preview TEXT")
+        conn.execute("DELETE FROM schema_version")
+        conn.execute("INSERT INTO schema_version (version) VALUES (3)")
 
 
 def init_db(db_path: Optional[str] = None) -> None:
@@ -458,13 +472,14 @@ def create_task(
                 id, run_id, task_key, seat, title, description, status, priority,
                 owner, model_route, due_date, created_at, updated_at,
                 approval_required, risk_flags, parent_task_id, metadata,
-                action_tool, action_args_hash
-            ) VALUES (?, ?, ?, ?, ?, ?, 'proposed', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                action_tool, action_args_hash, action_preview
+            ) VALUES (?, ?, ?, ?, ?, ?, 'proposed', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 task_id, run_id, task_key, seat, title, description,
                 owner, model_route, due_date, now, now,
                 approval_required, json.dumps(risk_flags or []), parent_task_id,
-                json.dumps(metadata or {}), action_tool, action_hash
+                json.dumps(metadata or {}), action_tool, action_hash,
+                action_preview(action_tool, arguments) if action_tool else None
             )
         )
         _log_history(conn, task_id, None, "proposed", "system", "Task created")
@@ -704,12 +719,16 @@ def approve_task(task_id: str, approved_by: str, note: Optional[str] = None, too
         if not row:
             return False
         action_tool, action_hash = _action_pair(tool_name, arguments)
-        if action_tool is None and row["action_tool"] and row["action_args_hash"]:
+        preview = action_preview(action_tool, arguments) if action_tool else None
+        if row["action_tool"] and row["action_args_hash"]:
+            # A recorded action is fixed: approval covers exactly what the
+            # owner was shown, never a different action passed at approval.
             action_tool = row["action_tool"]
             action_hash = row["action_args_hash"]
+            preview = None
         cur = conn.execute(
-            "UPDATE tasks SET status = 'approved', approved_at = ?, approved_by = ?, updated_at = ?, action_tool = COALESCE(?, action_tool), action_args_hash = COALESCE(?, action_args_hash) WHERE id = ? AND status = 'proposed'",
-            (now, approved_by, now, action_tool, action_hash, task_id)
+            "UPDATE tasks SET status = 'approved', approved_at = ?, approved_by = ?, updated_at = ?, action_tool = COALESCE(?, action_tool), action_args_hash = COALESCE(?, action_args_hash), action_preview = COALESCE(?, action_preview) WHERE id = ? AND status = 'proposed'",
+            (now, approved_by, now, action_tool, action_hash, preview, task_id)
         )
         changed = cur.rowcount == 1
         if changed:
@@ -1231,6 +1250,94 @@ def canonical_args_hash(arguments: Any) -> Optional[str]:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+_PREVIEW_STR = 400        # longest string shown whole; longer ones show head + tail
+_PREVIEW_TOTAL = 6000     # whole preview budget
+_PREVIEW_DEPTH = 12
+# Preview masking is deliberately wider than the credential scan: a false
+# positive only hides a few characters from the owner, a miss stores a
+# secret in plain text. Applied to substrings, so "echo <key>" still reads
+# as "echo [redacted]".
+_PREVIEW_EXTRA_MASKS = [
+    re.compile(r"\b[sprk]k_(?:live|test)_\S+"),
+    re.compile(r"(?i)\b[\w\-]*(?:secret|token|apikey|api_key|passwd|password|credential)[\w\-]*\s*[:=]\s*[\"']?[^\s\"',;]+"),
+    re.compile(r"[A-Za-z0-9+/_\-]{48,}={0,2}"),
+]
+
+
+def _mask_secrets(text: str, patterns) -> tuple:
+    hit = False
+    for pat in patterns:
+        text, n = pat.subn("[redacted]", text)
+        hit = hit or n > 0
+    return text, hit
+
+
+def action_preview(tool_name: Optional[str], arguments: Any) -> Optional[str]:
+    """Redacted canonical rendering of an exact action, for the owner.
+
+    JSON {"tool", "arguments", "truncated"}: keys sorted, values whose key
+    or content reads as a credential replaced by "[redacted]", long
+    strings shown as head + "…[N chars hidden]…" + tail. ``truncated`` is
+    true whenever anything was hidden, so every surface can say so — a
+    long payload cannot silently push the dangerous part out of view.
+    Returns None when there is no valid action."""
+    if not isinstance(tool_name, str) or not tool_name.strip() or not isinstance(arguments, dict):
+        return None
+    try:
+        try:
+            from . import orchestration as o
+        except ImportError:
+            import orchestration as o
+        is_secret_value, is_secret_key, norm = o._value_is_secret, o._is_secret_key, o._norm
+        patterns = list(o._SECRET_VALUE_PATTERNS) + _PREVIEW_EXTRA_MASKS
+    except Exception:
+        is_secret_value = is_secret_key = lambda _x: False
+        norm = str
+        patterns = list(_PREVIEW_EXTRA_MASKS)
+    hidden = [False]
+
+    def walk(v, depth):
+        if depth > _PREVIEW_DEPTH:
+            hidden[0] = True
+            return "[nested too deep]"
+        if isinstance(v, dict):
+            out = {}
+            for k in sorted(v, key=lambda x: str(x)):
+                label = "[redacted key]" if is_secret_value(str(k)) else str(k)
+                if label == "[redacted key]" or is_secret_key(k):
+                    out[label] = "[redacted]"
+                else:
+                    out[label] = walk(v[k], depth + 1)
+            return out
+        if isinstance(v, (list, tuple)):
+            return [walk(x, depth + 1) for x in v]
+        if isinstance(v, str):
+            v, _hit = _mask_secrets(norm(v), patterns)
+            if len(v) > _PREVIEW_STR:
+                hidden[0] = True
+                half = _PREVIEW_STR // 2
+                return "%s…[%d chars hidden]…%s" % (v[:half], len(v) - 2 * half, v[-half:])
+            return v
+        if v is None or isinstance(v, (bool, int, float)):
+            return v
+        return str(v)[:_PREVIEW_STR]
+
+    body = walk(arguments, 0)
+    text = json.dumps(body, sort_keys=True, ensure_ascii=False)
+    if len(text) > _PREVIEW_TOTAL:
+        hidden[0] = True
+        text = json.dumps(text[:_PREVIEW_TOTAL] + "…[preview cut]", ensure_ascii=False)
+        body = json.loads(text)
+    return json.dumps({"tool": tool_name.strip(), "arguments": body, "truncated": hidden[0]},
+                      sort_keys=True, ensure_ascii=False)
+
+
+def confirm_code(args_hash: Optional[str]) -> Optional[str]:
+    """Short code the owner types / the dashboard echoes to approve the
+    exact action they were shown (first 8 hex of the args hash)."""
+    return args_hash[:8] if isinstance(args_hash, str) and len(args_hash) >= 8 else None
+
+
 def _action_pair(tool_name: Optional[str], arguments: Optional[dict]) -> tuple:
     """Validate a (tool_name, arguments) pair into (tool, hash) or
     (None, None). A pair is only an action when the tool name is a
@@ -1296,13 +1403,14 @@ def _log_gate_decision_conn(
     session_id: Optional[str] = None,
     reason: Optional[str] = None,
     mode: str = "warn",
+    args_preview: Optional[str] = None,
 ) -> None:
     conn.execute(
         """INSERT INTO gate_audit (at, decision, tool_name, args_hash, task_id,
-               token_id, approved_by, actor, session_id, reason, mode)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               token_id, approved_by, actor, session_id, reason, mode, args_preview)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (datetime.now(timezone.utc).isoformat(), decision, tool_name, args_hash,
-         task_id, token_id, approved_by, actor, session_id, reason, mode),
+         task_id, token_id, approved_by, actor, session_id, reason, mode, args_preview),
     )
 
 
@@ -1318,15 +1426,17 @@ def log_gate_decision(
     reason: Optional[str] = None,
     mode: str = "warn",
     db_path: Optional[str] = None,
+    args_preview: Optional[str] = None,
 ) -> None:
     """Append one gate_audit row. Never raises: audit logging must never
-    break the call it observes. Argument values are never written here —
-    only the hash."""
+    break the call it observes. Raw argument values are never written —
+    only the hash and, for reviewable rows, a redacted preview
+    (action_preview: secrets masked, long strings cut)."""
     try:
         with _connect(db_path) as conn:
             _log_gate_decision_conn(
                 conn, decision, tool_name, args_hash, task_id, token_id,
-                approved_by, actor, session_id, reason, mode,
+                approved_by, actor, session_id, reason, mode, args_preview,
             )
     except Exception:
         logger.exception("CEO Pack: gate audit write failed")

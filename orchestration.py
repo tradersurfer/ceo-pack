@@ -116,6 +116,13 @@ _BANNED_KEY_PARTS = (
     "cookie", "sshkey",
 )
 _SAFE_KEYS = {"maxtokens", "tokenbudget", "tokencount", "tokensused"}
+# Short credential key names (review #24) — matched whole, never as a
+# substring, so "shipping" or "mapping" never read as "pin".
+_BANNED_EXACT_KEYS = {
+    "pass", "pin", "pincode", "otp", "otpcode", "mfacode", "totp", "ssn", "cvv", "cvc", "cvv2",
+    "iban", "jwt", "sig", "signature", "cardnumber", "ccnumber", "creditcard", "routingnumber",
+    "accountnumber", "sessionid", "sessionkey", "sessioncookie", "clientsecret",
+}
 
 _ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"), None)
 
@@ -925,16 +932,116 @@ def _norm(text):
     return unicodedata.normalize("NFKC", str(text)).translate(_ZERO_WIDTH)
 
 
-def _value_is_secret(text):
+_HIGH_ENTROPY_TOKEN = re.compile(r"(?<![A-Za-z0-9_\-])[A-Za-z0-9_\-]{32,200}(?![A-Za-z0-9_\-])")
+_B64_TOKEN = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/=])")
+
+
+def _entropy(token):
+    import math
+    counts = {}
+    for ch in token:
+        counts[ch] = counts.get(ch, 0) + 1
+    n = float(len(token))
+    return -sum(c / n * math.log2(c / n) for c in counts.values())
+
+
+def _looks_random(token):
+    """A 32+ char token with upper, lower and digits and high entropy reads
+    as a generated key. UUIDs and hex hashes (no upper case) do not."""
+    return (any(c.isupper() for c in token) and any(c.islower() for c in token)
+            and any(c.isdigit() for c in token) and _entropy(token) >= 4.0)
+
+
+def _value_is_secret(text, _depth=0):
     t = _norm(text)
-    return any(pat.search(t) for pat in _SECRET_VALUE_PATTERNS)
+    if any(pat.search(t) for pat in _SECRET_VALUE_PATTERNS):
+        return True
+    if _depth >= 2:
+        return False
+    # Review #24: URL-encoded userinfo / keys, base64-wrapped keys, and
+    # generated-looking tokens.
+    if "%" in t:
+        from urllib.parse import unquote
+        dec = unquote(t)
+        if dec != t and _value_is_secret(dec, _depth + 1):
+            return True
+    for m in _B64_TOKEN.finditer(t):
+        tok = m.group(0)
+        try:
+            import base64
+            dec = base64.b64decode(tok + "=" * (-len(tok) % 4), validate=True).decode("utf-8")
+        except Exception:
+            dec = None
+        if dec and dec.isprintable() and _value_is_secret(dec, _depth + 1):
+            return True
+    return any(_looks_random(m.group(0)) for m in _HIGH_ENTROPY_TOKEN.finditer(t))
 
 
 def _is_secret_key(key):
     squashed = re.sub(r"[^a-z0-9]", "", _norm(key).lower())
     if squashed in _SAFE_KEYS:
         return False
+    if squashed in _BANNED_EXACT_KEYS:
+        return True
     return any(part in squashed for part in _BANNED_KEY_PARTS)
+
+
+def redact_secrets(text):
+    """(redacted_text, hit). Masks secret-looking substrings with
+    "[redacted]" — for owner chat, task text and previews, where the text
+    is kept but a key typed into it must not be (review #24). Wider than
+    find_secret_paths on purpose: a false positive hides a few characters,
+    a miss stores a credential."""
+    if not isinstance(text, str) or not text:
+        return text, False
+    plain = _redact_pass(text)
+    if plain[1]:
+        return plain
+    normalized = _norm(text)
+    if normalized != text:
+        # Only rewrite the owner's text (NFKC, zero-width stripped) when the
+        # normalized form hides a secret; otherwise it stays as typed.
+        alt = _redact_pass(normalized)
+        if alt[1]:
+            return alt
+    return text, False
+
+
+def _redact_pass(out):
+    hit = False
+    for pat in list(_SECRET_VALUE_PATTERNS) + _EXTRA_REDACTIONS:
+        out, n = pat.subn("[redacted]", out)
+        hit = hit or n > 0
+
+    def _tok(m):
+        tok = m.group(0)
+        if _looks_random(tok) or _value_is_secret(tok):
+            return "[redacted]"
+        return tok
+    out2 = _HIGH_ENTROPY_TOKEN.sub(_tok, out)
+    out2 = _B64_TOKEN.sub(_tok, out2)
+    if "%" in out2:
+        from urllib.parse import unquote
+        if unquote(out2) != out2 and _value_is_secret(unquote(out2)):
+            out2 = re.sub(r"\S*%[0-9A-Fa-f]{2}\S*", lambda m: "[redacted]" if _value_is_secret(m.group(0)) else m.group(0), out2)
+    return out2, hit or out2 != out
+
+
+_EXTRA_REDACTIONS = [
+    re.compile(r"\b[sprk]k_(?:live|test)_\S+"),
+    re.compile(r"(?i)\b[\w\-]*(?:secret|token|apikey|api_key|passwd|password|credential)[\w\-]*\s*[:=]\s*[\"']?[^\s\"',;]+"),
+    re.compile(r"[A-Za-z0-9+/_\-]{48,}={0,2}"),
+]
+
+
+def _siblings_join_to_secret(values):
+    """Review #24: a key split across sibling strings ("sk-ant-api03-" +
+    rest) is caught by scanning adjacent pairs joined together."""
+    strs = [v for v in values if isinstance(v, str) and len(v) <= 512]
+    if len(strs) < 2 or len(strs) > 64:
+        return False
+    return any(any(p.search(_norm(a + b)) for p in _SECRET_VALUE_PATTERNS)
+               for a, b in zip(strs, strs[1:]))
 
 
 def find_secret_paths(obj, path="arguments", _depth=0):
@@ -954,9 +1061,13 @@ def find_secret_paths(obj, path="arguments", _depth=0):
             if label == "<redacted-key>" or _is_secret_key(key):
                 hits.append(here)
             hits.extend(find_secret_paths(value, here, _depth + 1))
+        if not hits and _siblings_join_to_secret(list(obj.values())):
+            hits.append(f"{path} (split across fields)")
     elif isinstance(obj, (list, tuple)):
         for i, value in enumerate(obj):
             hits.extend(find_secret_paths(value, f"{path}[{i}]", _depth + 1))
+        if not hits and _siblings_join_to_secret(list(obj)):
+            hits.append(f"{path} (split across items)")
     elif isinstance(obj, str):
         if _value_is_secret(obj):
             hits.append(path)

@@ -139,7 +139,7 @@ chat client.
 ### `GET /` — health
 | | |
 |---|---|
-| Output | `{"plugin": "ceo-pack", "version": "0.6.1", "status": "ok"}` |
+| Output | `{"plugin": "ceo-pack", "version": "0.6.2", "status": "ok"}` |
 | Source | Static. |
 
 ### `GET /summary` — headline counts

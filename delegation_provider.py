@@ -51,6 +51,12 @@ def _check_profile_delegation(seat: str, profile: Any, task: Mapping[str, Any]) 
         return "registry_unavailable"
     if not row:
         return "unknown_task"
+    try:
+        scope = _tasks_mod().caller_seats()
+    except Exception:
+        return "registry_unavailable"
+    if not _tasks_mod().seat_visible(row, scope):
+        return "unknown_task"   # review #29: another seat's task reads as unknown
     if row.get("seat") != seat:
         return "task_belongs_to_%s" % row.get("seat")
     if row.get("status") not in _DELEGABLE_STATUSES:

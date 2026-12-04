@@ -1583,6 +1583,75 @@ def log_gate_decision(
         logger.exception("CEO Pack: gate audit write failed")
 
 
+# ---------- Seat isolation (review #29) ----------
+#
+# In "one profile per seat" mode every seat profile shares one registry.
+# A seat profile's model-callable tools, its gate ticket matching and its
+# observation recording only see tasks of the seat(s) bound to that
+# profile. The head seat's profile sees everything. Owner surfaces (the
+# dashboard, owner-typed slash commands) are not scoped. Single-profile
+# mode is unchanged: one agent, nothing to isolate.
+
+ALL_SEATS = None   # caller_seats() result meaning "no restriction"
+
+
+def current_profile() -> str:
+    """This process's Hermes profile name ("default" for the root home)."""
+    home = _hermes_home()
+    try:
+        if home.parent.name == "profiles":
+            return home.name
+        if home.resolve() == _root_home().resolve():
+            return "default"
+    except OSError:
+        pass
+    return home.name or "default"
+
+
+def caller_seats(db_path: Optional[str] = None) -> Optional[frozenset]:
+    """Seats whose tasks and tickets this profile may see and use.
+
+    ``None`` means all (single-profile mode, or the head seat's profile).
+    Otherwise the seats bound to this profile, possibly empty: a profile
+    bound to no seat sees no tasks and matches no tickets (fail closed).
+    An unreadable seat map also fails closed."""
+    if not shared_registry_on():
+        return ALL_SEATS
+    try:
+        try:
+            from . import seat_profiles as sp, orchestration as o
+        except ImportError:
+            import seat_profiles as sp
+            import orchestration as o
+        bindings = sp.load(db_path)
+        head = o.get_head_seat()
+    except Exception:
+        logger.exception("CEO Pack: seat map unreadable; this profile sees no seat's tasks")
+        return frozenset()
+    me = current_profile()
+    seats = frozenset(seat for seat, prof in bindings.items() if prof == me)
+    if head in seats:
+        return ALL_SEATS
+    return seats
+
+
+def seat_visible(task: Optional[dict], seats: Optional[frozenset]) -> bool:
+    """Can a caller scoped to *seats* see *task*?"""
+    if seats is ALL_SEATS:
+        return task is not None
+    return bool(task) and task.get("seat") in seats
+
+
+def _seat_clause(seats: Optional[frozenset], column: str = "t.seat") -> tuple:
+    """SQL fragment + params restricting rows to *seats* (empty = nothing)."""
+    if seats is ALL_SEATS:
+        return "", ()
+    if not seats:
+        return " AND 0", ()
+    ordered = tuple(sorted(seats))
+    return " AND %s IN (%s)" % (column, ",".join("?" * len(ordered))), ordered
+
+
 # ---------- Signed tickets (review #14, partial mitigation) ----------
 #
 # Every ticket row carries an HMAC-SHA256 over its approval fields, keyed
@@ -1801,6 +1870,7 @@ def find_live_token(
     args_hash: str,
     db_path: Optional[str] = None,
     timeout: float = 1.0,
+    seats: Optional[frozenset] = ALL_SEATS,
 ) -> Optional[dict]:
     """The live token matching one exact (tool, args) call, or None.
 
@@ -1815,14 +1885,16 @@ def find_live_token(
     # A ticket only authorizes while its task is still in an executable
     # state (approved / assigned / running). A task that failed, completed,
     # was verified or rejected never lends its ticket to a later call.
+    # Review #29: a seat profile only matches its own seat's tickets.
+    seat_sql, seat_params = _seat_clause(seats)
     with _read_connect(db_path, timeout=timeout) as conn:
         rows = conn.execute(
             """SELECT a.* FROM approval_tokens a
                JOIN tasks t ON t.id = a.task_id
                WHERE a.tool_name = ? AND a.args_hash = ?
                AND a.status = 'live' AND a.used_at IS NULL
-               AND t.status IN (%s)""" % ",".join("?" * len(_TICKET_USABLE_STATUSES)),
-            (tool_name, args_hash, *_TICKET_USABLE_STATUSES),
+               AND t.status IN (%s)%s""" % (",".join("?" * len(_TICKET_USABLE_STATUSES)), seat_sql),
+            (tool_name, args_hash, *_TICKET_USABLE_STATUSES, *seat_params),
         ).fetchall()
     now = datetime.now(timezone.utc).isoformat()
     key = _load_ticket_key(db_path) if rows else None
@@ -1838,6 +1910,7 @@ def list_tokens_for_tool(
     tool_name: str,
     db_path: Optional[str] = None,
     timeout: float = 1.0,
+    seats: Optional[frozenset] = ALL_SEATS,
 ) -> list[dict]:
     """All token rows for one tool (any status/hash), newest first. Used
     by the gate hook to tell "ticket exists but the call changed" apart
@@ -1846,10 +1919,18 @@ def list_tokens_for_tool(
     if not isinstance(tool_name, str) or not tool_name.strip():
         return []
     with _read_connect(db_path, timeout=timeout) as conn:
-        rows = conn.execute(
-            "SELECT * FROM approval_tokens WHERE tool_name = ? ORDER BY approved_at DESC",
-            (tool_name,),
-        ).fetchall()
+        if seats is ALL_SEATS:
+            rows = conn.execute(
+                "SELECT * FROM approval_tokens WHERE tool_name = ? ORDER BY approved_at DESC",
+                (tool_name,),
+            ).fetchall()
+        else:
+            seat_sql, seat_params = _seat_clause(seats)
+            rows = conn.execute(
+                "SELECT a.* FROM approval_tokens a JOIN tasks t ON t.id = a.task_id "
+                "WHERE a.tool_name = ?%s ORDER BY a.approved_at DESC" % seat_sql,
+                (tool_name, *seat_params),
+            ).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -1944,7 +2025,8 @@ _OBS_STATUSES = frozenset({"success", "error", "blocked", "needs_approval", "unk
 
 
 def record_observation(tool_name: str, args_hash: str, status: str,
-                       session_id: Optional[str] = None, db_path: Optional[str] = None) -> Optional[str]:
+                       session_id: Optional[str] = None, db_path: Optional[str] = None,
+                       seats: Optional[frozenset] = ALL_SEATS) -> Optional[str]:
     """Store what the host saw when a task's recorded action actually ran.
     Returns the matched task id, or None when no task records this exact
     call (nothing is stored then)."""
@@ -1952,10 +2034,13 @@ def record_observation(tool_name: str, args_hash: str, status: str,
         return None
     status = status if status in _OBS_STATUSES else "unknown"
     with _connect(db_path) as conn:
+        # Review #29: a seat profile's calls are evidence only for its own
+        # seat's tasks, never for another seat's.
+        seat_sql, seat_params = _seat_clause(seats, column="seat")
         row = conn.execute(
             "SELECT id FROM tasks WHERE action_tool = ? AND action_args_hash = ? "
-            "AND status IN (?,?,?,?) ORDER BY updated_at DESC LIMIT 1",
-            (tool_name, args_hash) + _OBSERVABLE_STATUSES).fetchone()
+            "AND status IN (?,?,?,?)%s ORDER BY updated_at DESC LIMIT 1" % seat_sql,
+            (tool_name, args_hash) + _OBSERVABLE_STATUSES + seat_params).fetchone()
         if not row:
             return None
         conn.execute(
@@ -2049,7 +2134,8 @@ def note_token_match(token_id: str, session_id: Optional[str], db_path: Optional
         return "repeat" if (row["bound_session"] or _NO_SESSION) == sess else "other_session"
 
 
-def consume_token(token_id: str, session_id: Optional[str] = None, db_path: Optional[str] = None) -> bool:
+def consume_token(token_id: str, session_id: Optional[str] = None, db_path: Optional[str] = None,
+                  seats: Optional[frozenset] = ALL_SEATS) -> bool:
     """Stage 2 single-use step: spend a live, unexpired ticket exactly once.
 
     One compare-and-set UPDATE in an IMMEDIATE transaction; True only for
@@ -2061,6 +2147,10 @@ def consume_token(token_id: str, session_id: Optional[str] = None, db_path: Opti
         row = conn.execute("SELECT * FROM approval_tokens WHERE token_id = ?", (token_id,)).fetchone()
         if not row or ticket_signature_state(dict(row), db_path) != "ok":
             return False   # review #14: a forged or unsigned ticket is never spent
+        if seats is not ALL_SEATS:
+            owner = conn.execute("SELECT seat FROM tasks WHERE id = ?", (row["task_id"],)).fetchone()
+            if not owner or owner["seat"] not in seats:
+                return False   # review #29: another seat's ticket
         cur = conn.execute(
             """UPDATE approval_tokens SET used_at = ?, status = 'used',
                    bound_session = COALESCE(bound_session, ?), first_matched_at = COALESCE(first_matched_at, ?)

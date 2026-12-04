@@ -171,13 +171,14 @@ def _watch_reason(tool_name: str) -> Optional[str]:
     return "unflagged_unknown_tool"   # connector / MCP / other plugin tool
 
 
-def _no_token_reason(tool_name: str, args_hash: Optional[str], db_path: Optional[str]) -> str:
+def _no_token_reason(tool_name: str, args_hash: Optional[str], db_path: Optional[str],
+                     seats=None) -> str:
     """Why a Type 1 call has no live ticket: the exact ticket was spent /
     expired / revoked, the call changed after approval, or there never
     was one. A read failure here degrades to no_token (the registry
     error case is handled before this runs)."""
     try:
-        rows = _tasks.list_tokens_for_tool(tool_name, db_path)
+        rows = _tasks.list_tokens_for_tool(tool_name, db_path, seats=seats)
     except Exception:
         return "no_token"
     now = datetime.now(timezone.utc).isoformat()
@@ -225,9 +226,12 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
     # call would allow it. Stage 1 does NOT consume it.
     registry_error = False
     token = None
+    # Review #29: in seats mode a seat profile only matches its own seat's
+    # tickets (the head seat's profile matches all).
+    seats = _tasks.caller_seats(db_path)
     if args_hash is not None and tool_name:
         try:
-            token = _tasks.find_live_token(tool_name, args_hash, db_path=db_path)
+            token = _tasks.find_live_token(tool_name, args_hash, db_path=db_path, seats=seats)
         except Exception:
             registry_error = True
     if token is not None:
@@ -280,7 +284,7 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
                 "token_id": None, "task_id": None, "mode": "warn"}
 
     # Step 4: Type 1, registry readable, no live ticket — name the reason.
-    reason = _no_token_reason(tool_name, args_hash, db_path)
+    reason = _no_token_reason(tool_name, args_hash, db_path, seats)
     if uncertain and reason == "no_token":
         reason = "uncertain_classification"
     elif strict_hit and reason == "no_token":

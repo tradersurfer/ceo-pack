@@ -92,6 +92,12 @@ def _page(body, status=200):
     return HTMLResponse(_PAGE % body, status_code=status, headers=_HEADERS)
 
 
+async def _health(_request: Request):
+    import pg_compat
+    from starlette.responses import JSONResponse
+    return JSONResponse(await asyncio.to_thread(pg_compat.health), headers={"Cache-Control": "no-store"})
+
+
 async def _approve_get(request: Request):
     secret = request.path_params["secret"]
     task = await asyncio.to_thread(approval_link.preview, secret)
@@ -135,6 +141,7 @@ async def _lifespan(_app):
 app = Starlette(
     routes=[
         Mount("/mcp", app=session_manager.handle_request),
+        Route("/healthz", _health, methods=["GET"]),
         Route("/approve/{secret}", _approve_get, methods=["GET"]),
         Route("/approve/{secret}", _approve_post, methods=["POST"]),
     ],

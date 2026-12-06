@@ -67,18 +67,56 @@ class Conn:
         self._raw.close()
 
 
+_GOOD_URL = None  # first candidate that connected, reused for the life of the instance
+
+
+def _candidates(url=None):
+    # CEO_PACK_DATABASE_URL may hold several URLs separated by whitespace or "|"
+    # (e.g. two pooler hosts); the first one that connects wins.
+    raw = url or database_url() or ""
+    return [u for u in raw.replace("|", " ").split() if u]
+
+
 def connect(url=None):
     import psycopg  # lazy: only the hosted server needs it
 
-    raw = psycopg.connect(
-        url or database_url(),
-        autocommit=False,
-        row_factory=_row_factory,
-        prepare_threshold=None,  # Supabase pooler (transaction mode): no prepared statements
-        options="-c search_path=%s" % SCHEMA,
-        connect_timeout=10,
-    )
-    return Conn(raw)
+    global _GOOD_URL
+    order = _candidates(url)
+    if _GOOD_URL in order:
+        order = [_GOOD_URL] + [u for u in order if u != _GOOD_URL]
+    last = None
+    for u in order:
+        try:
+            raw = psycopg.connect(
+                u,
+                autocommit=False,
+                row_factory=_row_factory,
+                prepare_threshold=None,  # Supabase pooler (transaction mode): no prepared statements
+                options="-c search_path=%s" % SCHEMA,
+                connect_timeout=8,
+            )
+        except Exception as e:  # try the next candidate
+            last = e
+            continue
+        _GOOD_URL = u
+        return Conn(raw)
+    raise last or RuntimeError("no database URL configured")
+
+
+def health():
+    """Backend status without secrets: which pooler host (if any) answered."""
+    if not database_url():
+        return {"backend": "sqlite-tmp", "persistent": False}
+    try:
+        c = connect()
+        try:
+            n = c.execute("SELECT count(*) FROM tasks").fetchone()[0]
+        finally:
+            c.close()
+        host = (_GOOD_URL or "").split("@")[-1].split("/")[0]
+        return {"backend": "postgres", "persistent": True, "host": host, "tasks": n}
+    except Exception as e:
+        return {"backend": "postgres", "persistent": False, "error": type(e).__name__ + ": " + str(e).split("\n")[0][:200]}
 
 
 def integrity_errors():

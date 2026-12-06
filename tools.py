@@ -90,6 +90,19 @@ def _with_data_note(payload, args):
     return payload
 
 
+def _approval_link(task_id):
+    """A fresh one-time approval link for a task awaiting approval, or None.
+    Hosted-server feature; never raises so the Hermes plugin path is unaffected."""
+    try:
+        try:
+            from . import approval_link
+        except ImportError:
+            import approval_link
+        return approval_link.create_link(task_id)
+    except Exception:
+        return None
+
+
 def _err(message):
     return json.dumps({"status": "error", "error": message})
 
@@ -705,7 +718,14 @@ def ceo_task_create(args, **kwargs):
     # action was recorded (invalid tool_name / arguments are ignored).
     stored = tasks.get_task(task_id)
     action_tool = (stored or {}).get("action_tool")
-    note = "Task created with status 'proposed'. Type 1 tasks wait for the owner to approve them (dashboard or /task-approve); the model cannot approve."
+    note = "Task created with status 'proposed'. Type 1 tasks wait for the owner to approve them (dashboard or /task-approve)."
+    link = _approval_link(task_id) if approval_required else None
+    if link and link.get("approval_url"):
+        note += (" Give the owner the approval link below. The owner opens it and presses Approve."
+                 " The model must NOT open, fetch or submit this link itself: that is the owner's decision,"
+                 " and approving it yourself defeats the gate.")
+    else:
+        note += " The model cannot approve."
     if action_tool:
         note += " Exact action recorded — approving will mint a one-time ticket for it."
     return _ok({
@@ -716,6 +736,8 @@ def ceo_task_create(args, **kwargs):
         "task_status": "proposed",
         "approval_required": approval_required,
         "action_tool": action_tool,
+        **({"approval_url": link["approval_url"], "approval_link_expires_at": link["expires_at"]}
+           if link and link.get("approval_url") else {}),
         "note": note,
     }, ignored=_ignored("ceo_task_create", args))
 
@@ -891,7 +913,12 @@ def ceo_task_assign(args, **kwargs):
     if outcome == "refused":
         return _err(f"Task is in '{task.get('status')}' state. Can only assign approved/proposed tasks.")
     if outcome == "awaiting_approval":
-        return _err("Type 1 task is waiting for owner approval; it cannot be assigned until the owner approves it.")
+        link = _approval_link(task_id)
+        msg = "Type 1 task is waiting for owner approval; it cannot be assigned until the owner approves it."
+        if link and link.get("approval_url"):
+            msg += (" Owner approval link (valid %d minutes, one use): %s — hand it to the owner;"
+                    " the model must not open or submit it." % (link["expires_in_minutes"], link["approval_url"]))
+        return _err(msg)
     if outcome == "conflict":
         return _err(
             f"Task is already assigned to '{task.get('owner')}'. "

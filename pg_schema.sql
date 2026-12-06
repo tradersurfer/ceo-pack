@@ -64,6 +64,13 @@ create table if not exists tool_intents (
 );
 create index if not exists idx_intents_tool_hash on tool_intents(tool_name, args_hash);
 
+create table if not exists approval_links (
+  link_hash text primary key, task_id text not null, created_at text not null,
+  expires_at text not null, used_at text, status text not null default 'live'
+);
+create index if not exists idx_links_task on approval_links(task_id);
+alter table approval_links enable row level security;
+
 -- Server-only access: RLS on, no policies (anon/authenticated get nothing).
 alter table schema_version enable row level security;
 alter table tasks enable row level security;

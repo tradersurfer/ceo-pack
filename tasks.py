@@ -135,6 +135,18 @@ CREATE TABLE IF NOT EXISTS gate_audit (
 
 CREATE INDEX IF NOT EXISTS idx_audit_at ON gate_audit(at);
 
+-- One-time approval links (hosted MCP). Only a hash of the link secret is
+-- stored. A link is single-use, expires, and is bound to one task.
+CREATE TABLE IF NOT EXISTS approval_links (
+    link_hash TEXT PRIMARY KEY,          -- SHA-256 hex of the link secret
+    task_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    status TEXT NOT NULL DEFAULT 'live'  -- live | used
+);
+CREATE INDEX IF NOT EXISTS idx_links_task ON approval_links(task_id);
+
 CREATE TABLE IF NOT EXISTS tool_intents (
     intent_id TEXT PRIMARY KEY,          -- UUID
     task_id TEXT NOT NULL,               -- ceo-pack task

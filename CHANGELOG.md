@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Security docs (#15).** `docs/SECURITY.md` records #15 as settled: the default `narrow` policy is advisory only, and Stage 2 will block only under `gate_policy: strict`. #14 (owner-bound approvals) is still open and still blocks Stage 2.
 - **Dashboard avatars.** Only inline images (`data:image/png|jpeg|gif|webp;base64`, up to 64 KB) are shown; remote avatar URLs are no longer handed to the browser, so opening the dashboard contacts no third-party host. Other values are still stored, and shown as initials.
 - **Chat turns.** `POST /chat/turn` checks the `session_id` format and refuses (409) a turn for a session that belongs to another seat.
 

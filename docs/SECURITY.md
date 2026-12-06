@@ -49,10 +49,10 @@ The scan reads every argument string and key within a budget. A payload past the
 
 ## Known limits — read before relying on the gate
 
-These are tracked as GitHub issues and **must be resolved before the gate moves from warn to block**:
+These are tracked as GitHub issues and **must be resolved before the gate moves from warn to block** (#15 is settled by the Stage 2 decision above; it stays listed so no one mistakes `narrow` for protection):
 
 1. **Approvals are only partly bound to the owner** (#14). Tickets are now signed, but the key is readable by whatever can read the registry unless the owner moves it (`CEO_PACK_TICKET_KEY_FILE`), and slash-command approvals run in the agent's own process, so they need the key there too. Ticket *state* (used / revoked / bound session) is not signed: an agent that can write the database can reset a spent ticket to live and replay it within its expiry. An agent can also call the dashboard API from localhost if the host allows it. Full binding needs host support (an approval channel the agent can't reach).
-2. **Type 1 detection for host tools is wording-based under the default `narrow` policy** (#15). `rm -rf`, a Stripe API `curl`, or a connector call whose arguments are just IDs and amounts are Type 2 there. `gate_policy: strict` is the default-deny alternative; Stage 2 should block only under `strict`.
+2. **`narrow` is advisory only** (#15, settled). Under the default `narrow` policy, Type 1 detection for host tools is wording-based: `rm -rf`, a Stripe API `curl`, or a connector call whose arguments are just IDs and amounts are Type 2 there. That is why Stage 2 blocks only under `gate_policy: strict` (default-deny, capability-based, owner allow-list) and never under `narrow`. Treat `narrow` audit rows as hints, not as a safety net.
 3. **Previews are redacted, not complete.** A secret the masks miss shows in the preview, and a very long payload is shown head and tail only (flagged `truncated`). Tasks recorded before 0.6.2 have no preview; reject them and ask for a new one.
 4. **Observations live in the same registry file** (#21, #14). Verification now rests on host-observed results, but an agent that can write the SQLite file can forge an observation row, the same as a ticket.
 5. **The org on/off switch lives in a file the agent can write** (#22). Fixed in part: it no longer turns off gate observation and every flip is audited, but a direct file write is not audited.

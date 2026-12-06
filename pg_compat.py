@@ -5,7 +5,14 @@ Without it, the registry stays on local SQLite exactly as before.
 psycopg is imported lazily so the Hermes plugin keeps zero extra deps.
 """
 
+import contextvars
 import os
+
+# The signed-in CEO Pack account for this request (hosted server). Set by
+# mcp_server after the OAuth token is verified. Every Postgres transaction
+# carries it as ceo_pack.user_id; row-level security scopes every board
+# table to that owner. Unset => tables read as empty and inserts fail.
+CURRENT_USER = contextvars.ContextVar("ceo_pack_user", default=None)
 
 SCHEMA = os.environ.get("CEO_PACK_PG_SCHEMA", "ceo_pack")
 
@@ -99,6 +106,10 @@ def connect(url=None):
             last = e
             continue
         _GOOD_URL = u
+        uid = CURRENT_USER.get()
+        if uid:
+            # transaction-local (is_local=true): safe behind a transaction pooler
+            raw.execute("select set_config('ceo_pack.user_id', %s, true)", (str(uid),))
         return Conn(raw)
     raise last or RuntimeError("no database URL configured")
 

@@ -41,12 +41,12 @@ class ApprovalLinkTests(unittest.TestCase):
         self.assertEqual(tasks.get_task(self.tid, db_path=self.db)["status"], "approved")
         self.assertEqual(approval_link.approve(s, db_path=self.db)[0], "invalid")
 
-    def test_approval_mints_ticket_recorded_as_chat_link(self):
+    def test_approval_mints_ticket_recorded_as_owner_login(self):
         s = _secret(approval_link.create_link(self.tid, db_path=self.db))
         approval_link.approve(s, db_path=self.db)
         h = tasks.canonical_args_hash({"to": "a@example.com"})
         tok = tasks.find_live_token("gmail.send", h, db_path=self.db)
-        self.assertEqual(tok["minted_via"], "chat_link")
+        self.assertEqual(tok["minted_via"], "link_owner_login")
         self.assertIsNone(tasks.find_live_token(
             "gmail.send", tasks.canonical_args_hash({"to": "b@example.com"}), db_path=self.db))
 

@@ -41,7 +41,7 @@ Nothing external, priced, shipped, legal, financial or irreversible goes ahead w
 
 ## Limits
 
-- The task board and decision log live in the conversation and aren't saved across chats.
+- With the CEO Pack server connected, the task board and decision log are saved to your own account and carry across chats. Each account's board is private.
 - CEO Pack doesn't send, publish, pay, file or sign anything by itself.
 - It isn't a substitute for a licensed accountant, tax professional or attorney.
 

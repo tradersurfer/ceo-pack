@@ -81,3 +81,53 @@ alter table approval_tokens enable row level security;
 alter table gate_audit enable row level security;
 alter table tool_intents enable row level security;
 insert into schema_version (version) values (2) on conflict do nothing;
+-- v3: per-owner boards + OAuth tables. Run as the schema owner.
+set search_path = ceo_pack;
+
+-- owner_id on every board table; existing rows become 'legacy' (hidden).
+do $$
+declare t text;
+begin
+  foreach t in array array['tasks','task_history','task_dependencies','task_runs','approval_tokens','approval_links','gate_audit','tool_intents'] loop
+    execute format('alter table ceo_pack.%I add column if not exists owner_id text', t);
+    execute format('update ceo_pack.%I set owner_id = ''legacy'' where owner_id is null', t);
+    execute format('alter table ceo_pack.%I alter column owner_id set default nullif(current_setting(''ceo_pack.user_id'', true), '''')', t);
+    execute format('alter table ceo_pack.%I alter column owner_id set not null', t);
+    execute format('drop policy if exists ceo_pack_server_all on ceo_pack.%I', t);
+    execute format('drop policy if exists ceo_pack_owner on ceo_pack.%I', t);
+    execute format($p$create policy ceo_pack_owner on ceo_pack.%I for all to ceo_pack_server
+      using (owner_id = nullif(current_setting('ceo_pack.user_id', true), ''))
+      with check (owner_id = nullif(current_setting('ceo_pack.user_id', true), ''))$p$, t);
+  end loop;
+end $$;
+create index if not exists idx_tasks_owner on tasks(owner_id);
+create index if not exists idx_runs_owner on task_runs(owner_id);
+
+create table if not exists users (
+  id text primary key, email text not null unique, password_hash text not null, created_at text not null);
+create table if not exists oauth_clients (
+  client_id text primary key, client_name text, redirect_uris text not null, created_at text not null);
+create table if not exists oauth_codes (
+  code_hash text primary key, client_id text not null, user_id text not null, redirect_uri text not null,
+  code_challenge text not null, scope text not null, resource text, expires_at text not null, used_at text);
+create table if not exists oauth_refresh_tokens (
+  token_hash text primary key, client_id text not null, user_id text not null, scope text not null,
+  resource text, expires_at text not null, revoked_at text, created_at text not null);
+
+do $$
+declare t text;
+begin
+  foreach t in array array['users','oauth_clients','oauth_codes','oauth_refresh_tokens','schema_version'] loop
+    execute format('alter table ceo_pack.%I enable row level security', t);
+    execute format('drop policy if exists ceo_pack_server_all on ceo_pack.%I', t);
+    execute format('create policy ceo_pack_server_all on ceo_pack.%I for all to ceo_pack_server using (true) with check (true)', t);
+  end loop;
+end $$;
+
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'ceo_pack_server') then
+    grant select, insert, update, delete on all tables in schema ceo_pack to ceo_pack_server;
+    grant usage, select on all sequences in schema ceo_pack to ceo_pack_server;
+  end if;
+end $$;
+delete from schema_version; insert into schema_version (version) values (3);

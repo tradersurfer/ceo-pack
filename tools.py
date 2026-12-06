@@ -721,9 +721,9 @@ def ceo_task_create(args, **kwargs):
     note = "Task created with status 'proposed'. Type 1 tasks wait for the owner to approve them (dashboard or /task-approve)."
     link = _approval_link(task_id) if approval_required else None
     if link and link.get("approval_url"):
-        note += (" Give the owner the approval link below. The owner opens it and presses Approve."
-                 " The model must NOT open, fetch or submit this link itself: that is the owner's decision,"
-                 " and approving it yourself defeats the gate.")
+        note += (" Give the owner the approval link below. The owner opens it, signs in to their CEO Pack"
+                 " account and presses Approve. Do not open, fetch or submit the link yourself: approval is"
+                 " the owner's decision.")
     else:
         note += " The model cannot approve."
     if action_tool:
@@ -916,8 +916,8 @@ def ceo_task_assign(args, **kwargs):
         link = _approval_link(task_id)
         msg = "Type 1 task is waiting for owner approval; it cannot be assigned until the owner approves it."
         if link and link.get("approval_url"):
-            msg += (" Owner approval link (valid %d minutes, one use): %s — hand it to the owner;"
-                    " the model must not open or submit it." % (link["expires_in_minutes"], link["approval_url"]))
+            msg += (" Owner approval link (valid %d minutes, one use): %s — hand it to the owner, who signs in"
+                    " to approve. Do not open or submit it yourself." % (link["expires_in_minutes"], link["approval_url"]))
         return _err(msg)
     if outcome == "conflict":
         return _err(

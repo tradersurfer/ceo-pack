@@ -6,5 +6,4 @@ tests
 dashboard
 skills
 claude
-openai
 .pytest_cache

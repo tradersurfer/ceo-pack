@@ -5,9 +5,10 @@ task (and so to that task's recorded exact action). Only a SHA-256 of the
 secret is stored. Opening the link (GET) shows the task and changes nothing;
 only the explicit POST approves.
 
-HONEST LIMIT: the link is handed back in the chat, so the model can see it.
-This is a convention-only gate ("the model must not open it"), not owner
-verification. Approvals made this way are recorded minted_via="chat_link".
+On the hosted server the approval page also requires the owner to sign in
+with their CEO Pack account (the same account ChatGPT is linked to), and the
+board is row-scoped to that account. So seeing the link is not enough to
+approve: the model has no password. Recorded minted_via="link_owner_login".
 """
 
 import hashlib
@@ -22,7 +23,7 @@ except ImportError:  # running with the folder on sys.path
     import tasks
 
 LINK_TTL_MINUTES = 10
-MINTED_VIA = "chat_link"
+MINTED_VIA = "link_owner_login"
 
 
 def _hash(secret: str) -> str:
@@ -100,7 +101,7 @@ def approve(secret: str, approved_by: str = "owner (approval link)", db_path: Op
             return "invalid", None  # lost a race with another POST
     ok = tasks.approve_task(
         task_id, approved_by,
-        note="Approved via one-time link (the link was visible in chat; convention-only gate)",
+        note="Approved by the signed-in owner via a one-time link",
         minted_via=MINTED_VIA, db_path=db_path,
     )
     return ("approved" if ok else "not_pending"), task_id

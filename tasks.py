@@ -270,8 +270,46 @@ def _resolve_db_path(custom_path: Optional[str] = None) -> Path:
     return default_db_path()
 
 
+def _pg():
+    """The Postgres adapter module, or None when it can't be imported
+    (plugin install without it). Never raises."""
+    try:
+        from . import pg_compat
+        return pg_compat
+    except Exception:
+        pass
+    try:
+        import pg_compat
+        return pg_compat
+    except Exception:
+        return None
+
+
+def _pg_active(db_path: Optional[str] = None) -> bool:
+    pg = _pg()
+    return bool(pg and not db_path and pg.database_url())
+
+
+def _integrity_errors() -> tuple:
+    pg = _pg()
+    return (sqlite3.IntegrityError,) + (pg.integrity_errors() if pg else ())
+
+
 @contextmanager
 def _connect(db_path: Optional[str] = None):
+    if _pg_active(db_path):
+        # Hosted mode: the registry lives in Postgres (Supabase schema
+        # ceo_pack). An explicit db_path (tests, local tools) stays SQLite.
+        conn = _pg().connect()
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return
     path = _resolve_db_path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # WAL + a real busy timeout: the agent process and the dashboard
@@ -314,6 +352,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
 
 def init_db(db_path: Optional[str] = None) -> None:
     """Initialize the task database. Idempotent."""
+    if _pg_active(db_path):
+        return  # Postgres schema is managed by pg_schema.sql, not created here
     with _connect(db_path) as conn:
         conn.executescript(SCHEMA)
         # Ensure exactly one schema_version row exists; the migration
@@ -748,7 +788,7 @@ def add_task_dependency(task_id: str, depends_on_task_id: str, db_path: Optional
                 (task_id, depends_on_task_id)
             )
             return True
-        except sqlite3.IntegrityError:
+        except _integrity_errors():
             return False  # already exists or invalid FK
 
 
@@ -1212,6 +1252,13 @@ def _read_connect(db_path: Optional[str] = None, timeout: float = 1.0):
     the caller can report registry_unavailable instead of inventing an
     empty one. Short timeout so a locked registry fails fast instead of
     stalling the hook past the host's callback budget."""
+    if _pg_active(db_path):
+        conn = _pg().connect()
+        try:
+            yield conn
+        finally:
+            conn.close()
+        return
     path = _resolve_db_path(db_path)
     if not path.exists():
         raise FileNotFoundError(f"task registry not found: {path}")

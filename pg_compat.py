@@ -1,0 +1,89 @@
+"""Postgres adapter that looks like the sqlite3 subset tasks.py uses.
+
+Active only when CEO_PACK_DATABASE_URL is set (the hosted MCP server).
+Without it, the registry stays on local SQLite exactly as before.
+psycopg is imported lazily so the Hermes plugin keeps zero extra deps.
+"""
+
+import os
+
+SCHEMA = os.environ.get("CEO_PACK_PG_SCHEMA", "ceo_pack")
+
+
+def database_url():
+    return (os.environ.get("CEO_PACK_DATABASE_URL") or "").strip() or None
+
+
+class Row(tuple):
+    """Tuple that also answers row["col"], row.keys() and dict(row)."""
+
+    def __new__(cls, cols, values):
+        self = super().__new__(cls, values)
+        self._cols = tuple(cols)
+        return self
+
+    def __getitem__(self, key):
+        if isinstance(key, str):
+            try:
+                return tuple.__getitem__(self, self._cols.index(key))
+            except ValueError:
+                raise IndexError("No item with that key: %r" % key)
+        return tuple.__getitem__(self, key)
+
+    def keys(self):
+        return list(self._cols)
+
+
+def _row_factory(cursor):
+    cols = [d.name for d in cursor.description] if cursor.description else []
+    return lambda values: Row(cols, values)
+
+
+def _translate(sql):
+    # sqlite "?" placeholders -> psycopg "%s"; escape literal "%".
+    return sql.replace("%", "%%").replace("?", "%s")
+
+
+class Conn:
+    def __init__(self, raw):
+        self._raw = raw
+        self.total_changes = 0  # like sqlite3: rows changed by writes on this connection
+
+    def execute(self, sql, params=()):
+        # sqlite stores True/False as 1/0; the Postgres columns are integer.
+        args = tuple(int(p) if isinstance(p, bool) else p for p in params) if params else None
+        cur = self._raw.execute(_translate(sql), args)
+        if sql.lstrip()[:6].upper() in ("INSERT", "UPDATE", "DELETE") and cur.rowcount > 0:
+            self.total_changes += cur.rowcount
+        return cur
+
+    def commit(self):
+        self._raw.commit()
+
+    def rollback(self):
+        self._raw.rollback()
+
+    def close(self):
+        self._raw.close()
+
+
+def connect(url=None):
+    import psycopg  # lazy: only the hosted server needs it
+
+    raw = psycopg.connect(
+        url or database_url(),
+        autocommit=False,
+        row_factory=_row_factory,
+        prepare_threshold=None,  # Supabase pooler (transaction mode): no prepared statements
+        options="-c search_path=%s" % SCHEMA,
+        connect_timeout=10,
+    )
+    return Conn(raw)
+
+
+def integrity_errors():
+    try:
+        import psycopg
+        return (psycopg.errors.IntegrityError,)
+    except Exception:
+        return ()

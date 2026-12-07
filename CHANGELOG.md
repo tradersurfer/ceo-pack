@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **v0.7 phase 1: the CEO board on Hermes Kanban.**
+  - New tool `ceo_board_plan` and slash command `/ceo-board`. They turn a run's *assigned* tasks into Hermes Kanban card specs: one per seat task, assigned to the seat's Hermes profile (or this agent in one-agent mode), with a `ceo-pack:` idempotency key. A CEO brief card is added with the seat cards as parents (fan-in). The plan changes nothing; the agent creates the cards with Hermes' `kanban_create`.
+  - `post_tool_call` links a card when it sees a `kanban_create` call with a `ceo-pack:` key. Hermes' `kanban_task_claimed` / `kanban_task_completed` / `kanban_task_blocked` hooks move the linked task to running / completed / blocked, through the normal lifecycle only. A task that isn't at least assigned (an unapproved Type 1 task) never moves, and nothing becomes verified this way.
+  - No shell commands, no direct writes to Hermes' board, no private Hermes imports.
+  - Registry schema v6 adds `kanban_links`. The dashboard shows a "Kanban · …" chip on linked tasks; the APIs return `kanban` on tasks and `kanban_brief` on runs.
+  - Tested end to end against Hermes main (2026-12-07): a real `kanban_create` through Hermes' tool path, then Hermes' own claim and complete, which fired the hooks. The brief card auto-promoted to ready when the seat cards finished.
+- **Seat versions in Get connected.** `GET /seats/install` adds `versions`, `current_version`, `outdated` and `update_commands` (Hermes' install with `--force`, pinned). The card shows each seat's version, an amber dot for seats that are behind, and the update command with a Copy button.
 - **Security docs (#15).** `docs/SECURITY.md` records #15 as settled: the default `narrow` policy is advisory only, and Stage 2 will block only under `gate_policy: strict`. #14 (owner-bound approvals) is still open and still blocks Stage 2.
 - **Dashboard avatars.** Only inline images (`data:image/png|jpeg|gif|webp;base64`, up to 64 KB) are shown; remote avatar URLs are no longer handed to the browser, so opening the dashboard contacts no third-party host. Other values are still stored, and shown as initials.
 - **Chat turns.** `POST /chat/turn` checks the `session_id` format and refuses (409) a turn for a session that belongs to another seat.

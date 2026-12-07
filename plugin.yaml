@@ -1,7 +1,7 @@
 name: ceo-pack
 version: 0.6.2
 manifest_version: 2
-description: CEO Pack gives you an AI C-suite inside Hermes. You say what your business needs in plain words, and the pack turns it into a plan — it works out which seat should own each job (money, legal, marketing, tech, operations, or the chief of staff), assigns it, and checks the work before calling it done. Anything big, priced, or hard to undo stops and asks for your approval first, so you stay the boss. v0.5.0 added a dashboard tab, a persistent task registry, and delegation you can configure from chat. v0.6.0 adds a chat bar to talk to any seat while you watch the work, a choice between one agent for every job or one agent per seat, one switch to turn CEO Pack on or off for the whole team, the same page on Hermes Desktop, and a safety check on agent actions (warn-only for now — it flags risky actions, it does not block them yet). In v0.6.1, CEO Pack never installs itself into other profiles or changes their settings (the dashboard shows the Hermes commands for you to run), keeps the task board in the active profile unless you pick one agent per seat, and never copies logins into a seat profile (API keys only if you ask). v0.6.2 is a security hardening release. The owner approves a readable view of the exact action, approvals are single use and signed, verified work needs evidence the host observed, and in one-agent-per-seat mode each seat sees only its own tasks. For developers — stdlib-only, no network calls and no model calls of its own. The plugin routes and verifies work on your Hermes model, suggests a free model by default, and keeps every task, decision, and run in a local registry.
+description: CEO Pack gives you an AI C-suite inside Hermes. You say what your business needs in plain words, and the pack turns it into a plan — it works out which seat should own each job (money, legal, marketing, tech, operations, or the chief of staff), assigns it, and checks the work before calling it done. Anything big, priced, or hard to undo stops and asks for your approval first, so you stay the boss. v0.5.0 added a dashboard tab, a persistent task registry, and delegation you can configure from chat. v0.6.0 adds a chat bar to talk to any seat while you watch the work, a choice between one agent for every job or one agent per seat, one switch to turn CEO Pack on or off for the whole team, the same page on Hermes Desktop, and a safety check on agent actions (warn-only for now — it flags risky actions, it does not block them yet). In v0.6.1, CEO Pack never installs itself into other profiles or changes their settings (the dashboard shows the Hermes commands for you to run), keeps the task board in the active profile unless you pick one agent per seat, and never copies logins into a seat profile (API keys only if you ask). v0.6.2 is a security hardening release. The owner approves a readable view of the exact action, approvals are single use and signed, verified work needs evidence the host observed, and in one-agent-per-seat mode each seat sees only its own tasks. For developers — stdlib-only, no network calls and no model calls of its own. The plugin routes and verifies work on your Hermes model, suggests a free model by default, and keeps every task, decision, and run in a local registry. Coming in v0.7, the CEO board runs on Hermes Kanban — /ceo-board turns assigned tasks into cards for each seat's agent plus a CEO brief card, and CEO Pack follows them (running, blocked, done) while you still verify.
 author: tradersurfer93
 license: MIT
 requires_hermes: ">=0.23.0"
@@ -28,9 +28,13 @@ provides_tools:
   - ceo_task_complete
   - ceo_run_create
   - ceo_run_status
+  - ceo_board_plan
 provides_hooks:
   - post_tool_call
   - pre_tool_call
+  - kanban_task_claimed
+  - kanban_task_completed
+  - kanban_task_blocked
 config_schema:
   business_name: {type: str, default: "", label: "Business name", description: "Your business name, entered on install. Nothing is shipped with the plugin."}
   owner_name: {type: str, default: "", label: "Owner name", description: "The human owner who approves external actions."}

@@ -86,7 +86,7 @@ CEO Pack must never assume that a recommendation constitutes permission.
 
 Type 1 decisions require explicit owner approval before proceeding.
 
-Nothing external, priced, shipped, legal, financial or irreversible goes ahead without the owner's explicit OK in chat.
+Nothing external, priced, shipped, legal, financial or irreversible goes ahead without the owner's explicit OK.
 
 Examples include:
 - Sending external communications or offers.
@@ -108,7 +108,7 @@ When an action is Type 1:
 2. Explain exactly what is proposed.
 3. Identify the consequences and material risks.
 4. State what will happen if approved.
-5. Request explicit approval from the owner in chat.
+5. Request explicit approval from the owner. With the CEO Pack tools connected, record the action with `ceo_task_create` (include its risk flags) and give the owner the approval link it returns. Otherwise, ask in chat.
 6. Proceed only after the owner explicitly approves that specific action.
 
 An approval for one action does not authorize another action.

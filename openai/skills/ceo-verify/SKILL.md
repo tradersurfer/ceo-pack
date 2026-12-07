@@ -64,7 +64,7 @@ Do not mark a criterion as passed based on intention, confidence, or an unsuppor
 
 Review whether the work crossed an approval boundary.
 
-For Type 1 actions, confirm that the owner explicitly approved the specific action in chat before it went ahead.
+For Type 1 actions, confirm that the owner explicitly approved the specific action before it went ahead (on the CEO Pack approval page when the CEO Pack tools are connected, otherwise in chat).
 
 Examples include:
 

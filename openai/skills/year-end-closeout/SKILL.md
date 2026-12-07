@@ -312,7 +312,7 @@ or authorize next-year work.
 ## 13. Approval and External Action Rules
 
 Nothing external, priced, shipped, legal, financial or irreversible
-goes ahead without the owner's explicit OK in chat.
+goes ahead without the owner's explicit OK.
 
 This includes:
 

@@ -56,7 +56,7 @@
         "countries": [
           "US"
         ],
-        "release_notes": "Adds the CEO Pack server: a private task board saved to your account across chats, sign-in with OAuth, and owner sign-in to approve risky tasks."
+        "release_notes": "Adds the CEO Pack app: a private task board saved to your account across chats, OAuth sign-in, and owner sign-in to approve risky tasks. Skills now use the app's approval links."
       }
     }
   }

@@ -137,7 +137,7 @@ Before assignment, assess whether the work involves a Type 1 decision.
 
 Type 1 requires explicit approval from the owner before the action proceeds.
 
-Nothing external, priced, shipped, legal, financial or irreversible goes ahead without the owner's explicit OK in chat.
+Nothing external, priced, shipped, legal, financial or irreversible goes ahead without the owner's explicit OK.
 
 Additional risk categories include security, people, regulatory, reputation, and outside-authority decisions.
 

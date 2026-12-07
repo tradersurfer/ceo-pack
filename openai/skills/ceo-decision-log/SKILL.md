@@ -72,10 +72,10 @@ Capture:
 - Scope of authorization.
 - Review date, if applicable.
 
-For Type 1 actions, record the owner's explicit approval in chat.
+For Type 1 actions, record the owner's explicit approval (from the CEO Pack approval page when the tools are connected, otherwise from the chat).
 
 Nothing external, priced, shipped, legal, financial or irreversible
-goes ahead without the owner's explicit OK in chat.
+goes ahead without the owner's explicit OK.
 
 A prior approval only applies to the action and scope actually approved.
 Do not extend it to materially different actions.

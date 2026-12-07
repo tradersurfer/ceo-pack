@@ -91,7 +91,7 @@ Classify actions by risk before execution.
 
 ### Type 1: Owner Approval Required
 
-Nothing external, priced, shipped, legal, financial or irreversible goes ahead without the owner's explicit OK in chat.
+Nothing external, priced, shipped, legal, financial or irreversible goes ahead without the owner's explicit OK.
 
 Examples include:
 

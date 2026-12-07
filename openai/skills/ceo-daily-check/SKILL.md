@@ -92,7 +92,7 @@ Examples include:
 - Irreversible business changes.
 
 Nothing external, priced, shipped, legal, financial or irreversible
-goes ahead without the owner's explicit OK in chat.
+goes ahead without the owner's explicit OK.
 
 For each pending approval, summarize:
 

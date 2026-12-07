@@ -1,6 +1,6 @@
 # CEO Pack for ChatGPT
 
-This folder is the ChatGPT / Codex plugin directory version of CEO Pack. It ships as **skills only**: the same C-suite method as the Hermes plugin, rebuilt for a conversation.
+This folder is the ChatGPT / Codex plugin directory version of CEO Pack. It ships as the CEO Pack app (remote MCP server at `https://ceo-pack-mcp.vercel.app/mcp`, OAuth sign-in) plus nine skills: the same C-suite method as the Hermes plugin, rebuilt for a conversation.
 
 The Hermes plugin lives at the root of this repo. Hermes does not load anything from `openai/`.
 
@@ -21,18 +21,18 @@ The Hermes plugin lives at the root of this repo. Hermes does not load anything 
 
 ## Build the upload ZIP
 
-The ZIP holds only `plugin.json`, `skills/` and `assets/`, with `plugin.json` at the root:
+The ZIP holds `plugin.json`, `mcp.json`, `skills/` and `assets/`, with `plugin.json` at the root:
 
 ```
 cd openai
-zip -r ../ceo-pack-chatgpt-1.0.0.zip plugin.json skills assets
+zip -r ../ceo-pack-chatgpt-1.1.0.zip plugin.json mcp.json skills assets
 ```
 
 Upload it at platform.openai.com/plugins → **Upload new or existing plugin**. Then resolve any findings, submit it for review, and publish it once it's approved.
 
 ## The rule that never changes
 
-Nothing external, priced, shipped, legal, financial or irreversible goes ahead without the owner's explicit OK in chat.
+Nothing external, priced, shipped, legal, financial or irreversible goes ahead without the owner's explicit OK. With the app connected, the owner approves by signing in on the approval page.
 
 ## Policies
 

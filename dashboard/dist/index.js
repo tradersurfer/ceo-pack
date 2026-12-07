@@ -1115,9 +1115,22 @@ function createCeoChatWire(deps) {
         t.owner ? h("span", null, " · " + t.owner) : null,
         t.due_date ? h("span", null, " · due " + t.due_date) : null,
         t.overdue ? h(Badge, { className: "ceo-overdue" }, "Overdue") : null,
-        t.approval_required ? h(Badge, { className: "ceo-type1" }, "Type 1") : null),
+        t.approval_required ? h(Badge, { className: "ceo-type1" }, "Type 1") : null,
+        t.kanban ? h(KanbanChip, { k: t.kanban }) : null),
       h("span", { className: "ceo-task-sub" },
         (t.seat || "unassigned seat") + " · updated " + timeOrUnknown(t.updated_at)));
+  }
+
+  // v0.7: the Hermes Kanban card a task runs as. Words, not codes.
+  var KANBAN_WORDS = { created: "waiting", running: "working", blocked: "needs input", done: "done" };
+  function KanbanChip(props) {
+    var k = props.k || {};
+    var word = KANBAN_WORDS[k.status] || k.status || "on the board";
+    return h(Badge, {
+      className: cn("ceo-kanban-chip", "ceo-kanban-" + (k.status || "created")),
+      title: "Running on Hermes Kanban as card " + k.card + (k.board ? " (board " + k.board + ")" : "") +
+        (k.assignee ? " · agent " + k.assignee : ""),
+    }, "Kanban · " + word);
   }
 
   function TaskDetail(props) {
@@ -1144,7 +1157,12 @@ function createCeoChatWire(deps) {
           h("div", null, h("strong", null, "Started: "), timeOrUnknown(d.started_at)),
           h("div", null, h("strong", null, "Completed: "), timeOrUnknown(d.completed_at)),
           h("div", null, h("strong", null, "Approved by: "), d.approved_by || "—"),
-          h("div", null, h("strong", null, "Retries: "), String(d.retry_count == null ? 0 : d.retry_count))),
+          h("div", null, h("strong", null, "Retries: "), String(d.retry_count == null ? 0 : d.retry_count)),
+          d.kanban
+            ? h("div", null, h("strong", null, "Hermes Kanban: "),
+                "card " + d.kanban.card + (d.kanban.assignee ? " · " + d.kanban.assignee : "") + " · ",
+                h(KanbanChip, { k: d.kanban }))
+            : null),
         h("div", { className: "ceo-detail-desc" },
           h("strong", null, "Description: "),
           d.description || "none"),
@@ -1892,6 +1910,9 @@ function createCeoChatWire(deps) {
     var installed = (st && st.installed) || {};
     var ready = profiles.filter(function (p) { return installed[p] === true; });
     var allReady = profiles.length > 0 && ready.length === profiles.length;
+    // v0.7: seats running an older CEO Pack than this copy.
+    var outdated = (st && st.outdated) || [];
+    var versions = (st && st.versions) || {};
     function recheck() {
       setChecking(true);
       Promise.resolve(props.onRecheck && props.onRecheck()).then(
@@ -1914,7 +1935,8 @@ function createCeoChatWire(deps) {
       return h("div", { className: "ceo-team-bar" },
         allReady
           ? h("button", { type: "button", className: "ceo-team-pill-ok", onClick: function () { setOpen(true); }, title: "See your team's connections" },
-              h("span", { className: "ceo-dot ceo-dot-ok" }), "Team connected")
+              h("span", { className: "ceo-dot " + (outdated.length ? "ceo-dot-update" : "ceo-dot-ok") }),
+              outdated.length ? "Team connected · " + outdated.length + " to update" : "Team connected")
           : h("button", { type: "button", className: "ceo-team-cta", onClick: function () { setOpen(true); } },
               "Get connected · Prepare your team",
               h("span", { className: "ceo-team-cta-count" }, left + " to go")));
@@ -1945,8 +1967,10 @@ function createCeoChatWire(deps) {
       h("div", { className: "ceo-team-pills" },
         profiles.map(function (p) {
           var ok = installed[p] === true;
-          var dot = ok ? "ok" : checking ? "busy" : "off";
-          var word = ok ? "Connected" : checking ? "Checking…" : "Not connected yet";
+          var old = ok && outdated.indexOf(p) >= 0;
+          var dot = old ? "update" : ok ? "ok" : checking ? "busy" : "off";
+          var word = old ? "Connected · v" + versions[p] + ", update available"
+            : ok ? "Connected" + (versions[p] ? " · v" + versions[p] : "") : checking ? "Checking…" : "Not connected yet";
           var node = nodeFor(p);
           return h("span", {
             key: p, className: "ceo-team-pill",
@@ -1976,6 +2000,17 @@ function createCeoChatWire(deps) {
                   h("pre", { className: "ceo-chat-code ceo-install-cmd" }, replies),
                   h("button", { type: "button", className: "ceo-btn", onClick: copyReplies }, "Copy this line"))
               : null)
+        : null,
+      allReady && outdated.length && st.update_commands
+        ? h("div", { className: "ceo-team-diy" },
+            h("p", { className: "ceo-note" },
+              outdated.length + (outdated.length === 1 ? " agent runs" : " agents run") + " an older CEO Pack" +
+              (st.current_version ? " than yours (v" + st.current_version + ")" : "") +
+              ". Run Hermes' own update below, then restart that agent's gateway."),
+            h("pre", { className: "ceo-chat-code ceo-install-cmd" }, st.update_commands[os] || ""),
+            h("button", { type: "button", className: "ceo-btn", onClick: function () {
+              try { navigator.clipboard.writeText(st.update_commands[os] || ""); } catch (e) { /* ignore */ }
+            } }, "Copy update"))
         : null,
       props.error ? h("p", { className: "ceo-note ceo-setup-errors" }, props.error) : null,
       h("div", { className: "ceo-team-actions" },

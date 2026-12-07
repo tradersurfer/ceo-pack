@@ -26,7 +26,7 @@ EXPECTED_COMMANDS = {
     "roster",
     "task-create", "task-status", "task-list", "task-approve", "task-assign",
     "task-complete", "task-verify",
-    "run-create", "run-status",
+    "run-create", "run-status", "ceo-board",
     "ceo delegation",
 }
 EXPECTED_SKILLS = {"ceo-brief", "ceo-decision-log", "ceo-assign",
@@ -107,7 +107,7 @@ class TestRegistration(unittest.TestCase):
         declared = self.manifest["provides_tools"]
         registered = sorted(self.ctx.tools)
         self.assertEqual(registered, sorted(declared))
-        self.assertEqual(len(registered), 21)
+        self.assertEqual(len(registered), 22)   # +ceo_board_plan (0.7)
         self.assertNotIn("ceo_task_approve", registered)   # approval is owner-only
         self.assertEqual(self.manifest["version"], "0.6.2")
 
@@ -119,15 +119,16 @@ class TestRegistration(unittest.TestCase):
                 self.assertEqual(entry["schema"].get("name"), name)
                 self.assertTrue(callable(entry["handler"]))
 
-    def test_command_set_is_exactly_31(self):
+    def test_command_set_is_exactly_32(self):
         self.assertEqual(set(self.ctx.commands), EXPECTED_COMMANDS)
-        self.assertEqual(len(self.ctx.commands), 31)
+        self.assertEqual(len(self.ctx.commands), 32)
 
     def test_hook_registered(self):
         # Stage 1 gate (warn/observe only): pre_tool_call joined
         # post_tool_call; the pinned list is the exact hook set.
         self.assertEqual([name for name, _ in self.ctx.hooks],
-                         ["post_tool_call", "pre_tool_call"])
+                         ["post_tool_call", "pre_tool_call",
+                          "kanban_task_claimed", "kanban_task_completed", "kanban_task_blocked"])
 
     def test_delegation_provider_registered(self):
         self.assertEqual(len(self.ctx.providers), 1)

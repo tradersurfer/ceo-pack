@@ -70,7 +70,7 @@ commands for the owner to run once); `mode` is `single`,
 only (`single` creates/installs nothing). `POST /org/on` `{on: bool}` — the
 org-wide CEO switch, same as `/ceo on|off`. 400 on bad input.
 
-`GET /seats/install` — read-only. `{status, profiles, installed: {profile: true|false|null}, commands: {powershell, bash, source}}`. `installed` comes from each seat profile's `plugins/*/plugin.yaml` (through Hermes' public `get_profile_dir`); `null` means Hermes couldn't say. `commands` are Hermes' own commands for the owner to run (install at the pinned commit with `--enable`, then `config set plugins.entries.ceo-pack.allow_gateway_injection true`). CEO Pack never installs itself into another profile or writes its config; there is no install route.
+`GET /seats/install` — read-only. `{status, profiles, installed: {profile: true|false|null}, commands: {powershell, bash, source}, versions: {profile: "0.6.2"|null}, current_version, outdated: [profile], update_commands: {powershell, bash, ...}|null}`. `versions` is read from the same manifest; `outdated` lists profiles on an older CEO Pack than this copy (unknown versions are left out), and `update_commands` are the same Hermes commands with `--force` for just those profiles. `installed` comes from each seat profile's `plugins/*/plugin.yaml` (through Hermes' public `get_profile_dir`); `null` means Hermes couldn't say. `commands` are Hermes' own commands for the owner to run (install at the pinned commit with `--enable`, then `config set plugins.entries.ceo-pack.allow_gateway_injection true`). CEO Pack never installs itself into another profile or writes its config; there is no install route.
 
 ## Seat agents (v0.6.x)
 
@@ -192,6 +192,8 @@ Query params: `status`, `seat`, `run_id` (text filters), `limit`
 | `tasks[]` | `tasks.list_tasks(...)`, newest first, sanitized (see truth rules). |
 | `count` | `len(tasks)`. |
 | `filters` | Echo of the applied filters. |
+
+Each listed task also carries `kanban`: `{card, board, assignee, status, updated_at}` for the Hermes Kanban card it runs as (v0.7; `status` is `created | running | blocked | done`), or `null`. `GET /tasks/{task_id}` carries it too, and `GET /runs/{run_id}` adds `kanban_brief` for the run's brief card.
 
 Task object fields: `task_id` (= `id`), `run_id`, `task_key`, `seat`,
 `title`, `description`, `status`, `priority`, `owner`, `model_route`,

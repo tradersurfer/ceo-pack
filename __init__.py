@@ -187,6 +187,15 @@ def _on_post_tool_call(tool_name=None, args=None, result=None, task_id=None, **k
     if not isinstance(tool_name, str):
         return
     _observe_recorded_action(tool_name, args, result, kwargs.get("session_id") or task_id)
+    if tool_name == "kanban_create":
+        try:
+            try:
+                from . import kanban_bridge
+            except ImportError:
+                import kanban_bridge
+            kanban_bridge.observe_kanban_create(args, result)
+        except Exception:
+            logger.debug("CEO Pack: kanban link failed", exc_info=True)
     if not tool_name.startswith("ceo_") and tool_name != "q4_closeout_checklist":
         return
     try:
@@ -689,9 +698,21 @@ def register(ctx):
         name="ceo_run_status", toolset="ceo-pack",
         schema=schemas.CEO_RUN_STATUS, handler=_when_on(tools.ceo_run_status),
     )
+    ctx.register_tool(
+        name="ceo_board_plan", toolset="ceo-pack",
+        schema=schemas.CEO_BOARD_PLAN, handler=_when_on(tools.ceo_board_plan),
+    )
 
     ctx.register_hook("post_tool_call", _on_post_tool_call)
     ctx.register_hook("pre_tool_call", _on_pre_tool_call)
+    # v0.7 phase 1: follow cards CEO Pack handed to Hermes Kanban.
+    try:
+        from . import kanban_bridge as _kb
+    except ImportError:
+        import kanban_bridge as _kb
+    ctx.register_hook("kanban_task_claimed", _kb.on_kanban_task_claimed)
+    ctx.register_hook("kanban_task_completed", _kb.on_kanban_task_completed)
+    ctx.register_hook("kanban_task_blocked", _kb.on_kanban_task_blocked)
 
     # --- Type 1 gate, Stage 1 (warn/observe only) ---
     # pre_tool_call observes every tool call and logs what the gate WOULD
@@ -789,6 +810,9 @@ def register(ctx):
          "first read the user's words below and work out the goal for the run in one plain sentence"),
         ("run-status", "ceo_run_status", "Get run status and progress",
          "first read the user's words below and work out which run, by its id or goal"),
+        ("ceo-board", "ceo_board_plan", "Put a run on Hermes Kanban",
+         "first read the user's words below and work out which run, by its id or goal; then create every card it returns "
+         "with kanban_create, and the brief card last, with the seat card ids as its parents"),
     ]
     for _name, _tool, _desc, _instruction in _task_commands:
         ctx.register_command(

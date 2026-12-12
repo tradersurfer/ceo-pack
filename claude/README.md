@@ -4,30 +4,6 @@ This folder is the Claude plugin version of CEO Pack. It ships as **skills only*
 
 The Hermes plugin lives at the root of this repo. Hermes does not load anything from `claude/`. The only Claude file outside this folder is `.claude-plugin/marketplace.json` at the repo root, which points here and nowhere else.
 
-## Install (Claude Code)
-
-Run these in your shell:
-
-```
-claude plugin marketplace add tradersurfer/ceo-pack
-claude plugin install ceo-pack@tradersurfer-plugins
-```
-
-Or from inside a Claude Code session:
-
-```
-/plugin marketplace add tradersurfer/ceo-pack
-/plugin install ceo-pack@tradersurfer-plugins
-```
-
-To try it for one session without installing, clone the repo and run:
-
-```
-claude --plugin-dir ./claude
-```
-
-The skills appear under the plugin name, for example `/ceo-pack:get-started`. To update later, run `claude plugin update ceo-pack@tradersurfer-plugins`.
-
 ## What's inside
 
 - `.claude-plugin/`: the plugin manifest and the plugin icon
@@ -58,4 +34,4 @@ Nothing external, priced, shipped, legal, financial or irreversible goes ahead w
 
 ## Support
 
-https://github.com/tradersurfer/ceo-pack/issues
+Open an issue on the project's GitHub repository.

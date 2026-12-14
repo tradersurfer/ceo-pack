@@ -1,13 +1,17 @@
 # Changelog: CEO Pack for Claude
 
+## 1.0.2
+
+- Documentation cleanup for directory review. No skill changes.
+
 ## 1.0.1
 
-- Documentation cleanup for directory review: removed install commands and web addresses from the README, and trimmed wording in the changelog and privacy notes. No skill changes.
+- Documentation cleanup for directory review. No skill changes.
 
 ## 1.0.0
 
 - First release as a Claude plugin, skills only.
-- The skills are copied from the ChatGPT build (`openai/`, 1.0.0), which was ported from CEO Pack v0.6.0 (a06dec6):
+- The skills are copied from the ChatGPT build (1.0.0), which was ported from CEO Pack v0.6.0 (a06dec6):
   - get-started
   - ceo-orchestrate
   - ceo-brief

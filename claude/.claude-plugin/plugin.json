@@ -22,5 +22,10 @@
   ],
   "documentationUrl": "https://github.com/tradersurfer/ceo-pack/blob/main/claude/README.md",
   "supportUrl": "https://github.com/tradersurfer/ceo-pack/issues",
-  "privacyPolicyUrl": "https://github.com/tradersurfer/ceo-pack/blob/main/claude/PRIVACY.md"
+  "privacyPolicyUrl": "https://github.com/tradersurfer/ceo-pack/blob/main/claude/PRIVACY.md",
+  "network": {
+    "hosts": [
+      "ceo-pack-mcp.vercel.app"
+    ]
+  }
 }

@@ -40,9 +40,12 @@ CODE_TTL = 300                         # 5 minutes
 SESSION_TTL = 60 * 60 * 12             # approval-page session, 12 hours
 SESSION_COOKIE = "ceo_pack_session"
 
-# DCR clients may only register redirects to ChatGPT/OpenAI, or to localhost
-# (MCP Inspector). This stops a third party registering its own redirect.
+# DCR clients may only register redirects to ChatGPT/OpenAI, to Claude's
+# connector callback, or to localhost (MCP Inspector, Claude Code). This stops
+# a third party registering its own redirect.
 _ALLOWED_REDIRECT_HOSTS = {"chatgpt.com", "chat.openai.com", "platform.openai.com"}
+# Claude's callback is one fixed path; accept only that path, on its two domains.
+_CLAUDE_REDIRECTS = {("claude.ai", "/api/mcp/auth_callback"), ("claude.com", "/api/mcp/auth_callback")}
 _LOCAL_HOSTS = {"localhost", "127.0.0.1"}
 _EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,}$")
 
@@ -210,6 +213,8 @@ def _redirect_allowed(uri: str) -> bool:
     if p.fragment:
         return False
     if p.scheme == "https" and p.hostname in _ALLOWED_REDIRECT_HOSTS:
+        return True
+    if p.scheme == "https" and (p.hostname, p.path) in _CLAUDE_REDIRECTS and not p.query and not p.port:
         return True
     if p.scheme == "http" and p.hostname in _LOCAL_HOSTS:
         return True

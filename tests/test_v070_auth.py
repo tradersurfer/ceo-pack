@@ -41,6 +41,15 @@ class AuthTests(unittest.TestCase):
             auth.register_client({"redirect_uris": ["https://evil.example/cb"]}, self.db)
         auth.register_client({"redirect_uris": ["http://localhost:6274/cb"]}, self.db)
 
+    def test_claude_callback_allowed_on_its_exact_path_only(self):
+        for ok in ("https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"):
+            auth.register_client({"redirect_uris": [ok]}, self.db)
+        for bad in ("https://claude.ai/other", "https://claude.ai/api/mcp/auth_callback?x=1",
+                    "http://claude.ai/api/mcp/auth_callback", "https://claude.ai.evil.example/api/mcp/auth_callback",
+                    "https://claude.ai:8443/api/mcp/auth_callback", "https://evil.example/api/mcp/auth_callback"):
+            with self.assertRaises(auth.AuthError):
+                auth.register_client({"redirect_uris": [bad]}, self.db)
+
     def test_signup_signin_and_wrong_password(self):
         u = auth.sign_in("A@Example.com", "password123", create=True, db_path=self.db)
         self.assertEqual(auth.sign_in("a@example.com", "password123", db_path=self.db)["id"], u["id"])

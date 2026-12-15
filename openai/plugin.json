@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "ceo-pack",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "An AI C-suite for business owners. CEO Pack turns what you need into a plan, gives each job to the right executive seat, checks the work before calling it done, and stops for your OK before anything external, priced, legal, financial or irreversible.",
   "author": {
     "name": "tradersurfer",
@@ -25,15 +25,16 @@
       "interface": {
         "displayName": "CEO Pack",
         "shortDescription": "Your AI C-suite, plain words",
-        "longDescription": "CEO Pack gives a business owner an AI leadership team inside the conversation: CEO, CFO, COO, CTO, CMO, CLO, CRO and a Chief of Staff.\n\nTell it what the business needs in plain words. CEO Pack briefs the goal, routes each job to the right seat, plans the work, assigns one owner and a due date, helps do the work, checks the result against clear acceptance criteria, and keeps a decision log.\n\nYou stay in charge. Nothing external, priced, shipped, legal, financial or irreversible goes ahead without your explicit OK: risky tasks wait for you to sign in and approve them. A plan, a draft or an earlier approval is never treated as permission.\n\nWho it's for: owners and operators of small and growing businesses who want clearer priorities, defined responsibilities and verified results.\n\nYour task board and decision log are saved to your own CEO Pack account, so they carry across chats. Sign in once when you connect; each account's board is private.\n\nLimitations: It does not send, publish, pay, file or sign anything by itself, and it is not a substitute for a licensed accountant, tax professional or attorney.",
+        "longDescription": "CEO Pack gives a business owner an AI leadership team inside the conversation: CEO, CFO, COO, CTO, CMO, CLO, CRO and a Chief of Staff.\n\nTell it what the business needs in plain words. CEO Pack briefs the goal, routes each job to the right seat, plans the work, assigns one owner and a due date, helps do the work, checks the result against clear acceptance criteria, and keeps a decision log.\n\nYou stay in charge. Nothing external, priced, shipped, legal, financial or irreversible goes ahead without your explicit OK: risky tasks wait for you to sign in and approve them. A plan, a draft or an earlier approval is never treated as permission.\n\nWho it's for: owners and operators of small and growing businesses who want clearer priorities, defined responsibilities and verified results.\n\nYour task board, decision log and each seat's memory are saved to your own CEO Pack account, so they carry across chats. Each seat works from its full role sheet and remembers what you tell it about your business. Sign in once when you connect; each account's board is private.\n\nLimitations: It does not send, publish, pay, file or sign anything by itself, and it is not a substitute for a licensed accountant, tax professional or attorney.",
         "developerName": "tradersurfer",
         "category": "Productivity",
         "capabilities": [
           "Plan business goals",
-          "Route work to C-suite seats",
+          "Real C-suite seats with memory",
+          "Route work to the right seat",
           "Owner approval checkpoints",
           "Verify work before done",
-          "Decision log",
+          "Saved decision log",
           "Daily executive check",
           "Year-end closeout checklist"
         ],
@@ -56,7 +57,7 @@
         "countries": [
           "US"
         ],
-        "release_notes": "Adds the CEO Pack app: a private task board saved to your account across chats, OAuth sign-in, and owner sign-in to approve risky tasks. Skills now use the app's approval links."
+        "release_notes": "Real seats: each C-suite seat works from its full role sheet and keeps its own memory for your account. The decision log is now saved across chats. Playbooks load on demand."
       }
     }
   }

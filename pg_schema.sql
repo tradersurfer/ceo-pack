@@ -173,3 +173,32 @@ do $$ begin
   end if;
 end $$;
 delete from schema_version; insert into schema_version (version) values (4);
+
+-- v5: hosted app seat memory and saved decision log, per owner.
+set search_path = ceo_pack;
+create table if not exists seat_notes (
+  id text primary key, seat text not null, note text not null, created_at text not null,
+  owner_id text not null default nullif(current_setting('ceo_pack.user_id', true), ''));
+create index if not exists idx_seat_notes_owner_seat on seat_notes(owner_id, seat);
+create table if not exists decisions (
+  id text primary key, decision text not null, options text, chosen text not null, reason text,
+  needs_approval integer not null default 0, state text not null, inferred_risk text, created_at text not null,
+  owner_id text not null default nullif(current_setting('ceo_pack.user_id', true), ''));
+create index if not exists idx_decisions_owner_created on decisions(owner_id, created_at);
+do $$
+declare t text;
+begin
+  foreach t in array array['seat_notes','decisions'] loop
+    execute format('alter table ceo_pack.%I enable row level security', t);
+    execute format('drop policy if exists ceo_pack_owner on ceo_pack.%I', t);
+    execute format($p$create policy ceo_pack_owner on ceo_pack.%I for all to ceo_pack_server
+      using (owner_id = nullif(current_setting('ceo_pack.user_id', true), ''))
+      with check (owner_id = nullif(current_setting('ceo_pack.user_id', true), ''))$p$, t);
+  end loop;
+end $$;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'ceo_pack_server') then
+    grant select, insert, update, delete on all tables in schema ceo_pack to ceo_pack_server;
+  end if;
+end $$;
+delete from schema_version; insert into schema_version (version) values (5);

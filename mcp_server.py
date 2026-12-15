@@ -34,6 +34,7 @@ from starlette.routing import Route  # noqa: E402
 os.environ.setdefault("CEO_PACK_TASK_DB", "/tmp/ceo-pack/registry.db")
 Path(os.environ["CEO_PACK_TASK_DB"]).parent.mkdir(parents=True, exist_ok=True)
 
+import app_extras  # noqa: E402
 import approval_link  # noqa: E402
 import auth  # noqa: E402
 import pg_compat  # noqa: E402
@@ -43,6 +44,7 @@ import tools  # noqa: E402
 
 tasks.init_db()          # SQLite only; no-op on Postgres
 auth.ensure_schema()     # SQLite only; no-op on Postgres
+app_extras.ensure_schema()  # SQLite only; no-op on Postgres
 
 ROOT = Path(__file__).parent
 AUTH_ENABLED = os.environ.get("CEO_PACK_AUTH", "on").lower() != "off"
@@ -52,10 +54,12 @@ SCHEMAS = {
     s["name"]: s
     for s in vars(schemas).values()
     if isinstance(s, dict) and "name" in s and "parameters" in s
+    and s["name"] not in app_extras.HOSTED_HIDDEN
 }
+SCHEMAS.update(app_extras.TOOL_SCHEMAS)
 TOOL_NAMES = sorted(SCHEMAS)
 
-server = Server("ceo-pack")
+server = Server("ceo-pack", instructions=app_extras.SERVER_INSTRUCTIONS)
 
 
 # ---------------------------------------------------------------- MCP tools
@@ -63,15 +67,58 @@ server = Server("ceo-pack")
 @server.list_tools()
 async def _list_tools() -> list[types.Tool]:
     extra = {"securitySchemes": [{"type": "oauth2", "scopes": [auth.SCOPE]}]} if AUTH_ENABLED else {}
-    return [
-        types.Tool(
+    out = []
+    for name in TOOL_NAMES:
+        writes = name in app_extras.WRITE_TOOLS
+        out.append(types.Tool(
             name=name,
+            title=app_extras.TOOL_TITLES.get(name),
             description=SCHEMAS[name]["description"],
             inputSchema=SCHEMAS[name]["parameters"],
+            annotations=types.ToolAnnotations(
+                title=app_extras.TOOL_TITLES.get(name),
+                readOnlyHint=not writes,
+                destructiveHint=False,      # nothing is deleted or overwritten irreversibly
+                openWorldHint=False,        # nothing leaves the owner's CEO Pack account
+                idempotentHint=not writes,
+            ),
             **extra,
-        )
-        for name in TOOL_NAMES
-    ]
+        ))
+    return out
+
+
+# ---------------------------------------------------------------- playbooks as prompts, seats as resources
+
+@server.list_prompts()
+async def _list_prompts() -> list[types.Prompt]:
+    return [types.Prompt(name=p["name"], description=p["description"]) for p in app_extras.PLAYBOOKS.values()]
+
+
+@server.get_prompt()
+async def _get_prompt(name: str, arguments: dict | None) -> types.GetPromptResult:
+    pb = app_extras.PLAYBOOKS.get(name)
+    if not pb:
+        raise ValueError(f"Unknown playbook: {name}")
+    return types.GetPromptResult(
+        description=pb["description"],
+        messages=[types.PromptMessage(role="user", content=types.TextContent(
+            type="text", text="Follow this CEO Pack playbook:\n\n" + pb["text"]))],
+    )
+
+
+@server.list_resources()
+async def _list_resources() -> list[types.Resource]:
+    return [types.Resource(uri=f"ceo-pack://seats/{slug}", name=f"{app_extras.SEAT_TITLES.get(slug, slug)} seat",
+                           description=f"Role sheet for the {app_extras.SEAT_TITLES.get(slug, slug)} seat",
+                           mimeType="text/markdown") for slug in app_extras.SEATS]
+
+
+@server.read_resource()
+async def _read_resource(uri) -> str:
+    slug = str(uri).rsplit("/", 1)[-1]
+    if slug not in app_extras.SEATS:
+        raise ValueError(f"Unknown resource: {uri}")
+    return app_extras.SEATS[slug]
 
 
 def _run_as(user_id, handler, arguments):
@@ -94,8 +141,19 @@ async def _call_tool(name: str, arguments: dict) -> list[types.TextContent]:
         user_id = None
     if AUTH_ENABLED and not user_id:
         raise ValueError("Not signed in. Link your CEO Pack account and try again.")
-    handler = getattr(tools, name)
+    handler = app_extras.HANDLERS.get(name) or getattr(tools, name)
     result = await asyncio.to_thread(_run_as, user_id, handler, arguments or {})
+    if name == "ceo_decision_log" and isinstance(result, str):
+        # The hosted app keeps the decision log: save it to the owner's account.
+        did = await asyncio.to_thread(_run_as, user_id, app_extras.save_decision, result)
+        if did:
+            try:
+                data = json.loads(result)
+                data["decision_id"] = did
+                data["saved"] = "Saved to your decision log. It carries across chats."
+                result = json.dumps(data)
+            except Exception:
+                pass
     text = result if isinstance(result, str) else json.dumps(result)
     return [types.TextContent(type="text", text=text)]
 

@@ -1,6 +1,6 @@
 # Privacy policy: CEO Pack for ChatGPT
 
-Last updated: 2026-12-06
+Last updated: 2026-12-14
 
 CEO Pack for ChatGPT connects to the CEO Pack server at `ceo-pack-mcp.vercel.app`. This policy explains what that server stores, why, and how to delete it.
 
@@ -8,6 +8,8 @@ CEO Pack for ChatGPT connects to the CEO Pack server at `ceo-pack-mcp.vercel.app
 
 - **Your account:** the email address you sign up with and a scrambled (scrypt) version of your password. We never store your password in readable form.
 - **Your task board:** what you or the assistant put on it through CEO Pack tools: run goals, task titles and descriptions, seat, owner name, due dates, status history, decision notes and results.
+- **Seat memory:** short notes you or the assistant save to a seat (for example your brand voice or a standing rule), so that seat remembers them in later chats. Notes that look like passwords, keys, card, bank or ID numbers are refused. You can ask for any note to be removed.
+- **Decision log:** decisions recorded with CEO Pack: the decision, the options, what was chosen and why.
 - **Approval records:** when an approval was requested and given, and by which account. For actions waiting on your approval, we store only the tool name and a one-way fingerprint (SHA-256 hash) of its arguments, never the argument values themselves.
 - **Sign-in records:** the app registration ChatGPT creates, and hashed sign-in codes and refresh tokens. Access tokens expire after one hour.
 

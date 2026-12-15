@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+- **v0.7 phase 1: the CEO board on Hermes Kanban.**
+  - New tool `ceo_board_plan` and slash command `/ceo-board`. They turn a run's *assigned* tasks into Hermes Kanban card specs: one per seat task, assigned to the seat's Hermes profile (or this agent in one-agent mode), with a `ceo-pack:` idempotency key. A CEO brief card is added with the seat cards as parents (fan-in). The plan changes nothing; the agent creates the cards with Hermes' `kanban_create`.
+  - `post_tool_call` links a card when it sees a `kanban_create` call with a `ceo-pack:` key. Hermes' `kanban_task_claimed` / `kanban_task_completed` / `kanban_task_blocked` hooks move the linked task to running / completed / blocked, through the normal lifecycle only. A task that isn't at least assigned (an unapproved Type 1 task) never moves, and nothing becomes verified this way.
+  - No shell commands, no direct writes to Hermes' board, no private Hermes imports.
+  - Registry schema v6 adds `kanban_links`. The dashboard shows a "Kanban · …" chip on linked tasks; the APIs return `kanban` on tasks and `kanban_brief` on runs.
+  - Tested end to end against Hermes main (2026-12-07): a real `kanban_create` through Hermes' tool path, then Hermes' own claim and complete, which fired the hooks. The brief card auto-promoted to ready when the seat cards finished.
+- **Seat versions in Get connected.** `GET /seats/install` adds `versions`, `current_version`, `outdated` and `update_commands` (Hermes' install with `--force`, pinned). The card shows each seat's version, an amber dot for seats that are behind, and the update command with a Copy button.
+- **Security docs (#15).** `docs/SECURITY.md` records #15 as settled: the default `narrow` policy is advisory only, and Stage 2 will block only under `gate_policy: strict`. #14 (owner-bound approvals) is still open and still blocks Stage 2.
+- **Dashboard avatars.** Only inline images (`data:image/png|jpeg|gif|webp;base64`, up to 64 KB) are shown; remote avatar URLs are no longer handed to the browser, so opening the dashboard contacts no third-party host. Other values are still stored, and shown as initials.
+- **Chat turns.** `POST /chat/turn` checks the `session_id` format and refuses (409) a turn for a session that belongs to another seat.
+
+## 0.6.2: Security hardening
+
+Fixes from an adversarial security review of 0.6.1. Technical details are in GitHub security advisories.
+
+- **Approvals.** The owner approves a redacted rendering of the exact action, confirmed with a short code, instead of a model-written title. A recorded action can't be swapped at approval. Approval tickets end with their task, are single use, bind to the first session that uses them, and are signed with an owner key (`ticket.key`, or `CEO_PACK_TICKET_KEY_FILE`).
+- **Gate (still warn-only).** The scan fails closed, more effect-capable tools are watched, only CEO Pack's own tools are exempt, and the org on/off switch no longer turns observation off; every flip is audited. New opt-in `gate_policy: strict` (default-deny, with `gate_allow_tools`). When blocking arrives (Stage 2), it will block only under `strict`.
+- **Verification.** "Verified" needs a host-observed result of the task's recorded action, and only the owner moves a task from completed to verified (`/task-verify`, dashboard). `ceo_verify` verdicts are labelled self-reported.
+- **Seats mode.** Each seat profile's task tools, ticket matching, evidence and delegation cover only its own seat's tasks; the head seat's profile and the owner surfaces see everything. Profile delegation needs a task the seat owns.
+- **Data.** Wider credential scan; titles, descriptions, goals and notes are stored redacted; registry files are owner-only (0600).
+- **Robustness.** Atomic task and chat creation, unique task keys, locked atomic writes to state files, atomic lifecycle transitions.
+- **Installs.** Seat install commands are pinned to a commit or release tag; letting `/ceo` commands reply in chat is a separate opt-in line.
+- Registry schema v5 (additive migrations from any older registry). Docs: `docs/SECURITY.md` rewritten for this plugin's real trust model and known limits; `PRIVACY.md` lists what is stored. Tests: `tests/test_v062_security.py`; suite 640.
+
 ## 0.6.1: Nous catalog review fixes, plus dashboard fixes from a live check
 
 Three changes asked for in the Nous catalog review of 0.6.0 (`a06dec64`). They replace the 0.6.0 behavior described further down.

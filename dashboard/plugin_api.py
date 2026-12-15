@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import sys
 from datetime import date, datetime, timezone
@@ -79,6 +80,10 @@ try:
         import tasks as _tasks
         import seat_profiles as _seats
         import org_state as _org
+        try:
+            import gate as _gate
+        except Exception:
+            _gate = None
     finally:
         sys.path.remove(str(_PLUGIN_ROOT))
 except Exception:
@@ -173,6 +178,28 @@ def _public_task(task: dict) -> dict:
     exec_rec = _tasks.execution_from_metadata(task.get("metadata")) if _tasks else {}
     out["execution"] = exec_rec or None
     out["overdue"] = _is_overdue(task)
+    out["confirm_code"] = (_tasks.confirm_code(task.get("action_args_hash"))
+                           if _tasks and task.get("action_tool") else None)
+    return out
+
+
+def _kanban_public(link: Optional[dict]) -> Optional[dict]:
+    if not link:
+        return None
+    return {"card": link.get("kanban_task_id"), "board": link.get("board"),
+            "assignee": link.get("assignee"), "status": link.get("status"),
+            "updated_at": link.get("updated_at")}
+
+
+def _with_kanban(rows: list) -> list:
+    """Public tasks, each with ``kanban`` (the Hermes Kanban card it runs as, or None)."""
+    out = [_public_task(t) for t in rows]
+    try:
+        links = _tasks.kanban_links_for_tasks([t.get("task_id") for t in out])
+    except Exception:
+        links = {}
+    for t in out:
+        t["kanban"] = _kanban_public(links.get(t.get("task_id")))
     return out
 
 
@@ -199,7 +226,10 @@ def _seat_node(entry: dict, last_activity=None) -> dict:
     None when the seat has no recorded activity — the UI shows "unknown",
     never an invented timestamp."""
     avatar = entry.get("avatar")
-    avatar_url = avatar if isinstance(avatar, str) and avatar.startswith("https://") else None
+    # Review #25: only an inline (data: URI) raster image is ever handed to
+    # the browser. A remote URL would make every viewer's browser contact
+    # that host; anything else falls back to initials.
+    avatar_url = avatar.strip() if _orch is not None and _orch.avatar_is_inline_image(avatar) else None
     name = entry.get("display_name") or entry.get("seat") or "?"
     initials = "".join(w[0] for w in name.replace("(", " ").split() if w)[:2].upper() or "?"
     return {
@@ -248,7 +278,7 @@ def _now_iso() -> str:
 
 @router.get("/")
 def health():
-    return {"plugin": "ceo-pack", "version": "0.6.1", "status": "ok"}
+    return {"plugin": "ceo-pack", "version": "0.6.2", "status": "ok"}
 
 
 @router.get("/summary")
@@ -319,7 +349,7 @@ def list_tasks(status: Optional[str] = None, seat: Optional[str] = None,
         raise HTTPException(status_code=503, detail="task registry unavailable")
     return {
         "generated_at": _now_iso(),
-        "tasks": [_public_task(t) for t in rows],
+        "tasks": _with_kanban(rows),
         "count": len(rows),
         "filters": {"status": status, "seat": seat, "run_id": run_id, "limit": limit},
     }
@@ -340,7 +370,7 @@ def task_detail(task_id: str):
         raise
     except sqlite3.Error:
         raise HTTPException(status_code=503, detail="task registry unavailable")
-    out = _public_task(task)
+    out = _with_kanban([task])[0]
     out["history"] = [_public_history(h) for h in history]
     out["dependencies"] = deps
     out["dependents"] = dependents
@@ -406,8 +436,16 @@ def run_detail(run_id: str):
         "completed_at": run.get("completed_at"),
         "task_count": len(run_tasks),
         "status_counts": counts,
-        "tasks": [_public_task(t) for t in run_tasks],
+        "tasks": _with_kanban(run_tasks),
+        "kanban_brief": next((_kanban_public(link) for link in _safe_run_links(run["run_id"]) if link.get("kind") == "brief"), None),
     }
+
+
+def _safe_run_links(run_id: str) -> list:
+    try:
+        return _tasks.kanban_links_for_run(run_id)
+    except Exception:
+        return []
 
 
 @router.get("/activity")
@@ -547,13 +585,26 @@ def create_task_route(body: dict):
     arguments = body.get("arguments")
     if arguments is not None and not isinstance(arguments, dict):
         raise HTTPException(status_code=400, detail="arguments must be a JSON object.")
+    # Review #33: the same Type 1 rules as ceo_task_create. The body can
+    # raise the gate, never lower it: risky wording or a recorded action
+    # that can change something makes the task Type 1.
+    approval_required = bool(body.get("approval_required", False))
+    if not approval_required:
+        try:
+            approval_required = bool(_orch.infer_risk({"task": title, "notes": description}))
+        except Exception:
+            approval_required = True
+    if not approval_required and tool_name and isinstance(arguments, dict):
+        try:
+            approval_required = bool(_gate._is_type1(tool_name, arguments) or _gate._watch_reason(tool_name))
+        except Exception:
+            approval_required = True   # cannot classify the action: fail closed
     try:
-        if run_id is None:
-            run_id = _tasks.create_task_run(title, canonical_seat)
-        elif _tasks.get_task_run(run_id) is None:
+        if run_id is not None and _tasks.get_task_run(run_id) is None:
             raise HTTPException(status_code=400, detail="unknown run_id")
         task_id = _tasks.create_task(
             run_id=run_id,
+            new_run_goal=title if run_id is None else None,
             seat=canonical_seat,
             title=title,
             description=description,
@@ -561,7 +612,7 @@ def create_task_route(body: dict):
             due_date=due_date,
             owner=owner,
             model_route=model_route,
-            approval_required=bool(body.get("approval_required", False)),
+            approval_required=approval_required,
             risk_flags=risk_flags or [],
             parent_task_id=parent_task_id,
             metadata=metadata or {},
@@ -592,13 +643,21 @@ def approve_task_route(task_id: str, body: Optional[dict] = None):
     # that one is used instead. Raw values are never stored — only the hash.
     tool_name = None
     arguments = None
+    confirm = None
     if body is not None:
         if not isinstance(body, dict):
             raise HTTPException(status_code=400, detail="request body must be a JSON object.")
         tool_name = _optional_text(body, "tool_name")
+        confirm = _optional_text(body, "confirm")
         arguments = body.get("arguments")
         if arguments is not None and not isinstance(arguments, dict):
             raise HTTPException(status_code=400, detail="arguments must be a JSON object.")
+    # Review #16: a recorded action is approved only with its confirm code,
+    # which the approval card shows next to the redacted action — so the
+    # approval names the exact action the owner was shown.
+    code = _tasks.confirm_code(task.get("action_args_hash")) if task.get("action_tool") else None
+    if code and (confirm or "").strip().lower() != code:
+        raise HTTPException(status_code=409, detail="Approve the exact action shown: confirm code missing or wrong.")
     try:
         ok = _tasks.approve_task(task_id, "owner", note="Type 1 approval granted (dashboard)",
                                  tool_name=tool_name, arguments=arguments, minted_via="dashboard")
@@ -613,6 +672,28 @@ def approve_task_route(task_id: str, body: Optional[dict] = None):
     token = _tasks.get_live_token(task_id, action_tool, action_hash) if action_tool and action_hash else None
     public["token_minted"] = bool(token)
     public["token_id"] = token.get("token_id") if token else None
+    return public
+
+
+@router.post("/tasks/{task_id}/verify")
+def verify_task_route(task_id: str, body: Optional[dict] = None):
+    """Owner verifies a completed task (security review #21). Needs a host
+    observation of the task's recorded action; see tasks.verify_task."""
+    _require_db()
+    _write_task_or_404(task_id)
+    note = None
+    if body is not None:
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="request body must be a JSON object.")
+        note = _optional_text(body, "note")
+    try:
+        out = _tasks.verify_task(task_id, "owner (dashboard)", note=note)
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+    if not out["ok"]:
+        raise HTTPException(status_code=409, detail="Task not verified: %s" % out["reason"])
+    public = _public_task(_tasks.get_task(task_id))
+    public["evidence"] = out["evidence"]
     return public
 
 
@@ -714,7 +795,10 @@ def org_mode_route(body: dict):
     mode = (body or {}).get("mode") if isinstance(body, dict) else None
     if mode not in _org.MODES:
         raise HTTPException(status_code=400, detail="mode must be 'single' or 'seats'.")
-    state = _org.set_mode(mode)
+    try:
+        state = _org.set_mode(mode)
+    except OSError:
+        raise HTTPException(status_code=503, detail="org state could not be saved")
     return {"status": "success", "mode": state["mode"], "ceo_on": state["ceo_on"]}
 
 
@@ -726,7 +810,10 @@ def org_on_route(body: dict):
     on = (body or {}).get("on") if isinstance(body, dict) else None
     if not isinstance(on, bool):
         raise HTTPException(status_code=400, detail="on must be true or false.")
-    state = _org.set_on(on)
+    try:
+        state = _org.set_on(on, actor="owner (dashboard)")
+    except OSError:
+        raise HTTPException(status_code=503, detail="org state could not be saved")
     return {"status": "success", "mode": state["mode"], "ceo_on": state["ceo_on"]}
 
 
@@ -738,9 +825,14 @@ def seat_install_status_route():
     if _seats is None:
         raise HTTPException(status_code=503, detail="setup unavailable")
     profiles = _seats.seat_install_profiles()
+    versions = _seats.installed_versions(profiles)
+    current = _seats.own_version()
+    outdated = _seats.outdated_profiles(versions, current)
     return {"status": "success", "profiles": profiles,
             "installed": _seats.check_installed(profiles),
-            "commands": _seats.install_commands(profiles)}
+            "commands": _seats.install_commands(profiles),
+            "versions": versions, "current_version": current, "outdated": outdated,
+            "update_commands": _seats.install_commands(outdated, force=True) if outdated else None}
 
 
 @router.get("/seats/profiles")
@@ -798,6 +890,9 @@ def seat_profile_route(seat: str, body: Optional[dict] = None):
 
 
 CHAT_TEXT_MAX = 4000
+# Review #32: a chat session id is an opaque token from Hermes; anything
+# outside this shape is refused rather than turned into a task key.
+_CHAT_SESSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}")
 
 
 @router.post("/chat/turn")
@@ -814,6 +909,8 @@ def chat_turn_route(body: dict):
         raise HTTPException(status_code=400, detail="request body must be a JSON object.")
     seat = _text_field(body, "seat")
     session_id = _text_field(body, "session_id")
+    if not _CHAT_SESSION_RE.fullmatch(session_id):
+        raise HTTPException(status_code=400, detail="session_id is not a valid chat session id.")
     phase = _optional_text(body, "phase") or "submit"
     if phase not in ("submit", "done"):
         raise HTTPException(status_code=400, detail="phase must be 'submit' or 'done'.")
@@ -827,6 +924,10 @@ def chat_turn_route(body: dict):
         raise HTTPException(status_code=400, detail="Unknown seat. Valid: %s" % ", ".join(_orch.SEATS))
     try:
         task = _tasks.record_chat_turn(canonical_seat, session_id, text, phase, actor="owner (chat bar)")
+    except _tasks.ChatSeatMismatch:
+        # Review #32: a chat session belongs to the seat it opened with; a
+        # turn naming another seat never attaches to (or lights) that task.
+        raise HTTPException(status_code=409, detail="That chat session belongs to another seat.")
     except sqlite3.Error:
         raise HTTPException(status_code=503, detail="task registry unavailable")
     return {"status": "success", "task": _public_task(task) if task else None}

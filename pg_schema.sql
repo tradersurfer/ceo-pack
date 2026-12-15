@@ -131,3 +131,45 @@ do $$ begin
   end if;
 end $$;
 delete from schema_version; insert into schema_version (version) values (3);
+
+-- v4 (merge of main v0.6.2 + v0.7): registry columns and tables added on main
+-- (SQLite schema v3-v6), with the same per-owner isolation as the other board tables.
+set search_path = ceo_pack;
+alter table tasks add column if not exists action_preview text;
+alter table gate_audit add column if not exists args_preview text;
+alter table approval_tokens add column if not exists bound_session text;
+alter table approval_tokens add column if not exists first_matched_at text;
+alter table approval_tokens add column if not exists signature text;
+
+create table if not exists tool_observations (
+  id bigint generated always as identity primary key,
+  at text not null, task_id text not null, tool_name text not null, args_hash text not null,
+  session_id text, status text not null);
+create index if not exists idx_obs_task on tool_observations(task_id);
+
+create table if not exists kanban_links (
+  kanban_task_id text primary key, board text, ceo_task_id text, run_id text, kind text not null,
+  assignee text, status text not null, created_at text not null, updated_at text not null);
+create index if not exists idx_kanban_ceo_task on kanban_links(ceo_task_id);
+create index if not exists idx_kanban_run on kanban_links(run_id);
+
+do $$
+declare t text;
+begin
+  foreach t in array array['tool_observations','kanban_links'] loop
+    execute format('alter table ceo_pack.%I add column if not exists owner_id text not null default nullif(current_setting(''ceo_pack.user_id'', true), '''')', t);
+    execute format('alter table ceo_pack.%I enable row level security', t);
+    execute format('drop policy if exists ceo_pack_owner on ceo_pack.%I', t);
+    execute format($p$create policy ceo_pack_owner on ceo_pack.%I for all to ceo_pack_server
+      using (owner_id = nullif(current_setting('ceo_pack.user_id', true), ''))
+      with check (owner_id = nullif(current_setting('ceo_pack.user_id', true), ''))$p$, t);
+  end loop;
+end $$;
+
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'ceo_pack_server') then
+    grant select, insert, update, delete on all tables in schema ceo_pack to ceo_pack_server;
+    grant usage, select on all sequences in schema ceo_pack to ceo_pack_server;
+  end if;
+end $$;
+delete from schema_version; insert into schema_version (version) values (4);

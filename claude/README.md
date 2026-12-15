@@ -1,50 +1,20 @@
 # CEO Pack for Claude
 
-This folder is the Claude plugin version of CEO Pack. It ships as **skills only**: the same C-suite method as the Hermes plugin, rebuilt for a conversation.
-
-The Hermes plugin lives at the root of this repo. Hermes does not load anything from `claude/`. The only Claude file outside this folder is `.claude-plugin/marketplace.json` at the repo root, which points here and nowhere else.
-
-## Install (Claude Code)
-
-Run these in your shell:
-
-```
-claude plugin marketplace add tradersurfer/ceo-pack
-claude plugin install ceo-pack@tradersurfer-plugins
-```
-
-Or from inside a Claude Code session:
-
-```
-/plugin marketplace add tradersurfer/ceo-pack
-/plugin install ceo-pack@tradersurfer-plugins
-```
-
-To try it for one session without installing, clone the repo and run:
-
-```
-claude --plugin-dir ./claude
-```
-
-The skills appear under the plugin name, for example `/ceo-pack:get-started`. To update later, run `claude plugin update ceo-pack@tradersurfer-plugins`.
+This is the Claude version of CEO Pack. It ships as **skills only**: the C-suite method, built for a conversation.
 
 ## What's inside
 
-- `.claude-plugin/`: the plugin manifest and the plugin icon
-- `skills/`: nine skills
-  - `get-started` (onboarding)
-  - `ceo-orchestrate`
-  - `ceo-brief`
-  - `ceo-route-assign` (with the eight seat sheets in `seats/`)
-  - `ceo-approvals`
-  - `ceo-verify`
-  - `ceo-decision-log`
-  - `ceo-daily-check`
-  - `year-end-closeout`
+Nine skills:
 
-## Keeping it in sync with the ChatGPT copy
-
-The skills here are a hand-kept copy of `openai/skills/`. There is no automation yet. When a skill changes in one folder, make the same change in the other. The one known difference is the shortened `ceo-orchestrate` description (see `CHANGELOG.md`).
+- Get started (onboarding)
+- Orchestrate
+- Brief
+- Route and assign, with eight executive seat sheets
+- Approvals
+- Verify
+- Decision log
+- Daily check
+- Year-end closeout
 
 ## The rule that never changes
 
@@ -58,4 +28,4 @@ Nothing external, priced, shipped, legal, financial or irreversible goes ahead w
 
 ## Support
 
-https://github.com/tradersurfer/ceo-pack/issues
+Open an issue on the project's GitHub repository.

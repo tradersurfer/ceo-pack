@@ -86,6 +86,7 @@ class ChatBinStaticGuards(unittest.TestCase):
             "/tasks/{task_id}/assign",
             "/tasks/{task_id}/complete",
             "/tasks/{task_id}/start",
+            "/tasks/{task_id}/verify",   # owner-only, 0.6.2 (review #21)
             "/chat/turn",
             "/seats/{seat}/profile",
             "/org/mode",

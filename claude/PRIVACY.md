@@ -8,5 +8,5 @@ The skills never ask for passwords, authentication codes, API keys or other cred
 
 - personal names, private business information and client data
 - business-specific prices, offers or service lists
-- credentials, tokens, keys and `.env` files
+- credentials, tokens and keys
 - logs, screenshots or cache files from any private setup

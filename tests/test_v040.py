@@ -223,7 +223,10 @@ class GatingFromContent(unittest.TestCase):
         self.assertTrue(plan["steps"][3]["approval_required"])
         calm = call(tools.ceo_orchestrate, goal="Summarize last week's metrics")
         self.assertFalse(calm["steps"][3]["approval_required"])
-        self.assertEqual(plan["run_id"], call(tools.ceo_orchestrate, goal="Send the price list to every customer")["run_id"])
+        # 0.6.2 (review #31): the stable id is plan_id; run_id is no longer a
+        # fake registry id.
+        self.assertEqual(plan["plan_id"], call(tools.ceo_orchestrate, goal="Send the price list to every customer")["plan_id"])
+        self.assertIsNone(plan["run_id"])
 
 
 class Routing(unittest.TestCase):
@@ -414,10 +417,10 @@ class SlashCommandsRegistered(unittest.TestCase):
                              "q1", "q2", "q3", "monthly-closeout", "daily-checks", "eod-checks",
                              "performance-checks", "status-check", "roster",
                              "task-create", "task-status", "task-list", "task-approve", "task-assign",
-                             "task-complete",
-                             "run-create", "run-status", "ceo delegation"]:
+                             "task-complete", "task-verify",
+                             "run-create", "run-status", "ceo-board", "ceo delegation"]:
             self.assertIn(name, seen, name)
-        self.assertEqual(len(seen), 30)
+        self.assertEqual(len(seen), 32)  # +task-verify (0.6.2, review #21), +ceo-board (0.7)
 
 
 if __name__ == "__main__":

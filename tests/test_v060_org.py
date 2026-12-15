@@ -166,7 +166,9 @@ class TestSeatInstallCommands(OrgBase):
             self.assertIn("cfo-agent", cmds[shell])
             self.assertIn("sales-bot", cmds[shell])
             self.assertIn("plugins install https://example.com/ceo-pack.git --enable", cmds[shell])
-            self.assertIn("plugins.entries.ceo-pack.allow_gateway_injection true", cmds[shell])
+            # 0.6.2 (review #27): opt-in, in its own block.
+            self.assertNotIn("allow_gateway_injection", cmds[shell])
+            self.assertIn("plugins.entries.ceo-pack.allow_gateway_injection true", cmds[shell + "_replies"])
         self.assertIn("foreach ($p in", cmds["powershell"])
         self.assertIn("for p in", cmds["bash"])
 
@@ -283,7 +285,7 @@ class TestSetupFlow(PluginBase):
 
 
 class TestOrgWideSwitch(PluginBase):
-    def test_off_puts_tools_commands_and_gate_to_sleep(self):
+    def test_off_puts_tools_and_commands_to_sleep_but_not_the_gate(self):
         out = self.cmd("ceo", "off")
         self.assertIn("whole org", out)
         self.assertFalse(self.org.is_on())
@@ -293,7 +295,11 @@ class TestOrgWideSwitch(PluginBase):
         seen = []
         self.pkg._GATE_OBSERVER = lambda **kw: seen.append(kw)
         self.pkg._on_pre_tool_call(tool_name="send_email", args={})
-        self.assertEqual(seen, [], "the gate must not watch while CEO is off")
+        # Changed in 0.6.2 (security review #22): the org switch sleeps the
+        # C-suite features only. The safety gate keeps observing, so an
+        # agent that flips the switch cannot blind the audit.
+        self.assertEqual([k["tool_name"] for k in seen], ["send_email"],
+                         "the gate keeps watching while CEO is off")
 
     def test_on_wakes_everything(self):
         self.cmd("ceo", "off")

@@ -357,7 +357,9 @@ class TestBadInput(TaskRegistryBase):
     def test_null_required_fields_raise_integrity_error(self):
         # Direct registry calls do not validate: the handlers guard this,
         # so a tool call never surfaces a raw sqlite error. Documented here.
-        with self.assertRaises(sqlite3.IntegrityError):
+        # 0.6.2 (review #28): run_id=None now means "open a run in the same
+        # transaction" and needs new_run_goal; without it, a clear ValueError.
+        with self.assertRaises(ValueError):
             tasks.create_task(None, "CFO", "x", db_path=self.db)
         with self.assertRaises(sqlite3.IntegrityError):
             tasks.create_task_run(None, "CEO", db_path=self.db)

@@ -116,6 +116,13 @@ _BANNED_KEY_PARTS = (
     "cookie", "sshkey",
 )
 _SAFE_KEYS = {"maxtokens", "tokenbudget", "tokencount", "tokensused"}
+# Short credential key names (review #24) — matched whole, never as a
+# substring, so "shipping" or "mapping" never read as "pin".
+_BANNED_EXACT_KEYS = {
+    "pass", "pin", "pincode", "otp", "otpcode", "mfacode", "totp", "ssn", "cvv", "cvc", "cvv2",
+    "iban", "jwt", "sig", "signature", "cardnumber", "ccnumber", "creditcard", "routingnumber",
+    "accountnumber", "sessionid", "sessionkey", "sessioncookie", "clientsecret",
+}
 
 _ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"), None)
 
@@ -205,6 +212,7 @@ EXPECTED_FIELDS = {
     "ceo_task_list": ["count"],
     "ceo_task_assign": ["task_id", "owner", "task_status"],
     "ceo_run_status": ["run_id", "run_status"],
+    "ceo_board_plan": ["run_id", "cards"],
 }
 
 # These return validation / verification metadata, not a completed business action.
@@ -223,6 +231,19 @@ _RESERVED_SEAT_WORDS = {"CEO", "CFO", "COO", "CTO", "CMO", "CLO", "CRO", "CHIEF 
 _RESERVED_SQUASHED = {re.sub(r"[^A-Z0-9]", "", w) for w in _RESERVED_SEAT_WORDS}
 _ALIAS_COUNT_MAX = 16
 _TEXT_MAX = {"avatar": 500, "soul": 2000}
+# Review #25: the dashboard only shows an avatar that is an inline image
+# (a data: URI), so showing it never makes the viewer's browser fetch a
+# third-party URL (which would leak the viewer's IP / be a beacon). SVG is
+# excluded (it can carry script). Inline images may be larger than other
+# display text, and their base64 body is exempt from the secret scan.
+_AVATAR_DATA_MAX = 65536
+_AVATAR_DATA_RE = re.compile(r"data:image/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}")
+
+
+def avatar_is_inline_image(value):
+    """True when *value* is a data: URI for a raster image within the size cap."""
+    return (isinstance(value, str) and len(value.strip()) <= _AVATAR_DATA_MAX
+            and _AVATAR_DATA_RE.fullmatch(value.strip()) is not None)
 
 
 def _display_text_problem(value, label, max_len, pattern=None):
@@ -319,6 +340,8 @@ def set_seat_display(seat, display_name=None, avatar=None, soul=None):
                                      ("avatar", avatar, _TEXT_MAX["avatar"], None),
                                      ("soul", soul, _TEXT_MAX["soul"], None)):
         if value is not None and value.strip():
+            if label == "avatar" and avatar_is_inline_image(value):
+                continue   # an inline image: size-capped and shape-checked above
             bad = _display_text_problem(value, label, limit, pat)
             if bad:
                 return False, bad
@@ -875,7 +898,12 @@ def plan_tool_calls(goal, model_key="free_default", cost_mode=None):
         steps[3]["approval_required"] = True
     return {
         "status": "success",
-        "run_id": "run-" + hashlib.sha1(goal.strip().encode("utf-8")).hexdigest()[:8],
+        # Review #31: a plan is not a registry run. plan_id is a stable
+        # label for the plan text; run_id stays None until a real run is
+        # created (ceo_run_create), so it can't be passed on by mistake.
+        "plan_id": "plan-" + hashlib.sha1(goal.strip().encode("utf-8")).hexdigest()[:8],
+        "run_id": None,
+        "run_note": "This plan is not saved. To track it, create a run with ceo_run_create (or leave run_id out of ceo_task_create).",
         "inferred_risk": inferred,
         "head_seat": head,
         "goal": goal.strip(),
@@ -925,16 +953,116 @@ def _norm(text):
     return unicodedata.normalize("NFKC", str(text)).translate(_ZERO_WIDTH)
 
 
-def _value_is_secret(text):
+_HIGH_ENTROPY_TOKEN = re.compile(r"(?<![A-Za-z0-9_\-])[A-Za-z0-9_\-]{32,200}(?![A-Za-z0-9_\-])")
+_B64_TOKEN = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/=])")
+
+
+def _entropy(token):
+    import math
+    counts = {}
+    for ch in token:
+        counts[ch] = counts.get(ch, 0) + 1
+    n = float(len(token))
+    return -sum(c / n * math.log2(c / n) for c in counts.values())
+
+
+def _looks_random(token):
+    """A 32+ char token with upper, lower and digits and high entropy reads
+    as a generated key. UUIDs and hex hashes (no upper case) do not."""
+    return (any(c.isupper() for c in token) and any(c.islower() for c in token)
+            and any(c.isdigit() for c in token) and _entropy(token) >= 4.0)
+
+
+def _value_is_secret(text, _depth=0):
     t = _norm(text)
-    return any(pat.search(t) for pat in _SECRET_VALUE_PATTERNS)
+    if any(pat.search(t) for pat in _SECRET_VALUE_PATTERNS):
+        return True
+    if _depth >= 2:
+        return False
+    # Review #24: URL-encoded userinfo / keys, base64-wrapped keys, and
+    # generated-looking tokens.
+    if "%" in t:
+        from urllib.parse import unquote
+        dec = unquote(t)
+        if dec != t and _value_is_secret(dec, _depth + 1):
+            return True
+    for m in _B64_TOKEN.finditer(t):
+        tok = m.group(0)
+        try:
+            import base64
+            dec = base64.b64decode(tok + "=" * (-len(tok) % 4), validate=True).decode("utf-8")
+        except Exception:
+            dec = None
+        if dec and dec.isprintable() and _value_is_secret(dec, _depth + 1):
+            return True
+    return any(_looks_random(m.group(0)) for m in _HIGH_ENTROPY_TOKEN.finditer(t))
 
 
 def _is_secret_key(key):
     squashed = re.sub(r"[^a-z0-9]", "", _norm(key).lower())
     if squashed in _SAFE_KEYS:
         return False
+    if squashed in _BANNED_EXACT_KEYS:
+        return True
     return any(part in squashed for part in _BANNED_KEY_PARTS)
+
+
+def redact_secrets(text):
+    """(redacted_text, hit). Masks secret-looking substrings with
+    "[redacted]" — for owner chat, task text and previews, where the text
+    is kept but a key typed into it must not be (review #24). Wider than
+    find_secret_paths on purpose: a false positive hides a few characters,
+    a miss stores a credential."""
+    if not isinstance(text, str) or not text:
+        return text, False
+    plain = _redact_pass(text)
+    if plain[1]:
+        return plain
+    normalized = _norm(text)
+    if normalized != text:
+        # Only rewrite the owner's text (NFKC, zero-width stripped) when the
+        # normalized form hides a secret; otherwise it stays as typed.
+        alt = _redact_pass(normalized)
+        if alt[1]:
+            return alt
+    return text, False
+
+
+def _redact_pass(out):
+    hit = False
+    for pat in list(_SECRET_VALUE_PATTERNS) + _EXTRA_REDACTIONS:
+        out, n = pat.subn("[redacted]", out)
+        hit = hit or n > 0
+
+    def _tok(m):
+        tok = m.group(0)
+        if _looks_random(tok) or _value_is_secret(tok):
+            return "[redacted]"
+        return tok
+    out2 = _HIGH_ENTROPY_TOKEN.sub(_tok, out)
+    out2 = _B64_TOKEN.sub(_tok, out2)
+    if "%" in out2:
+        from urllib.parse import unquote
+        if unquote(out2) != out2 and _value_is_secret(unquote(out2)):
+            out2 = re.sub(r"\S*%[0-9A-Fa-f]{2}\S*", lambda m: "[redacted]" if _value_is_secret(m.group(0)) else m.group(0), out2)
+    return out2, hit or out2 != out
+
+
+_EXTRA_REDACTIONS = [
+    re.compile(r"\b[sprk]k_(?:live|test)_\S+"),
+    re.compile(r"(?i)\b[\w\-]*(?:secret|token|apikey|api_key|passwd|password|credential)[\w\-]*\s*[:=]\s*[\"']?[^\s\"',;]+"),
+    re.compile(r"[A-Za-z0-9+/_\-]{48,}={0,2}"),
+]
+
+
+def _siblings_join_to_secret(values):
+    """Review #24: a key split across sibling strings ("sk-ant-api03-" +
+    rest) is caught by scanning adjacent pairs joined together."""
+    strs = [v for v in values if isinstance(v, str) and len(v) <= 512]
+    if len(strs) < 2 or len(strs) > 64:
+        return False
+    return any(any(p.search(_norm(a + b)) for p in _SECRET_VALUE_PATTERNS)
+               for a, b in zip(strs, strs[1:]))
 
 
 def find_secret_paths(obj, path="arguments", _depth=0):
@@ -954,9 +1082,13 @@ def find_secret_paths(obj, path="arguments", _depth=0):
             if label == "<redacted-key>" or _is_secret_key(key):
                 hits.append(here)
             hits.extend(find_secret_paths(value, here, _depth + 1))
+        if not hits and _siblings_join_to_secret(list(obj.values())):
+            hits.append(f"{path} (split across fields)")
     elif isinstance(obj, (list, tuple)):
         for i, value in enumerate(obj):
             hits.extend(find_secret_paths(value, f"{path}[{i}]", _depth + 1))
+        if not hits and _siblings_join_to_secret(list(obj)):
+            hits.append(f"{path} (split across items)")
     elif isinstance(obj, str):
         if _value_is_secret(obj):
             hits.append(path)
@@ -1005,34 +1137,62 @@ def infer_risk(arguments):
 
 
 
-def _call_strings(value, out, depth=0):
-    """Every string value in a host tool call's arguments, depth-first,
-    bounded (depth 6, 60 strings) so a huge payload cannot stall the hook."""
-    if len(out) >= 60 or depth > 6:
-        return
-    if isinstance(value, str):
-        out.append(value)
-    elif isinstance(value, dict):
-        for v in value.values():
-            _call_strings(v, out, depth + 1)
-    elif isinstance(value, (list, tuple)):
-        for v in value:
-            _call_strings(v, out, depth + 1)
+# Scan budget for a host tool call. Anything past it is NOT silently
+# skipped: the call is reported as uncertain_classification (fail closed),
+# so padding a payload or nesting it deeply cannot hide a risk cue.
+_SCAN_MAX_STRINGS = 2000
+_SCAN_MAX_DEPTH = 12
+_SCAN_MAX_CHARS = 200_000
+UNCERTAIN_FLAG = "uncertain_classification"
+
+
+def _call_strings(value):
+    """Every string in a host tool call's arguments — values AND keys —
+    within the scan budget. Returns (strings, overflow): overflow is True
+    when anything was left unread (too many strings, too deep, too long)."""
+    out, total, overflow = [], 0, False
+    stack = [(value, 0)]
+    while stack:
+        item, depth = stack.pop()
+        if depth > _SCAN_MAX_DEPTH:
+            overflow = True
+            continue
+        if isinstance(item, str):
+            if len(out) >= _SCAN_MAX_STRINGS or total + len(item) > _SCAN_MAX_CHARS:
+                overflow = True
+                continue
+            out.append(item)
+            total += len(item)
+        elif isinstance(item, dict):
+            for k, v in item.items():
+                stack.append((v, depth + 1))
+                if isinstance(k, str):
+                    stack.append((k, depth + 1))
+        elif isinstance(item, (list, tuple)):
+            stack.extend((v, depth + 1) for v in item)
+    out.reverse()
+    return out, overflow
 
 
 def infer_risk_in_call(arguments):
-    """Same risk cues as infer_risk, read over EVERY string value of a
-    host tool call (send_email body, terminal command, file content…),
-    not just the planning fields. Used by the Type 1 gate at the
-    execution boundary, where host tools never carry task/goal/notes.
-    Cues can raise a call to Type 1, never lower it; a miss is not proof
-    of Type 2."""
+    """Same risk cues as infer_risk, read over EVERY string (values and
+    keys) of a host tool call (send_email body, terminal command, file
+    content…), not just the planning fields. Used by the Type 1 gate at
+    the execution boundary, where host tools never carry task/goal/notes.
+
+    Text is NFKC-normalized and stripped of zero-width characters first.
+    When the payload exceeds the scan budget the result includes
+    ``uncertain_classification``: an unread payload is never proof of
+    Type 2. Cues can raise a call to Type 1, never lower it; a miss is not
+    proof of Type 2."""
     if not isinstance(arguments, dict):
         return []
-    texts = []
-    _call_strings(arguments, texts)
-    blob = " . ".join(t[:2000] for t in texts)
-    return sorted(flag for flag, pattern in _RISK_CUES.items() if pattern.search(blob))
+    texts, overflow = _call_strings(arguments)
+    blob = _norm(" . ".join(texts))
+    flags = sorted(flag for flag, pattern in _RISK_CUES.items() if pattern.search(blob))
+    if overflow:
+        flags.append(UNCERTAIN_FLAG)
+    return flags
 
 def _fail(tool_name, message, retryable=True):
     return {
@@ -1234,7 +1394,10 @@ def verify_result(tool_name, result, expect=None, retries_used=0):
     missing = []
     if status == "success" and expect:
         missing = [f for f in expect if f not in result or result[f] in (None, "", [], {})]
-    verified = status == "success" and not missing
+    # No expected fields known for this tool: a bare "success" proves
+    # nothing (security review #21). Report it as unverifiable.
+    unverifiable = status == "success" and expect_source == "none"
+    verified = status == "success" and not missing and not unverifiable
     executed = result.get("executed") if isinstance(result, dict) else None
     nxt = next_action(tool_name, "error" if (status == "success" and missing) else status,
                       retries_used=retries_used, executed=executed)
@@ -1244,7 +1407,9 @@ def verify_result(tool_name, result, expect=None, retries_used=0):
         "verified": verified,
         "missing_fields": missing,
         "expect_source": expect_source,
-        "next": nxt,
+        "unverifiable": unverifiable,
+        "next": ({"action": "define_done", "reason": "No expected fields are known for this tool. Pass expect (the fields a real result must carry), or let the owner verify the task from observed evidence."}
+                 if unverifiable else nxt),
     }
 
 
@@ -1253,17 +1418,23 @@ def verify_result(tool_name, result, expect=None, retries_used=0):
 # as ignored: no declared setting is silently dead.
 # ---------------------------------------------------------------------------
 INSTALL = {"business_name": "", "owner_name": "", "model_choice": "free_default",
-           "model_provider": "auto", "cost_mode": "free"}
+           "model_provider": "auto", "cost_mode": "free",
+           "gate_policy": "narrow", "gate_allow_tools": (), "gate_audit_previews": False}
 CONFIG_KEYS = ("business_name", "owner_name", "approval_required", "model_choice", "model_provider",
-               "cost_mode", "head_seat", "head_profile") + tuple(
+               "cost_mode", "head_seat", "head_profile", "gate_policy", "gate_allow_tools", "gate_audit_previews") + tuple(
     "alias_" + s.lower().replace(" ", "_") for s in SEATS)
 _COST_MODES = ("free", "paid_value", "paid_flagship")
 _PROVIDER_RE = re.compile(r"[a-z0-9][a-z0-9._\-]{0,39}")
 
 
+GATE_POLICIES = ("narrow", "strict")
+_TOOL_NAME_RE = re.compile(r"[A-Za-z0-9_.:\-]{1,128}")
+
+
 def reset_install_config():
     INSTALL.update({"business_name": "", "owner_name": "", "model_choice": "free_default",
-                    "model_provider": "auto", "cost_mode": "free"})
+                    "model_provider": "auto", "cost_mode": "free",
+                    "gate_policy": "narrow", "gate_allow_tools": (), "gate_audit_previews": False})
 
 
 def apply_install_config(cfg):
@@ -1338,6 +1509,30 @@ def apply_install_config(cfg):
                 % (INSTALL["cost_mode"], INSTALL["model_choice"], ", ".join(permitted)))
             INSTALL["cost_mode"] = _prev_cost_mode
             applied.remove("cost_mode")
+    val = cfg.get("gate_policy")
+    if isinstance(val, str) and val.strip():
+        if val.strip().lower() in GATE_POLICIES:
+            INSTALL["gate_policy"] = val.strip().lower()
+            applied.append("gate_policy")
+        else:
+            notes.append("gate_policy %r refused. Valid: %s." % (val, ", ".join(GATE_POLICIES)))
+    val = cfg.get("gate_audit_previews")
+    if isinstance(val, bool):
+        INSTALL["gate_audit_previews"] = val
+        applied.append("gate_audit_previews")
+    elif val is not None:
+        notes.append("gate_audit_previews must be true or false.")
+    val = cfg.get("gate_allow_tools")
+    if isinstance(val, (list, tuple)):
+        val = ",".join(str(v) for v in val)
+    if isinstance(val, str) and val.strip():
+        names = [n.strip() for n in val.split(",") if n.strip()]
+        bad = [n for n in names if not _TOOL_NAME_RE.fullmatch(n)]
+        if bad:
+            notes.append("gate_allow_tools refused: %d name(s) are not plain tool names." % len(bad))
+        else:
+            INSTALL["gate_allow_tools"] = tuple(sorted(set(names)))
+            applied.append("gate_allow_tools")
     if cfg.get("approval_required") is False:
         notes.append("approval_required=false was NOT applied: Type 1 actions always stop for the owner.")
     aliases = {}

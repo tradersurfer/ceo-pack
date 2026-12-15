@@ -48,12 +48,14 @@ def _on_pre_tool_call(tool_name=None, args=None, **kwargs):
        call names an approval tool anyway, block it.
     2. Type 1 gate, Stage 1 (warn/observe only): log what the gate WOULD
        have stopped. The observer always returns None — it never blocks.
+       It runs whether CEO Pack is on or off: the org switch puts the
+       C-suite features to sleep, never the safety gate (review #22).
     """
     name = str(tool_name or "").lower()
     if name.startswith("ceo_") and "approve" in name:
         return {"action": "block",
                 "message": "Type 1 approval is owner-only. Ask the owner to approve in the CEO dashboard or with /task-approve."}
-    if _GATE_OBSERVER is not None and _org_is_on():
+    if _GATE_OBSERVER is not None:
         try:
             _GATE_OBSERVER(tool_name=tool_name, args=args, **kwargs)
         except Exception:
@@ -61,9 +63,31 @@ def _on_pre_tool_call(tool_name=None, args=None, **kwargs):
     return None
 
 
+def _render_preview(preview_json):
+    """Owner-facing text for a stored action preview (review #16)."""
+    try:
+        p = json.loads(preview_json)
+    except (TypeError, ValueError):
+        return None
+    lines = ["Exact action: %s" % p.get("tool"),
+             json.dumps(p.get("arguments"), indent=2, ensure_ascii=False, sort_keys=True)]
+    if p.get("truncated"):
+        lines.append("WARNING: part of this action is too long to show and is hidden above. "
+                     "Do not approve unless you trust where it came from.")
+    lines.append("Secret-looking values show as [redacted].")
+    return "\n".join(lines)
+
+
 def _task_approve_command(raw_args):
-    """/task-approve <task_id> — typed by the user, handled here, never by the model."""
-    task_id = (raw_args or "").strip().split()[0] if (raw_args or "").strip() else ""
+    """/task-approve <task_id> [code] — typed by the user, handled here, never by the model.
+
+    A task that records an exact action is approved in two steps (review
+    #16): the first call shows the redacted action and a short code; the
+    owner approves by typing the code back. The title is model-written,
+    so it is never the thing being approved."""
+    parts = (raw_args or "").strip().split()
+    task_id = parts[0] if parts else ""
+    given_code = parts[1].lower() if len(parts) > 1 else None
     if not task_id:
         return "Usage: /task-approve <task_id>  (owner only; moves a Type 1 task from proposed to approved)"
     try:
@@ -77,6 +101,13 @@ def _task_approve_command(raw_args):
         return "That task does not need approval (it is not a Type 1 task)."
     if task.get("status") != "proposed":
         return f"That task is '{task.get('status')}', not 'proposed'. Only proposed tasks can be approved."
+    code = tasks.confirm_code(task.get("action_args_hash")) if task.get("action_tool") else None
+    if code and given_code != code:
+        shown = _render_preview(task.get("action_preview")) or (
+            "Exact action: %s (recorded before previews existed; its arguments cannot be shown)." % task.get("action_tool"))
+        head = "That code does not match this action.\n\n" if given_code else ""
+        return (f"{head}Task (title written by the agent): {task.get('title')}\n\n{shown}\n\n"
+                f"Approve exactly this action: /task-approve {task_id} {code}")
     if tasks.approve_task(task_id, "owner", note="Type 1 approval granted (slash command)", minted_via="slash"):
         stored = tasks.get_task(task_id) or {}
         tool, digest = stored.get("action_tool"), stored.get("action_args_hash")
@@ -88,15 +119,83 @@ def _task_approve_command(raw_args):
     return "Could not approve (the task may have just moved). Check its status."
 
 
-def _on_post_tool_call(tool_name, args, result, task_id, **kwargs):
+def _observe_recorded_action(tool_name, args, result, session_id):
+    """Security review #21: when a call is exactly the action a task
+    recorded (tool + canonical args hash), store what the host saw — a
+    status word, never values. This observation, not a result the model
+    hands to ceo_verify, is what /task-verify accepts as evidence."""
+    if not isinstance(args, dict):
+        return
+    try:
+        try:
+            from . import tasks
+            from .orchestration import _status_of
+        except ImportError:
+            import tasks
+            from orchestration import _status_of
+        parsed = result
+        if isinstance(result, str):
+            try:
+                parsed = json.loads(result)
+            except ValueError:
+                parsed = None
+        tasks.record_observation(tool_name, tasks.canonical_args_hash(args), _status_of(parsed),
+                                 session_id=session_id, seats=tasks.caller_seats())
+    except Exception:
+        logger.debug("CEO Pack: observation not recorded for %s", tool_name, exc_info=True)
+
+
+def _task_verify_command(raw_args):
+    """/task-verify <task_id> [note] — owner-typed, never model-routed.
+    completed -> verified, only on observed evidence (see tasks.verify_task)."""
+    parts = (raw_args or "").strip().split(None, 1)
+    if not parts:
+        return "Usage: /task-verify <task_id> [note]  (owner only; moves a completed task to verified)"
+    try:
+        from . import tasks
+    except ImportError:
+        import tasks
+    task = tasks.get_task(parts[0])
+    if not task:
+        return f"No task with id {parts[0]}."
+    out = tasks.verify_task(parts[0], "owner (/task-verify)", note=parts[1] if len(parts) > 1 else None)
+    if out["ok"]:
+        how = {"observed_success": "the host saw the approved action succeed",
+               "observed_unreadable": "the host saw the approved action run but could not read its outcome — you vouched for it",
+               "owner_attested": "no action was recorded, so this rests on your word"}[out["evidence"]]
+        return f"Verified: {task.get('title')} ({how})."
+    why = {"not_completed": f"it is '{task.get('status')}', not 'completed'",
+           "action_not_observed": "the approved action was never observed running",
+           "observed_error": "the approved action was observed failing",
+           "observed_blocked": "the approved action was observed being blocked",
+           "observed_needs_approval": "the approved action was observed waiting for approval",
+           "moved": "it just moved"}.get(out["reason"], out["reason"])
+    return f"Not verified: {why}."
+
+
+def _on_post_tool_call(tool_name=None, args=None, result=None, task_id=None, **kwargs):
     """Wire verification into the post_tool_call hook (v0.3.0 step 5).
 
     For every ceo_* result, run verify_result and log whether it is
     verified. The hook never raises and never blocks the host — it
     closes the advisory gap by making verification visible on every
     call, while ceo_verify remains the tool a caller uses explicitly.
+    Every parameter has a default and the name check is guarded: a host
+    that passes keywords only, or no tool name, must not make it raise.
     """
     logger.debug("CEO Pack: tool called: %s (session %s)", tool_name, task_id)
+    if not isinstance(tool_name, str):
+        return
+    _observe_recorded_action(tool_name, args, result, kwargs.get("session_id") or task_id)
+    if tool_name == "kanban_create":
+        try:
+            try:
+                from . import kanban_bridge
+            except ImportError:
+                import kanban_bridge
+            kanban_bridge.observe_kanban_create(args, result)
+        except Exception:
+            logger.debug("CEO Pack: kanban link failed", exc_info=True)
     if not tool_name.startswith("ceo_") and tool_name != "q4_closeout_checklist":
         return
     try:
@@ -275,7 +374,7 @@ def _ceo_setup(args=""):
         return _SETUP_HELP
     if mode == "single":
         org.set_mode("single")
-        org.set_on(True)
+        org.set_on(True, actor="owner (/ceo setup)")
         return ("Done. One agent will do every job on your team. Nothing new was made. "
                 "Change your mind any time with /ceo setup seats.")
 
@@ -329,7 +428,7 @@ def _ceo_setup(args=""):
             # No answer (or this chat can't ask): nothing is created. The
             # seat stays unbound; the owner picks in the dashboard.
             unbound.append(seat)
-    org.set_on(True)
+    org.set_on(True, actor="owner (/ceo setup)")
     need = sp.seat_install_profiles()
     parts = ["Your team is set up: one profile per seat."]
     if notes:
@@ -351,9 +450,9 @@ def _ceo_setup(args=""):
     return " ".join(parts)
 
 
-def _set_org_on(on):
+def _set_org_on(on, actor="owner (/ceo)"):
     try:
-        _org().set_on(on)
+        _org().set_on(on, actor=actor)
     except Exception:
         logger.debug("CEO Pack: org on/off not saved", exc_info=True)
 
@@ -599,9 +698,21 @@ def register(ctx):
         name="ceo_run_status", toolset="ceo-pack",
         schema=schemas.CEO_RUN_STATUS, handler=_when_on(tools.ceo_run_status),
     )
+    ctx.register_tool(
+        name="ceo_board_plan", toolset="ceo-pack",
+        schema=schemas.CEO_BOARD_PLAN, handler=_when_on(tools.ceo_board_plan),
+    )
 
     ctx.register_hook("post_tool_call", _on_post_tool_call)
     ctx.register_hook("pre_tool_call", _on_pre_tool_call)
+    # v0.7 phase 1: follow cards CEO Pack handed to Hermes Kanban.
+    try:
+        from . import kanban_bridge as _kb
+    except ImportError:
+        import kanban_bridge as _kb
+    ctx.register_hook("kanban_task_claimed", _kb.on_kanban_task_claimed)
+    ctx.register_hook("kanban_task_completed", _kb.on_kanban_task_completed)
+    ctx.register_hook("kanban_task_blocked", _kb.on_kanban_task_blocked)
 
     # --- Type 1 gate, Stage 1 (warn/observe only) ---
     # pre_tool_call observes every tool call and logs what the gate WOULD
@@ -699,6 +810,9 @@ def register(ctx):
          "first read the user's words below and work out the goal for the run in one plain sentence"),
         ("run-status", "ceo_run_status", "Get run status and progress",
          "first read the user's words below and work out which run, by its id or goal"),
+        ("ceo-board", "ceo_board_plan", "Put a run on Hermes Kanban",
+         "first read the user's words below and work out which run, by its id or goal; then create every card it returns "
+         "with kanban_create, and the brief card last, with the seat card ids as its parents"),
     ]
     for _name, _tool, _desc, _instruction in _task_commands:
         ctx.register_command(
@@ -711,6 +825,10 @@ def register(ctx):
     ctx.register_command(
         "task-approve", _task_approve_command,
         description="Approve a Type 1 task (owner only): /task-approve <task_id>",
+    )
+    ctx.register_command(
+        "task-verify", _task_verify_command,
+        description="Verify a completed task on observed evidence (owner only): /task-verify <task_id> [note]",
     )
     # --- v0.5.0: Unified CEO Delegation Provider ---
     try:

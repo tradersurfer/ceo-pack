@@ -25,4 +25,15 @@ Before pushing this to a public repo or catalog PR, run the local privacy check 
 
 - Tool arguments are scanned for credential-like keys and values. Detected values are never echoed in errors or logs, only their path.
 - The test suite and demo use only fictional inputs and obviously fake strings (for example `sb_secret_FAKE123`).
-- Still true: no network, no file writes, no credential reads.
+
+## What the installed plugin stores and touches (corrected in 0.6.2)
+
+Earlier versions of this file said "no network, no file writes, no credential reads". That was true of 0.3.0. It is not true of the current plugin:
+
+- **Files written** in `<hermes home>/plugins/ceo-pack/` (the root Hermes home in "one profile per seat" mode, shared by every profile there): a SQLite task registry (`ceo_pack_tasks.db`), `ceo_pack_org.json`, `ceo_pack_seat_profiles.json`, `ceo_pack_roster.json`, and a random ticket-signing key (`ticket.key`, mode 0600; or wherever `CEO_PACK_TICKET_KEY_FILE` points).
+- **Hermes Kanban links (v0.7):** for cards created for CEO Pack tasks, the registry keeps the card id, board, assignee profile and a status word, plus the card's finishing summary (redacted, trimmed) as a history note.
+- **What the registry holds, in plain text:** task titles and descriptions, run goals, history notes, and **the owner's chat-bar messages** (the first message of a chat becomes the task title). A task that records an exact action also holds a **redacted preview** of its arguments (secret-looking text masked), so the owner can see what they approve. Gate audit rows hold only SHA-256 hashes of tool arguments, unless the owner turns on `gate_audit_previews`, which adds a redacted preview.
+- **Profiles:** when the owner picks "create" for a seat, a new Hermes profile is created through Hermes' own `provision_profile`. Only if the owner ticks "share my API keys" are API keys and the model setting copied into it. OAuth logins are never copied.
+- **Reads:** the plugin's own `.git/config` and refs (to show install commands pinned to the same commit), and Hermes config for delegation settings.
+- **Network:** the plugin makes no network calls. The dashboard shows a seat avatar only when install config sets it to an inline image (`data:image/png|jpeg|gif|webp;base64,…`, up to 64 KB), so the viewer's browser never contacts a third-party host for it; any other avatar value is stored but shown as initials. Delegation routes (owner-configured) send subagent model traffic to the configured provider or `base_url`.
+- **Credential handling:** tool arguments are scanned (including base64, URL-encoded and split values). Task and chat text is stored with secret-looking parts replaced by `[redacted]`. Registry files are owner-only (0600). It is still a pattern denylist, so don't paste secrets into chat. See `docs/SECURITY.md`.

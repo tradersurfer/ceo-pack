@@ -7,6 +7,7 @@ checks each seat profile read-only, through Hermes' public get_profile_dir,
 until CEO Pack shows up there.
 """
 import importlib
+import importlib.util
 import sys
 import tempfile
 import types
@@ -14,7 +15,26 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PLUGIN_PY = [p for p in ROOT.glob("*.py")] + list((ROOT / "dashboard").glob("*.py"))
+
+
+def _register_package():
+    """Make the checkout importable as the ``ceo_pack`` package in a plain
+    clone (Hermes installs it under that name; a git checkout is named
+    after the repo). Without this the suite errors on a fresh clone."""
+    try:
+        importlib.import_module("ceo_pack")
+        return
+    except ImportError:
+        pass
+    spec = importlib.util.spec_from_file_location(
+        "ceo_pack", ROOT / "__init__.py", submodule_search_locations=[str(ROOT)])
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["ceo_pack"] = module
+    spec.loader.exec_module(module)
+
+
+_register_package()
+PLUGIN_PY =[p for p in ROOT.glob("*.py")] + list((ROOT / "dashboard").glob("*.py"))
 # The setup path: these must never touch another profile's plugins or config.
 # (delegation_store.py writes the owner's own profile config through the
 # disclosed `/ceo delegation` command; that is a separate, reviewed feature.)
@@ -140,7 +160,9 @@ class TestInstallRoutes(unittest.TestCase):
         import ceo_pack.seat_profiles as sp
         out = sp.install_commands(["cfo-agent"], source="https://github.com/x/ceo-pack.git", revision="e" * 40)
         self.assertIn('hermes -p "$p" plugins install https://github.com/x/ceo-pack.git --ref ' + "e" * 40 + " --enable", out["bash"])
-        self.assertIn('hermes -p "$p" config set plugins.entries.ceo-pack.allow_gateway_injection true', out["bash"])
+        # 0.6.2 (review #27): the reply permission is a separate opt-in line.
+        self.assertNotIn("allow_gateway_injection", out["bash"])
+        self.assertIn('hermes -p "$p" config set plugins.entries.ceo-pack.allow_gateway_injection true', out["bash_replies"])
 
 
 if __name__ == "__main__":

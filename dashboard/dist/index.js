@@ -1115,9 +1115,22 @@ function createCeoChatWire(deps) {
         t.owner ? h("span", null, " · " + t.owner) : null,
         t.due_date ? h("span", null, " · due " + t.due_date) : null,
         t.overdue ? h(Badge, { className: "ceo-overdue" }, "Overdue") : null,
-        t.approval_required ? h(Badge, { className: "ceo-type1" }, "Type 1") : null),
+        t.approval_required ? h(Badge, { className: "ceo-type1" }, "Type 1") : null,
+        t.kanban ? h(KanbanChip, { k: t.kanban }) : null),
       h("span", { className: "ceo-task-sub" },
         (t.seat || "unassigned seat") + " · updated " + timeOrUnknown(t.updated_at)));
+  }
+
+  // v0.7: the Hermes Kanban card a task runs as. Words, not codes.
+  var KANBAN_WORDS = { created: "waiting", running: "working", blocked: "needs input", done: "done" };
+  function KanbanChip(props) {
+    var k = props.k || {};
+    var word = KANBAN_WORDS[k.status] || k.status || "on the board";
+    return h(Badge, {
+      className: cn("ceo-kanban-chip", "ceo-kanban-" + (k.status || "created")),
+      title: "Running on Hermes Kanban as card " + k.card + (k.board ? " (board " + k.board + ")" : "") +
+        (k.assignee ? " · agent " + k.assignee : ""),
+    }, "Kanban · " + word);
   }
 
   function TaskDetail(props) {
@@ -1144,7 +1157,12 @@ function createCeoChatWire(deps) {
           h("div", null, h("strong", null, "Started: "), timeOrUnknown(d.started_at)),
           h("div", null, h("strong", null, "Completed: "), timeOrUnknown(d.completed_at)),
           h("div", null, h("strong", null, "Approved by: "), d.approved_by || "—"),
-          h("div", null, h("strong", null, "Retries: "), String(d.retry_count == null ? 0 : d.retry_count))),
+          h("div", null, h("strong", null, "Retries: "), String(d.retry_count == null ? 0 : d.retry_count)),
+          d.kanban
+            ? h("div", null, h("strong", null, "Hermes Kanban: "),
+                "card " + d.kanban.card + (d.kanban.assignee ? " · " + d.kanban.assignee : "") + " · ",
+                h(KanbanChip, { k: d.kanban }))
+            : null),
         h("div", { className: "ceo-detail-desc" },
           h("strong", null, "Description: "),
           d.description || "none"),
@@ -1360,6 +1378,27 @@ function createCeoChatWire(deps) {
   // Stage 1 gate: the note under the buttons says whether approving this
   // task mints a one-time ticket for its recorded action, or is approval
   // only (no action recorded). Warn mode only — nothing is enforced yet.
+  // Review #16: the owner approves the exact action, shown redacted, not
+  // the agent-written title. Approve sends the action's confirm code.
+  function ActionPreview(props) {
+    var t = props.task;
+    if (!t.action_tool) return null;
+    var parsed = null;
+    try { parsed = t.action_preview ? JSON.parse(t.action_preview) : null; } catch (e) { parsed = null; }
+    return h("div", { className: "ceo-action-preview" },
+      h("p", { className: "ceo-note" },
+        h("strong", null, "You are approving this exact action. "),
+        "The title above is written by the agent; check the action, not the title."),
+      h("p", null, h("strong", null, "Tool: "), t.action_tool),
+      parsed
+        ? h("pre", { className: "ceo-preview-args" }, JSON.stringify(parsed.arguments, null, 2))
+        : h("p", { className: "ceo-note" }, "Recorded before previews existed: its arguments cannot be shown. Reject it and ask for a new one."),
+      parsed && parsed.truncated
+        ? h("p", { className: "ceo-warn" }, "Part of this action is too long to show and is hidden. Do not approve unless you trust where it came from.")
+        : null,
+      h("p", { className: "ceo-note" }, "Secret-looking values show as [redacted]. Confirm code: " + (t.confirm_code || "—")));
+  }
+
   function ApprovalRow(props) {
     var t = props.task;
     var _s = useState(t.seat || "");
@@ -1374,11 +1413,12 @@ function createCeoChatWire(deps) {
         h("span", { className: "ceo-pending-badge" }, "Pending"),
         t.approval_required ? h(Badge, { className: "ceo-type1" }, "Type 1") : null),
       h(TaskCard, { task: t, selected: props.selected, onSelect: props.onSelect, changed: props.changed }),
+      h(ActionPreview, { task: t }),
       h("div", { className: "ceo-approval-actions" },
         h(Button, {
           className: "ceo-approve",
           disabled: props.busy === "approve:" + key,
-          onClick: function () { props.onApprove(key); },
+          onClick: function () { props.onApprove(key, t.confirm_code); },
         }, props.busy === "approve:" + key ? "Approving…" : "Approve"),
         h(Button, {
           className: "ceo-reject",
@@ -1870,6 +1910,9 @@ function createCeoChatWire(deps) {
     var installed = (st && st.installed) || {};
     var ready = profiles.filter(function (p) { return installed[p] === true; });
     var allReady = profiles.length > 0 && ready.length === profiles.length;
+    // v0.7: seats running an older CEO Pack than this copy.
+    var outdated = (st && st.outdated) || [];
+    var versions = (st && st.versions) || {};
     function recheck() {
       setChecking(true);
       Promise.resolve(props.onRecheck && props.onRecheck()).then(
@@ -1892,7 +1935,8 @@ function createCeoChatWire(deps) {
       return h("div", { className: "ceo-team-bar" },
         allReady
           ? h("button", { type: "button", className: "ceo-team-pill-ok", onClick: function () { setOpen(true); }, title: "See your team's connections" },
-              h("span", { className: "ceo-dot ceo-dot-ok" }), "Team connected")
+              h("span", { className: "ceo-dot " + (outdated.length ? "ceo-dot-update" : "ceo-dot-ok") }),
+              outdated.length ? "Team connected · " + outdated.length + " to update" : "Team connected")
           : h("button", { type: "button", className: "ceo-team-cta", onClick: function () { setOpen(true); } },
               "Get connected · Prepare your team",
               h("span", { className: "ceo-team-cta-count" }, left + " to go")));
@@ -1900,6 +1944,10 @@ function createCeoChatWire(deps) {
 
     var cmds = st.commands || {};
     var text = cmds[os] || "";
+    var replies = cmds[os + "_replies"] || "";
+    function copyReplies() {
+      try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(replies); } catch (e) { /* ignore */ }
+    }
     function copy() {
       var done = function () { setCopied(true); setTimeout(function () { setCopied(false); }, 1600); };
       try {
@@ -1919,8 +1967,10 @@ function createCeoChatWire(deps) {
       h("div", { className: "ceo-team-pills" },
         profiles.map(function (p) {
           var ok = installed[p] === true;
-          var dot = ok ? "ok" : checking ? "busy" : "off";
-          var word = ok ? "Connected" : checking ? "Checking…" : "Not connected yet";
+          var old = ok && outdated.indexOf(p) >= 0;
+          var dot = old ? "update" : ok ? "ok" : checking ? "busy" : "off";
+          var word = old ? "Connected · v" + versions[p] + ", update available"
+            : ok ? "Connected" + (versions[p] ? " · v" + versions[p] : "") : checking ? "Checking…" : "Not connected yet";
           var node = nodeFor(p);
           return h("span", {
             key: p, className: "ceo-team-pill",
@@ -1939,8 +1989,28 @@ function createCeoChatWire(deps) {
                 className: cn("ceo-linklike", os === "bash" && "ceo-team-os-on"), onClick: function () { setOs("bash"); } }, "Mac / Linux")),
             h("pre", { className: "ceo-chat-code ceo-install-cmd" }, text),
             h("p", { className: "ceo-note" },
-              "For each agent this installs CEO Pack at the same version you run, switches it on, and lets its /ceo commands reply in chat. " +
-              "Then restart that agent's gateway, or Hermes Desktop, so it loads."))
+              "For each agent this installs CEO Pack at the same version you run and switches it on. " +
+              "Then restart that agent's gateway, or Hermes Desktop, so it loads."),
+            replies
+              ? h("details", { className: "ceo-team-optional" },
+                  h("summary", null, "Optional: let each agent's /ceo commands reply in chat"),
+                  h("p", { className: "ceo-note" },
+                    "This turns on Hermes' allow_gateway_injection for CEO Pack in each agent, so a /ceo command can start the agent's reply itself. " +
+                    "It also lets CEO Pack add messages to those chats. Leave it off if you'd rather type the follow-up yourself."),
+                  h("pre", { className: "ceo-chat-code ceo-install-cmd" }, replies),
+                  h("button", { type: "button", className: "ceo-btn", onClick: copyReplies }, "Copy this line"))
+              : null)
+        : null,
+      allReady && outdated.length && st.update_commands
+        ? h("div", { className: "ceo-team-diy" },
+            h("p", { className: "ceo-note" },
+              outdated.length + (outdated.length === 1 ? " agent runs" : " agents run") + " an older CEO Pack" +
+              (st.current_version ? " than yours (v" + st.current_version + ")" : "") +
+              ". Run Hermes' own update below, then restart that agent's gateway."),
+            h("pre", { className: "ceo-chat-code ceo-install-cmd" }, st.update_commands[os] || ""),
+            h("button", { type: "button", className: "ceo-btn", onClick: function () {
+              try { navigator.clipboard.writeText(st.update_commands[os] || ""); } catch (e) { /* ignore */ }
+            } }, "Copy update"))
         : null,
       props.error ? h("p", { className: "ceo-note ceo-setup-errors" }, props.error) : null,
       h("div", { className: "ceo-team-actions" },
@@ -2556,7 +2626,7 @@ function createCeoChatWire(deps) {
                 changed: changed.tasks[t.task_id],
                 seats: roster ? roster.seats : [],
                 busy: writeBusy,
-                onApprove: function (id) { doWrite("approve:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/approve", {})); },
+                onApprove: function (id, code) { doWrite("approve:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/approve", code ? { confirm: code } : {})); },
                 onReject: function (id) { doWrite("reject:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/reject", {})); },
                 onAssign: function (id, seat) { doWrite("assign:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/assign", { owner: seat })); },
               });

@@ -36,6 +36,18 @@ CEO Pack is not a chat wrapper. It is an orchestration layer for Hermes: you tal
 
 The full list of changes per version lives in the [changelog](./CHANGELOG.md).
 
+## Coming in v0.7: your CEO board on Hermes Kanban
+
+CEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent work board) runs it.
+
+- **`/ceo-board` (tool `ceo_board_plan`)** turns a run's assigned tasks into Hermes Kanban cards: one per seat task, assigned to that seat's Hermes profile (or your main agent in one-agent mode), plus a **CEO brief** card that waits until every seat is done. The agent creates them with Hermes' own `kanban_create`; CEO Pack never writes Hermes' board itself.
+- **Hermes' dispatcher does the running.** Each card runs as its seat's agent, in parallel, and the brief starts the moment the last one finishes.
+- **CEO Pack follows along.** When a card starts, finishes or gets stuck, its task moves to running, completed or blocked on the CEO board, with the card's summary in the history. Task cards show a "Kanban · working / needs input / done" chip.
+- **The same rules hold.** Only *assigned* tasks go on the board, so a Type 1 task waits for your approval first. A finished card makes a task *completed*, never *verified*: you still verify.
+- You need Hermes' kanban tools turned on where you chat (`hermes tools enable kanban --platform <platform>`) and the gateway running (it hosts the dispatcher).
+
+**Get connected now shows versions.** Each seat's pill shows the CEO Pack version it runs. When a seat is behind, the card shows Hermes' own update command (`--force`, pinned) for you to run.
+
 ## What's new in v0.6.0
 
 ### Choose how your C-suite runs
@@ -51,7 +63,7 @@ On first setup (the org chart, Settings ⚙, or `/ceo setup` in any chat) you pi
 | Where the task board lives | This profile's Hermes home | Your root Hermes home, shared by every seat. This profile's board is copied there once, when you pick this mode |
 | Switch later | `/ceo setup seats` | `/ceo setup single` |
 
-In one-profile-per-seat mode every seat, in any profile and on any gateway (CLI, Desktop, Telegram, Discord…), works off the same task board in your root Hermes home. In all-in-one mode (and before you pick) the board stays in the profile CEO Pack runs in. **`/ceo on` / `/ceo off`** switch every seat that shares the board: off puts CEO Pack to sleep (its tools refuse, the approval gate stops watching, commands say it's off).
+In one-profile-per-seat mode every seat, in any profile and on any gateway (CLI, Desktop, Telegram, Discord…), works off the same task board in your root Hermes home. In all-in-one mode (and before you pick) the board stays in the profile CEO Pack runs in. **`/ceo on` / `/ceo off`** switch every seat that shares the board: off puts CEO Pack to sleep (its tools refuse, commands say it's off). The approval gate keeps logging either way, and every switch is written to the gate log.
 
 **Keys and logins.** Creating a seat profile copies nothing by default: no API keys, no model, no logins, so give it a model in Hermes before you chat with it. If you tick **share my API keys** when you create it (from your main profile), Hermes copies your API keys and model into it. **Your logins (OAuth) are never copied.** Many providers use single-use refresh tokens, so a copied login would sign your main profile out; the seat reads your main profile's logins in place instead.
 
@@ -60,7 +72,7 @@ When a seat has no clear match, `/ceo setup` asks you which agent to use, or whe
 - **Chat bar** — talk to any seat from the bottom of the page while you watch the work; resume recent chats with earlier history paged in. A seat with no agent of its own falls back to the main agent wearing that seat's hat, and the bar says so in plain words. Messages you send create and update tasks on the board.
 - **A compact command center** — six live number cards up top (click one to jump to it; anything running, stuck or waiting on you glows), a slim toolbar (CEO on/off, chat, refresh, open a web page, settings), an org chart with reporting lines, and team setup folded behind one **Get connected** button. Desktop runs the exact same page.
 - **Org chart on both surfaces** — the chart renders the full recursive tree from the roster, so new departments plug in without another redesign.
-- **Task lifecycle you can trust** — a new `ceo_task_complete` tool moves running tasks to completed through the enforced transition table. Completing a task never marks it verified; verification stays a separate step.
+- **Task lifecycle you can trust** — a new `ceo_task_complete` tool moves running tasks to completed through the enforced transition table. Completing a task never marks it verified. Only the owner moves a task to verified (`/task-verify <task_id>` or the dashboard), and only on evidence the host observed: the task's recorded action seen succeeding.
 - **Duplicate-safe assignment** — re-assigning the same task to the same owner is a no-op. Assigning it to a different owner is a conflict, and nothing is overwritten silently.
 - **Cost mode respected** — a model choice that conflicts with the cost mode is rejected with a clear message, never swapped silently.
 - **Type 1 gate, observe-only (Stage 1)** — approved tasks that name an exact action mint a one-time ticket for that call, and the host's tool calls are classified and logged for review. **Warn mode blocks nothing yet.** Blocking waits for the security review.
@@ -129,7 +141,7 @@ Open the **CEO Pack** tab in the Dashboard (after Kanban) or the Desktop sidebar
 2. **Route** — the pack picks the seat for each job: money (CFO), legal (CLO), marketing (CMO), tech (CTO), running the business day to day (COO / Hermes), or the chief of staff. (`ceo_route`)
 3. **Assign** — one owner and one due date per job. (`ceo_assign`)
 4. **Do the work** — the tool runs, with the risk flags on top, never buried inside. (`ceo_tool_call`)
-5. **Verify** — the pack checks the work is really done before it counts. (`ceo_verify`)
+5. **Verify** — the pack checks a result has the fields a real result needs (`ceo_verify`, a self-reported check), and the owner marks the task verified on host-observed evidence (`/task-verify`).
 6. **Log it** — the decision goes in the log. (`ceo_decision_log`)
 
 One tool at a time, check the JSON result before the next step, retry once with corrected arguments then escalate — never retry a write, send, or payment blindly. See [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md).
@@ -168,15 +180,16 @@ Each seat runs on a model route or a Hermes profile route, configured with `/ceo
 
 ## Tools
 
-21 tools. The chat tools:
+22 tools. The chat tools:
 
 | Group | Tools |
 |---|---|
 | Orchestrate | `ceo_orchestrate`, `ceo_brief`, `ceo_route`, `ceo_assign`, `ceo_tool_call`, `ceo_verify`, `ceo_decision_log`, `ceo_choose_model`, `ceo_roster` |
 | Closeout & checks | `q4_closeout_checklist`, `ceo_closeout_checklist`, `ceo_daily_check`, `ceo_performance_check`, `ceo_status_check` |
 | Tasks & runs (v0.5.0) | `ceo_task_create`, `ceo_task_status`, `ceo_task_list`, `ceo_task_assign`, `ceo_task_complete`, `ceo_run_create`, `ceo_run_status` |
+| Hermes Kanban (v0.7) | `ceo_board_plan` |
 
-Slash commands: `/ceo`, `/q4`, `/orchestrate`, plus `/brief`, `/assign`, `/verify`, `/log`, `/decision`, `/route`, `/models`, `/weekly-pulse`, `/closeout`, `/q1`, `/q2`, `/q3`, `/monthly-closeout`, `/daily-checks`, `/eod-checks`, `/performance-checks`, `/status-check`, `/roster`, `/task-create`, `/task-status`, `/task-list`, `/task-approve`, `/task-assign`, `/task-complete`, `/run-create`, `/run-status`, and `/ceo delegation`.
+Slash commands: `/ceo`, `/q4`, `/orchestrate`, plus `/brief`, `/assign`, `/verify`, `/log`, `/decision`, `/route`, `/models`, `/weekly-pulse`, `/closeout`, `/q1`, `/q2`, `/q3`, `/monthly-closeout`, `/daily-checks`, `/eod-checks`, `/performance-checks`, `/status-check`, `/roster`, `/task-create`, `/task-status`, `/task-list`, `/task-approve`, `/task-assign`, `/task-complete`, `/run-create`, `/run-status`, `/ceo-board`, and `/ceo delegation`.
 
 Every slash command is analyze-first: it reads your words and works out the tool's inputs before calling it, asking ONE short question when something required is missing — never a bare pointer. The `ceo-pack-usage` skill ships in the plugin with the whole flow in plain words.
 

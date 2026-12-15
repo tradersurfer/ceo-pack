@@ -111,11 +111,7 @@ def load(db_path: Optional[str] = None) -> dict:
 
 
 def save(bindings: dict, db_path: Optional[str] = None) -> None:
-    path = bindings_path(db_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"version": FILE_VERSION, "bindings": bindings}, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    _tasks().atomic_write_json(bindings_path(db_path), {"version": FILE_VERSION, "bindings": bindings})
 
 
 def apply(db_path: Optional[str] = None) -> int:
@@ -137,9 +133,13 @@ def bind(seat: str, profile: str, db_path: Optional[str] = None) -> tuple:
     name = (profile or "").strip()
     if not _NAME_RE.match(name):
         return False, "Profile names are lowercase letters, numbers, dash or underscore."
-    current = load(db_path)
-    current[canon] = name
-    save(current, db_path)
+    try:
+        with _tasks().state_lock(bindings_path(db_path)):
+            current = load(db_path)
+            current[canon] = name
+            save(current, db_path)
+    except OSError as exc:
+        return False, "Could not save the seat map (%s)." % type(exc).__name__
     orch.set_seat_binding(canon, profile=name)
     return True, None
 
@@ -371,6 +371,26 @@ def link_all(db_path: Optional[str] = None) -> list:
 PLUGIN_NAME = "ceo-pack"
 DEFAULT_SOURCE = "https://github.com/tradersurfer/ceo-pack.git"
 
+# The install source is pasted by the owner into a real terminal, so it
+# must be a plain repository URL: no spaces, quotes, $, `, ;, |, &, etc.
+# Anything else (e.g. a tampered .git/config) falls back to DEFAULT_SOURCE.
+_SAFE_SOURCE_RE = re.compile(
+    r"^(?:https://[A-Za-z0-9.-]+(?::\d{1,5})?(?:/[A-Za-z0-9._~-]+)+/?"
+    r"|git@[A-Za-z0-9.-]+:[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*)$")
+_SAFE_REV_RE = re.compile(r"^(?:[0-9a-f]{40}|v\d+\.\d+\.\d+)$")
+
+
+def release_tag() -> Optional[str]:
+    """``v<version>`` from plugin.yaml: the pin used when there is no .git to
+    read a commit from, so seats never install whatever is on main at that
+    moment (review #27). None when the manifest can't be read."""
+    try:
+        text = (Path(__file__).resolve().parent / "plugin.yaml").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    m = re.search(r"^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$", text, re.M)
+    return "v" + m.group(1) if m else None
+
 
 def _git_dir() -> Optional[Path]:
     here = Path(__file__).resolve().parent
@@ -397,7 +417,7 @@ def install_source() -> str:
             m = re.search(r'\[remote "origin"\][^\[]*?url\s*=\s*(\S+)', cfg, re.S)
             url = m.group(1).strip() if m else ""
             url = re.sub(r"^(https://)[^@/]+@", r"\1", url)
-            if url.startswith(("https://", "git@")):
+            if _SAFE_SOURCE_RE.fullmatch(url):
                 return url
         except (OSError, ValueError):
             pass
@@ -446,26 +466,38 @@ def seat_install_profiles(db_path: Optional[str] = None) -> list:
     return sorted({p for p in load(db_path).values() if p and p != MAIN_AGENT_PROFILE})
 
 
-def install_commands(profiles: list, source: Optional[str] = None, revision: Optional[str] = None) -> dict:
+def install_commands(profiles: list, source: Optional[str] = None, revision: Optional[str] = None,
+                     force: bool = False) -> dict:
     """Hermes' own commands to put CEO Pack in each seat profile, for
-    PowerShell and for bash/zsh. Each installs + enables CEO Pack and turns
-    on slash-command replies (allow_gateway_injection) for that profile."""
+    PowerShell and for bash/zsh: install (pinned) + enable.
+
+    Letting /ceo commands reply in chat (allow_gateway_injection) widens
+    where plugin code can add user-role turns, so it is a separate,
+    explained, opt-in block (``*_replies``), never part of the install
+    lines (review #27)."""
     src = source or install_source()
-    rev = revision if revision is not None else install_revision()
-    pin = (" --ref %s" % rev) if rev else ""
+    if not _SAFE_SOURCE_RE.fullmatch(src):
+        src = DEFAULT_SOURCE   # never paste an unvetted string into a shell
+    rev = revision if revision is not None else (install_revision() or release_tag())
+    if rev and not _SAFE_REV_RE.fullmatch(rev):
+        rev = None
+    profiles = [p for p in profiles if isinstance(p, str) and _NAME_RE.match(p)]
+    pin = (" --force" if force else "") + ((" --ref %s" % rev) if rev else "")
     key = "plugins.entries.%s.allow_gateway_injection" % PLUGIN_NAME
     if not profiles:
-        return {"powershell": "", "bash": "", "source": src}
+        return {"powershell": "", "bash": "", "powershell_replies": "", "bash_replies": "",
+                "source": src, "ref": rev}
     names = ", ".join("'%s'" % p for p in profiles)
     ps = ("foreach ($p in @(%s)) {\n"
           "  hermes -p $p plugins install %s%s --enable\n"
-          "  hermes -p $p config set %s true\n"
-          "}") % (names, src, pin, key)
+          "}") % (names, src, pin)
     sh = ("for p in %s; do\n"
           "  hermes -p \"$p\" plugins install %s%s --enable\n"
-          "  hermes -p \"$p\" config set %s true\n"
-          "done") % (" ".join(profiles), src, pin, key)
-    return {"powershell": ps, "bash": sh, "source": src}
+          "done") % (" ".join(profiles), src, pin)
+    ps_r = "foreach ($p in @(%s)) { hermes -p $p config set %s true }" % (names, key)
+    sh_r = "for p in %s; do hermes -p \"$p\" config set %s true; done" % (" ".join(profiles), key)
+    return {"powershell": ps, "bash": sh, "powershell_replies": ps_r, "bash_replies": sh_r,
+            "source": src, "ref": rev}
 
 
 def _profile_dir(name: str) -> Optional[Path]:
@@ -506,3 +538,60 @@ def check_installed(profiles: list) -> dict:
                 continue
         out[p] = found
     return out
+
+
+_VERSION_RE = re.compile(r"^version:\s*['\"]?([0-9][0-9A-Za-z.\-+]*)['\"]?\s*$", re.M)
+
+
+def _manifest_version(text: str) -> Optional[str]:
+    m = _VERSION_RE.search(text or "")
+    return m.group(1) if m else None
+
+
+def own_version() -> Optional[str]:
+    """The version this copy of CEO Pack runs (its own plugin.yaml)."""
+    try:
+        return _manifest_version((Path(__file__).resolve().parent / "plugin.yaml").read_text(encoding="utf-8"))
+    except OSError:
+        return None
+
+
+def installed_versions(profiles: list) -> dict:
+    """{profile: version string | None}: the CEO Pack version in each
+    profile's plugins (None when not installed or unreadable). Read-only."""
+    out = {}
+    for p in profiles:
+        home = _profile_dir(p)
+        ver = None
+        root = home / "plugins" if home is not None else None
+        try:
+            children = list(root.iterdir()) if root is not None and root.is_dir() else []
+        except OSError:
+            children = []
+        for child in children:
+            manifest = child / "plugin.yaml"
+            try:
+                if child.is_dir() and manifest.is_file():
+                    text = manifest.read_text(encoding="utf-8")
+                    if re.search(r"^name:\s*ceo-pack\s*$", text, re.M):
+                        ver = _manifest_version(text)
+                        break
+            except OSError:
+                continue
+        out[p] = ver
+    return out
+
+
+def _vkey(version: Optional[str]) -> tuple:
+    parts = []
+    for piece in re.split(r"[.\-+]", version or ""):
+        parts.append((0, int(piece)) if piece.isdigit() else (1, piece))
+    return tuple(parts)
+
+
+def outdated_profiles(versions: dict, current: Optional[str]) -> list:
+    """Profiles running an older CEO Pack than this copy. Unknown versions
+    are left out: the owner can't act on a guess."""
+    if not current:
+        return []
+    return [p for p, v in (versions or {}).items() if v and _vkey(v) < _vkey(current)]

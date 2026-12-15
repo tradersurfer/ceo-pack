@@ -130,7 +130,7 @@ class TestManifest(DashboardBase):
         self.assertEqual(manifest["name"], "ceo-pack")
         self.assertEqual(manifest["tab"]["path"], "/ceo-pack")
         self.assertEqual(manifest["tab"]["position"], "after:kanban")
-        self.assertEqual(manifest["version"], "0.6.1")
+        self.assertEqual(manifest["version"], "0.6.2")
         self.assertTrue((ROOT / "dashboard" / manifest["entry"]).exists())
         self.assertTrue((ROOT / "dashboard" / manifest["css"]).exists())
         self.assertTrue((ROOT / "dashboard" / manifest["api"]).exists())
@@ -363,10 +363,14 @@ class TestApprovals(DashboardBase):
 
 
 class TestRosterMatchesReality(DashboardBase):
+    # A 1x1 PNG. Review #25: only inline images reach the browser.
+    AVATAR = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+              "YPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+
     def _seed_snapshot(self):
         orch.set_seat_aliases({"Sam": "CFO"})
         orch.set_head_seat("CFO")
-        orch.set_seat_display("CFO", display_name="Sam", avatar="https://example.invalid/avatar.png")
+        orch.set_seat_display("CFO", display_name="Sam", avatar=self.AVATAR)
         orch.set_seat_binding("CFO", profile="cfo-profile", provided=["read numbers and summaries"])
         orch.write_roster_snapshot(tasks_mod.roster_snapshot_path(self.db))
 
@@ -376,7 +380,7 @@ class TestRosterMatchesReality(DashboardBase):
         self.assertTrue(roster["snapshot_loaded"])
         cfo = next(s for s in roster["seats"] if s["seat"] == "CFO")
         self.assertEqual(cfo["display_name"], "Sam")
-        self.assertEqual(cfo["avatar_url"], "https://example.invalid/avatar.png")
+        self.assertEqual(cfo["avatar_url"], self.AVATAR)
         self.assertEqual(cfo["profile"], "cfo-profile")
         self.assertTrue(cfo["bound"])
         self.assertEqual(roster["head_seat"], "CFO")
@@ -463,6 +467,7 @@ class TestErrorsVisible(DashboardBase):
             "/tasks/{task_id}/complete",
             "/tasks/{task_id}/reject",
             "/tasks/{task_id}/start",
+            "/tasks/{task_id}/verify",   # owner-only, 0.6.2 (review #21)
         ])
         for methods, path in _routes():
             if methods != {"POST"}:
@@ -973,7 +978,8 @@ class TestUxUiFixes(DashboardBase):
             "arguments": {"decision": "sign the vendor NDA"}})
         self.assertEqual(out["action_tool"], "ceo_decision_log")
         self.assertTrue(out["action_args_hash"])
-        self.assertNotIn("sign the vendor NDA", json.dumps(out))
+        # 0.6.2 (review #16): the owner sees a redacted preview of the action.
+        self.assertIn("sign the vendor NDA", out["action_preview"])
         pending = _call(api.approvals)["pending"]
         self.assertEqual(pending[0]["action_tool"], "ceo_decision_log")
         listed = _call(api.list_tasks)["tasks"]

@@ -71,7 +71,10 @@ def _detail(mode: str, section: Mapping[str, Any]) -> str:
     parts = []
     for s, c in seats.items():
         parts.append(f'{s} ({c["type"]})')
-    return f'{len(seats)} seat{'s' * (len(seats) != 1)}: {', '.join(parts)}'
+    # No same-quote nesting inside the f-string: that is Python 3.12+ only
+    # (PEP 701) and made this module a SyntaxError on 3.11 and older.
+    plural = "s" if len(seats) != 1 else ""
+    return "%d seat%s: %s" % (len(seats), plural, ", ".join(parts))
 
 
 def _parse(raw: str) -> tuple[Optional[str], bool, str]:

@@ -541,6 +541,7 @@ def ceo_status_check(args, **kwargs):
         "reference": reference or None,
         "status": status,
         "verified": verdict["verified"] if verdict else None,
+        "evidence": "self_reported" if verdict else None,
         "missing_fields": verdict["missing_fields"] if verdict else [],
         "next": verdict["next"] if verdict else None,
     })
@@ -635,9 +636,59 @@ def ceo_verify(args, **kwargs):
         verdict = _orch().verify_result(tool_name, result, expect=args.get("expect"),
                                         retries_used=args.get("retries_used", 0))
         # The verified tool's status stays in "status"; this call itself is metadata, not a business action.
+        # The result was handed in by the caller, so this is a self-reported
+        # check — never evidence that moves a task to verified (review #21).
+        verdict["evidence"] = "self_reported"
         return json.dumps(verdict)
     except Exception as exc:
         return _err(f"Verification unavailable: {exc}")
+def _optional_str_fields(args, names):
+    """Error JSON when any named field is present but not text, else None.
+    Non-text values used to reach SQLite and raise a binding error."""
+    for name in names:
+        value = args.get(name)
+        if value is not None and not isinstance(value, str):
+            return _err(f"{name} must be text, got {type(value).__name__}.")
+    return None
+
+
+def _action_needs_approval(tool_name, arguments):
+    """True when the exact action a task records is Type 1 by itself: risk
+    cues anywhere in its arguments, or a tool that can change something
+    (effect-capable core tool, or any connector / unknown tool). The title
+    the model writes cannot lower this (security review #17)."""
+    if not isinstance(tool_name, str) or not tool_name.strip() or not isinstance(arguments, dict):
+        return False
+    try:
+        try:
+            from . import gate
+        except ImportError:
+            import gate
+        name = tool_name.strip()
+        return bool(gate._is_type1(name, arguments) or gate._watch_reason(name))
+    except Exception:
+        return True   # cannot classify the action: fail closed
+
+
+def _seat_scope(tasks):
+    """Review #29: the seats this profile's model may see (None = all)."""
+    return tasks.caller_seats()
+
+
+def _not_visible(tasks, task, scope):
+    """A task outside this seat profile's scope reads as not found, so a
+    seat cannot even learn another seat's task exists."""
+    return not tasks.seat_visible(task, scope)
+
+
+def _agent_actor(claimed=None):
+    """History actor for a model-driven tool call. The owner prefix is
+    reserved for the slash command and the dashboard; a name the model
+    supplies is recorded as a claim, never as the actor (review #23)."""
+    claimed = (claimed or "").strip()
+    return "agent (for %s)" % claimed[:60] if claimed else "agent"
+
+
 def ceo_task_create(args, **kwargs):
     """Create a persistent task with full lifecycle tracking."""
     args, bad = _prep(args)
@@ -647,7 +698,17 @@ def ceo_task_create(args, **kwargs):
         from . import tasks
     except ImportError:
         import tasks
-    
+    bad = _optional_str_fields(args, ("task_key", "owner", "model_route", "parent_task_id", "description"))
+    if bad:
+        return bad
+    if args.get("metadata") is not None and not isinstance(args.get("metadata"), dict):
+        return _err("metadata must be an object.")
+    if args.get("risk_flags") is not None and not isinstance(args.get("risk_flags"), list):
+        return _err("risk_flags must be a list.")
+    task_key = args.get("task_key")
+    if isinstance(task_key, str) and task_key.strip().lower().startswith("chat:"):
+        return _err("task_key prefix 'chat:' is reserved for chat-bar sessions.")
+
     # run_id is optional (v0.6.0): with none, the task opens its own run
     # (goal = title), the same as the dashboard. A run only groups tasks.
     run_id = args.get("run_id")
@@ -694,29 +755,36 @@ def ceo_task_create(args, **kwargs):
     arguments = args.get("arguments")
     if arguments is not None and not isinstance(arguments, dict):
         return _err("arguments must be an object.")
-    
-    if run_id is None:
-        run_id = tasks.create_task_run(title, canonical_seat)
-    task_id = tasks.create_task(
-        run_id=run_id,
-        seat=canonical_seat,
-        title=title,
-        description=description,
-        task_key=task_key,
-        due_date=due_date,
-        owner=owner,
-        model_route=model_route,
-        approval_required=approval_required,
-        risk_flags=risk_flags,
-        parent_task_id=parent_task_id,
-        metadata=metadata,
-        tool_name=tool_name,
-        arguments=arguments,
-    )
-    
-    # Stage 1 gate: the stored row is the truth about whether the exact
-    # action was recorded (invalid tool_name / arguments are ignored).
-    stored = tasks.get_task(task_id)
+    # The recorded action itself can force the Type 1 gate on.
+    if _action_needs_approval(tool_name, arguments):
+        approval_required = True
+
+    try:
+        # A new run (when none was given) opens in the same transaction as
+        # the task, so a failed create leaves no orphan run (review #28).
+        task_id = tasks.create_task(
+            run_id=run_id,
+            new_run_goal=title if run_id is None else None,
+            seat=canonical_seat,
+            title=title,
+            description=description,
+            task_key=task_key,
+            due_date=due_date,
+            owner=owner,
+            model_route=model_route,
+            approval_required=approval_required,
+            risk_flags=risk_flags,
+            parent_task_id=parent_task_id,
+            metadata=metadata,
+            tool_name=tool_name,
+            arguments=arguments,
+        )
+        # Stage 1 gate: the stored row is the truth about whether the exact
+        # action was recorded (invalid tool_name / arguments are ignored).
+        stored = tasks.get_task(task_id)
+        run_id = (stored or {}).get("run_id", run_id)
+    except Exception as exc:
+        return _err(f"Task registry unavailable ({type(exc).__name__}). Nothing was created.")
     action_tool = (stored or {}).get("action_tool")
     note = "Task created with status 'proposed'. Type 1 tasks wait for the owner to approve them (dashboard or /task-approve)."
     link = _approval_link(task_id) if approval_required else None
@@ -757,7 +825,7 @@ def ceo_task_status(args, **kwargs):
         return _err("Need task_id")
     
     task = tasks.get_task(task_id)
-    if not task:
+    if not task or _not_visible(tasks, task, _seat_scope(tasks)):
         return _err(f"Task {task_id} not found")
     
     history = tasks.get_task_history(task_id)
@@ -808,6 +876,8 @@ def ceo_task_list(args, **kwargs):
         task_list = tasks.get_tasks_by_run(run_id)
     elif seat:
         task_list = tasks.get_tasks_by_seat(seat, status)
+    elif status:
+        task_list = tasks.list_tasks(limit=limit, status=status)
     else:
         # No filter - get all would be too much, require a filter
         return _err("Provide at least one filter: run_id, seat, or status")
@@ -815,6 +885,8 @@ def ceo_task_list(args, **kwargs):
     # Apply status filter if run_id provided but seat not
     if run_id and not seat and status:
         task_list = [t for t in task_list if t.get("status") == status]
+    scope = _seat_scope(tasks)
+    task_list = [t for t in task_list if tasks.seat_visible(t, scope)]
     
     # Limit results
     task_list = task_list[:limit]
@@ -859,7 +931,7 @@ def ceo_task_complete(args, **kwargs):
         return e
 
     task = tasks.get_task(task_id)
-    if not task:
+    if not task or _not_visible(tasks, task, _seat_scope(tasks)):
         return _err(f"Task {task_id} not found")
 
     # The legal-transition table allows completed only from running: a
@@ -871,14 +943,15 @@ def ceo_task_complete(args, **kwargs):
             return _err(f"Task is already '{status}'. A {status} task cannot be completed again.")
         return _err(f"Task is '{status}', not 'running'. Only a running task can be marked complete.")
 
-    ok = tasks.complete_task(task_id, actor=completed_by or "owner", note="Marked complete from chat")
+    ok = tasks.complete_task(task_id, actor=_agent_actor(completed_by), note="Marked complete from chat")
     if not ok:
         return _err("Failed to complete task (it may have moved already)")
 
     return _ok({
         "task_id": task_id,
         "task_status": "completed",
-        "completed_by": completed_by or "owner",
+        "completed_by": completed_by or None,
+        "recorded_actor": _agent_actor(completed_by),
         "note": "Task completed — completed, not verified. Verification is a separate step (completed -> verified).",
     }, ignored=_ignored("ceo_task_complete", args))
 
@@ -905,9 +978,17 @@ def ceo_task_assign(args, **kwargs):
     owner, e = _text(args, "owner")
     if e:
         return _err("Need owner")
+    bad = _optional_str_fields(args, ("model_route",))
+    if bad:
+        return bad
     model_route = args.get("model_route")
+    if _not_visible(tasks, tasks.get_task(task_id), _seat_scope(tasks)):
+        return _err(f"Task {task_id} not found")
 
-    outcome, task = tasks.try_assign_task(task_id, owner, model_route, actor=owner)
+    try:
+        outcome, task = tasks.try_assign_task(task_id, owner, model_route, actor=_agent_actor(owner))
+    except Exception as exc:
+        return _err(f"Task registry unavailable ({type(exc).__name__}). Nothing was assigned.")
     if outcome == "not_found":
         return _err(f"Task {task_id} not found")
     if outcome == "refused":
@@ -995,6 +1076,11 @@ def ceo_run_status(args, **kwargs):
         return _err(f"Run {run_id} not found")
     
     run_tasks = tasks.get_tasks_by_run(run_id)
+    scope = _seat_scope(tasks)
+    if scope is not None:
+        run_tasks = [t for t in run_tasks if tasks.seat_visible(t, scope)]
+        if not run_tasks and run.get("head_seat") not in scope:
+            return _err(f"Run {run_id} not found")
     
     # Count by status
     status_counts = {}
@@ -1030,3 +1116,26 @@ def ceo_run_status(args, **kwargs):
             for t in run_tasks
         ]
     }, ignored=_ignored("ceo_run_status", args))
+
+
+def ceo_board_plan(args, **kwargs):
+    """v0.7 phase 1: card specs for putting a run on Hermes Kanban."""
+    args, bad = _prep(args)
+    if bad:
+        return bad
+    try:
+        from . import tasks, kanban_bridge
+    except ImportError:
+        import tasks
+        import kanban_bridge
+    run_id, e = _text(args, "run_id")
+    if e:
+        return _err("Need run_id")
+    board = args.get("board")
+    if board is not None and (not isinstance(board, str) or not board.strip()):
+        return _err("board must be a board name")
+    plan = kanban_bridge.board_plan(run_id, board=(board or "").strip() or None, scope=_seat_scope(tasks))
+    if plan.get("status") == "error":
+        return _err(plan.get("error") or "Could not plan the board")
+    plan.pop("status", None)
+    return _ok(plan, ignored=_ignored("ceo_board_plan", args))

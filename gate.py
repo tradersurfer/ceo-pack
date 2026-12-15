@@ -39,11 +39,13 @@ def _audit(
     token_id: Optional[str] = None,
     approved_by: Optional[str] = None,
     reason: Optional[str] = None,
+    args_preview: Optional[str] = None,
 ) -> None:
     """Best-effort audit write; never raises (log_gate_decision already
     swallows its own errors)."""
     _tasks.log_gate_decision(
         decision=decision, tool_name=tool_name, args_hash=args_hash,
+        args_preview=args_preview,
         task_id=task_id, token_id=token_id, approved_by=approved_by,
         actor="gate", session_id=session_id, reason=reason, mode="warn",
         db_path=db_path,
@@ -54,17 +56,37 @@ def _audit(
 # (toolsets.py _HERMES_CORE_TOOLS). Stage 1 OBSERVES unflagged calls to
 # these — it never classifies them Type 1 on the name alone (the owner's
 # answer #2: narrow net; widen only if the watch shows real misses).
+#
+# delegate_task (runs a subagent, possibly in another seat's profile),
+# skill_manage and memory (persistent instructions for future sessions),
+# browser_vault (credentials), manage_connections (integrations) and the
+# paid generators change state or spend money, so they are watched too
+# (security review #18) — they were previously filed as read-only and
+# left no audit row at all.
 _EFFECT_CAPABLE_CORE_TOOLS = frozenset({
     "terminal", "process_manage", "write_file", "patch", "execute_code",
     "browser_exec", "browser_cdp", "computer_use", "cronjob_manage",
+    "delegate_task", "skill_manage", "memory", "browser_vault",
+    "manage_connections", "image_generate", "text_to_speech",
 })
 # Core tools that only read, plan, or talk to the user.
 _READ_ONLY_CORE_TOOLS = frozenset({
     "web_search", "web_extract", "read_file", "search_files",
-    "vision_analyze", "image_generate", "skills_list", "skill_view",
-    "skill_manage", "browser_dialog", "browser_vault", "text_to_speech",
-    "todo_list", "memory", "session_search", "clarify", "delegate_task",
-    "manage_connections",
+    "vision_analyze", "skills_list", "skill_view",
+    "browser_dialog", "todo_list", "session_search", "clarify",
+})
+
+# This plugin's own tools, by exact name (plugin.yaml provides_tools).
+# Only these are exempt as "planning, not execution": a prefix test would
+# also exempt any other plugin's or MCP server's tool named ceo_*.
+_OWN_TOOLS = frozenset({
+    "ceo_brief", "ceo_assign", "ceo_decision_log", "ceo_route",
+    "q4_closeout_checklist", "ceo_orchestrate", "ceo_choose_model",
+    "ceo_tool_call", "ceo_verify", "ceo_closeout_checklist",
+    "ceo_daily_check", "ceo_performance_check", "ceo_status_check",
+    "ceo_roster", "ceo_task_create", "ceo_task_status", "ceo_task_list",
+    "ceo_task_assign", "ceo_task_complete", "ceo_run_create",
+    "ceo_run_status", "ceo_board_plan",
 })
 
 
@@ -89,31 +111,74 @@ def _is_type1(tool_name: str, args: Any) -> bool:
 
     No name-only rule for host tools in Stage 1. A classification failure
     raises and becomes a hook_error decision upstream."""
+    return _classify(tool_name, args)[0]
+
+
+def _classify(tool_name: str, args: Any) -> tuple:
+    """(is_type1, uncertain). uncertain is True when the argument scan
+    could not read the whole payload — that counts as Type 1 (fail
+    closed), reported as uncertain_classification."""
+    is_type1, uncertain, _strict = _classify_ex(tool_name, args)
+    return is_type1, uncertain
+
+
+def _policy() -> str:
+    try:
+        p = _orch().INSTALL.get("gate_policy", "narrow")
+    except Exception:
+        return "narrow"
+    return p if p in ("narrow", "strict") else "narrow"
+
+
+def _strict_type1(tool_name: str) -> bool:
+    """Strict policy (security review #15): default-deny. Any tool that
+    can change something — effect-capable core tools and every connector,
+    MCP or unknown tool — is Type 1 unless the owner listed it in
+    gate_allow_tools. Read-only core tools and CEO Pack's own tools stay
+    Type 2."""
+    if _policy() != "strict" or _watch_reason(tool_name) is None:
+        return False
+    try:
+        allowed = set(_orch().INSTALL.get("gate_allow_tools") or ())
+    except Exception:
+        allowed = set()
+    return tool_name not in allowed
+
+
+def _classify_ex(tool_name: str, args: Any) -> tuple:
+    """(is_type1, uncertain, strict_hit)."""
     o = _orch()
     if tool_name in o.APPROVAL_TOOLS or tool_name in o.SIDE_EFFECT_TOOLS:
-        return True
-    if tool_name.startswith("ceo_"):
-        return False
-    return bool(o.infer_risk_in_call(args))
+        return True, False, False
+    if tool_name in _OWN_TOOLS:
+        return False, False, False
+    flags = o.infer_risk_in_call(args)
+    uncertain = getattr(o, "UNCERTAIN_FLAG", None) in flags
+    if flags:
+        return True, uncertain, False
+    if _strict_type1(tool_name):
+        return True, False, True
+    return False, False, False
 
 
 def _watch_reason(tool_name: str) -> Optional[str]:
     """For a call the net did NOT flag: is it one the owner should be
     able to review for misses? Returns the observation reason or None."""
-    if not tool_name or tool_name.startswith("ceo_") or tool_name in _READ_ONLY_CORE_TOOLS:
+    if not tool_name or tool_name in _OWN_TOOLS or tool_name in _READ_ONLY_CORE_TOOLS:
         return None
     if tool_name in _EFFECT_CAPABLE_CORE_TOOLS:
         return "unflagged_effect_tool"
     return "unflagged_unknown_tool"   # connector / MCP / other plugin tool
 
 
-def _no_token_reason(tool_name: str, args_hash: Optional[str], db_path: Optional[str]) -> str:
+def _no_token_reason(tool_name: str, args_hash: Optional[str], db_path: Optional[str],
+                     seats=None) -> str:
     """Why a Type 1 call has no live ticket: the exact ticket was spent /
     expired / revoked, the call changed after approval, or there never
     was one. A read failure here degrades to no_token (the registry
     error case is handled before this runs)."""
     try:
-        rows = _tasks.list_tokens_for_tool(tool_name, db_path)
+        rows = _tasks.list_tokens_for_tool(tool_name, db_path, seats=seats)
     except Exception:
         return "no_token"
     now = datetime.now(timezone.utc).isoformat()
@@ -126,12 +191,28 @@ def _no_token_reason(tool_name: str, args_hash: Optional[str], db_path: Optional
                 return "token_revoked"
             if not _tasks.token_row_is_live(row, now):
                 return "token_expired"
+            # Live and exact, yet find_live_token skipped it: its signature
+            # does not check out (review #14).
+            state = _tasks.ticket_signature_state(row, db_path)
+            if state != "ok":
+                return {"no_key": "token_unverifiable", "unsigned": "token_unsigned"}.get(state, "token_forged")
         elif row.get("status") == "live" and not row.get("used_at"):
-            if _tasks.token_row_is_live(row, now):
+            if _tasks.token_row_is_live(row, now) and _tasks.ticket_signature_state(row, db_path) == "ok":
                 live_other = True
     if live_other:
         return "modified_arguments"
     return "no_token"
+
+
+def _preview(tool_name: str, args: Any) -> Optional[str]:
+    """Redacted preview for reviewable audit rows (review #23), only when
+    the owner turned on gate_audit_previews. Never raises."""
+    try:
+        if not _orch().INSTALL.get("gate_audit_previews"):
+            return None
+        return _tasks.action_preview(tool_name, args)
+    except Exception:
+        return None
 
 
 def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optional[str]) -> dict:
@@ -145,12 +226,29 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
     # call would allow it. Stage 1 does NOT consume it.
     registry_error = False
     token = None
+    # Review #29: in seats mode a seat profile only matches its own seat's
+    # tickets (the head seat's profile matches all).
+    seats = _tasks.caller_seats(db_path)
     if args_hash is not None and tool_name:
         try:
-            token = _tasks.find_live_token(tool_name, args_hash, db_path=db_path)
+            token = _tasks.find_live_token(tool_name, args_hash, db_path=db_path, seats=seats)
         except Exception:
             registry_error = True
     if token is not None:
+        # Review #19: single use, bound to the session of the first match.
+        # Stage 1 records the binding and reports what Stage 2 would do.
+        try:
+            use = _tasks.note_token_match(token.get("token_id"), session_id, db_path=db_path)
+        except Exception:
+            use = "first"   # cannot record the use: report the match as before
+        if use in ("repeat", "other_session"):
+            reason = "token_used" if use == "repeat" else "token_session_mismatch"
+            _audit(decision="would_block", tool_name=tool_name, args_hash=args_hash,
+                   task_id=token.get("task_id"), token_id=token.get("token_id"),
+                   approved_by=token.get("approved_by"), session_id=session_id,
+                   reason=reason, db_path=db_path)
+            return {"decision": "would_block", "reason": reason, "token_id": token.get("token_id"),
+                    "task_id": token.get("task_id"), "mode": "warn"}
         _audit(decision="would_allow", tool_name=tool_name, args_hash=args_hash,
                task_id=token.get("task_id"), token_id=token.get("token_id"),
                approved_by=token.get("approved_by"), session_id=session_id,
@@ -159,8 +257,9 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
                 "token_id": token.get("token_id"), "task_id": token.get("task_id"),
                 "mode": "warn"}
 
-    # Step 2: Type 1 or not (narrow net).
-    if not _is_type1(tool_name, args):
+    # Step 2: Type 1 or not (narrow net; an unreadable payload is Type 1).
+    is_type1, uncertain, strict_hit = _classify_ex(tool_name, args)
+    if not is_type1:
         # Watch data for answer #2: an unflagged call to a tool that can
         # change things gets an "observed" row (tool + args hash + session,
         # never the arguments) so the owner can open that session and judge
@@ -168,7 +267,8 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
         watch = _watch_reason(tool_name)
         if watch:
             _audit(decision="observed", tool_name=tool_name, args_hash=args_hash,
-                   session_id=session_id, reason=watch, db_path=db_path)
+                   session_id=session_id, reason=watch, db_path=db_path,
+                   args_preview=_preview(tool_name, args))
         return {"decision": "type2", "reason": watch, "token_id": None,
                 "task_id": None, "mode": "warn"}
 
@@ -184,9 +284,14 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
                 "token_id": None, "task_id": None, "mode": "warn"}
 
     # Step 4: Type 1, registry readable, no live ticket — name the reason.
-    reason = _no_token_reason(tool_name, args_hash, db_path)
+    reason = _no_token_reason(tool_name, args_hash, db_path, seats)
+    if uncertain and reason == "no_token":
+        reason = "uncertain_classification"
+    elif strict_hit and reason == "no_token":
+        reason = "strict_policy"
     _audit(decision="would_block", tool_name=tool_name, args_hash=args_hash,
-           session_id=session_id, reason=reason, db_path=db_path)
+           session_id=session_id, reason=reason, db_path=db_path,
+           args_preview=_preview(tool_name, args))
     return {"decision": "would_block", "reason": reason, "token_id": None,
             "task_id": None, "mode": "warn"}
 

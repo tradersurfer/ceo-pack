@@ -6,7 +6,9 @@ approval_tokens, gate_audit, tool_intents (v2, Type 1 gate).
 """
 
 import hashlib
+import hmac
 import json
+import os
 import logging
 import re
 import sqlite3
@@ -22,7 +24,7 @@ DB_NAME = "ceo_pack_tasks.db"
 # Registry schema version. v2 adds the Type 1 gate tables (approval_tokens,
 # gate_audit, tool_intents) and the action_tool / action_args_hash columns
 # on tasks. Migrations are additive only; see _migrate().
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 6
 
 SCHEMA = """
 PRAGMA journal_mode = WAL;
@@ -59,7 +61,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     parent_task_id TEXT,                 -- for subtasks
     metadata TEXT,                       -- JSON for extensible fields
     action_tool TEXT,                    -- exact host tool the task will execute (Type 1 gate, Stage 1)
-    action_args_hash TEXT                -- SHA-256 hex of the canonical arguments (hash only, never values)
+    action_args_hash TEXT,               -- SHA-256 hex of the canonical arguments
+    action_preview TEXT                  -- v3: redacted canonical rendering shown to the owner at approval (secrets masked)
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_run_id ON tasks(run_id);
@@ -112,7 +115,10 @@ CREATE TABLE IF NOT EXISTS approval_tokens (
     expires_at TEXT NOT NULL,            -- ISO datetime; token dead after this
     used_at TEXT,                        -- ISO datetime of the single use, NULL until used
     status TEXT NOT NULL DEFAULT 'live', -- live | used | expired | revoked
-    minted_via TEXT NOT NULL             -- "slash", "dashboard" (or "chat" on old rows)
+    minted_via TEXT NOT NULL,            -- "slash", "dashboard" (or "chat" on old rows)
+    bound_session TEXT,                  -- v4: host session of the first matched use
+    first_matched_at TEXT,               -- v4: ISO datetime of the first matched use
+    signature TEXT                       -- v5: HMAC-SHA256 of the approval fields (ticket.key)
 );
 
 CREATE INDEX IF NOT EXISTS idx_tokens_tool_hash ON approval_tokens(tool_name, args_hash);
@@ -130,7 +136,8 @@ CREATE TABLE IF NOT EXISTS gate_audit (
     actor TEXT,                          -- "gate" for hook decisions; approver for mint/revoke events
     session_id TEXT,                     -- host session id from hook kwargs, when present
     reason TEXT,                         -- token_match | no_token | token_expired | token_used | token_revoked | modified_arguments | registry_unavailable | hook_error | uncertain_classification | unflagged_effect_tool | unflagged_unknown_tool
-    mode TEXT NOT NULL                   -- enforcement mode live at decision time ("warn" in Stage 1)
+    mode TEXT NOT NULL,                  -- enforcement mode live at decision time ("warn" in Stage 1)
+    args_preview TEXT                    -- v3: redacted preview for would_block / observed rows (secrets masked)
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_at ON gate_audit(at);
@@ -147,6 +154,21 @@ CREATE TABLE IF NOT EXISTS approval_links (
 );
 CREATE INDEX IF NOT EXISTS idx_links_task ON approval_links(task_id);
 
+-- Host-observed results (security review #21). Written by post_tool_call
+-- only when a call matches a task's recorded action (tool + args hash).
+-- Hashes and a status word only, never argument or result values.
+CREATE TABLE IF NOT EXISTS tool_observations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    args_hash TEXT NOT NULL,
+    session_id TEXT,
+    status TEXT NOT NULL                 -- success | error | blocked | needs_approval | unknown
+);
+
+CREATE INDEX IF NOT EXISTS idx_obs_task ON tool_observations(task_id);
+
 CREATE TABLE IF NOT EXISTS tool_intents (
     intent_id TEXT PRIMARY KEY,          -- UUID
     task_id TEXT NOT NULL,               -- ceo-pack task
@@ -157,6 +179,24 @@ CREATE TABLE IF NOT EXISTS tool_intents (
 );
 
 CREATE INDEX IF NOT EXISTS idx_intents_tool_hash ON tool_intents(tool_name, args_hash);
+
+-- v6 (v0.7 phase 1): cards CEO Pack handed to Hermes Kanban. Written only
+-- from what the host reports: a kanban_create call it observed (post_tool_call)
+-- and Hermes' kanban lifecycle hooks. Ids and status words only.
+CREATE TABLE IF NOT EXISTS kanban_links (
+    kanban_task_id TEXT PRIMARY KEY,     -- Hermes Kanban task id
+    board TEXT,                          -- Hermes board slug (default board when NULL)
+    ceo_task_id TEXT,                    -- CEO Pack task (NULL for the run's brief card)
+    run_id TEXT,                         -- CEO Pack run
+    kind TEXT NOT NULL,                  -- task | brief
+    assignee TEXT,                       -- Hermes profile the card is assigned to
+    status TEXT NOT NULL,                -- created | running | blocked | done
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_kanban_ceo_task ON kanban_links(ceo_task_id);
+CREATE INDEX IF NOT EXISTS idx_kanban_run ON kanban_links(run_id);
 """
 
 def _hermes_home() -> Path:
@@ -308,12 +348,27 @@ def _integrity_errors() -> tuple:
 
 
 @contextmanager
-def _connect(db_path: Optional[str] = None):
+def _connect(db_path: Optional[str] = None, immediate: bool = False):
+    """Open the registry. ``immediate=True`` starts the transaction with
+    BEGIN IMMEDIATE *before* the caller's first read.
+
+    Python's sqlite3 only issues BEGIN before the first DML statement, so a
+    SELECT-then-UPDATE without ``immediate`` reads outside the write
+    transaction: two processes (agent + dashboard, or two seat profiles)
+    can both read the old state and both write. Every read-decide-write
+    path (lifecycle transitions, assign, approve) must use immediate=True.
+    """
     if _pg_active(db_path):
         # Hosted mode: the registry lives in Postgres (Supabase schema
         # ceo_pack). An explicit db_path (tests, local tools) stays SQLite.
         conn = _pg().connect()
         try:
+            if immediate:
+                # Postgres equivalent of BEGIN IMMEDIATE: serialize
+                # read-decide-write paths per account for this transaction.
+                conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtext(coalesce(current_setting('ceo_pack.user_id', true), '')))"
+                )
             yield conn
             conn.commit()
         except Exception:
@@ -334,6 +389,9 @@ def _connect(db_path: Optional[str] = None):
     try:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA journal_mode=WAL")
+        _owner_only(path)
+        if immediate:
+            conn.execute("BEGIN IMMEDIATE")
         yield conn
         conn.commit()
     except Exception:
@@ -341,6 +399,77 @@ def _connect(db_path: Optional[str] = None):
         raise
     finally:
         conn.close()
+
+
+@contextmanager
+def state_lock(path: Path):
+    """Advisory lock around a state file's read-modify-write (review #29),
+    shared by the agent and dashboard processes and every seat profile.
+    fcntl on POSIX, msvcrt on Windows; degrades to no lock elsewhere."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(str(path) + ".lock", "a+")
+    locked = None
+    try:
+        try:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            locked = "fcntl"
+        except ImportError:
+            try:
+                import msvcrt
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                locked = "msvcrt"
+            except Exception:
+                locked = None
+        yield
+    finally:
+        try:
+            if locked == "fcntl":
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            elif locked == "msvcrt":
+                import msvcrt
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        finally:
+            fh.close()
+
+
+def atomic_write_json(path: Path, data: Any) -> None:
+    """Write JSON through a uniquely named temp file in the same directory,
+    then replace — two writers never share a temp file (review #29)."""
+    import os
+    import tempfile
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _owner_only(path: Path) -> None:
+    """Registry files readable by the owner's user only (review #24): the
+    registry holds task text, chat titles and approval tickets. POSIX
+    only; best-effort, never raises."""
+    import os
+    if os.name != "posix":
+        return
+    for p in (path, Path(str(path) + "-wal"), Path(str(path) + "-shm")):
+        try:
+            if p.exists() and (p.stat().st_mode & 0o077):
+                os.chmod(p, 0o600)
+        except OSError:
+            pass
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
@@ -360,6 +489,60 @@ def _migrate(conn: sqlite3.Connection) -> None:
         # two rows, and UPDATE would collide on the PRIMARY KEY.
         conn.execute("DELETE FROM schema_version")
         conn.execute("INSERT INTO schema_version (version) VALUES (2)")
+        version = 2
+    if version < 3:
+        # v3 (security review #16 / #23): redacted previews so the owner
+        # approves and audits a rendering of the action, not a hash.
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+        if "action_preview" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN action_preview TEXT")
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(gate_audit)").fetchall()}
+        if "args_preview" not in cols:
+            conn.execute("ALTER TABLE gate_audit ADD COLUMN args_preview TEXT")
+        conn.execute("DELETE FROM schema_version")
+        conn.execute("INSERT INTO schema_version (version) VALUES (3)")
+        version = 3
+    if version < 4:
+        # v4 (security review #19): tickets bind to the session of their
+        # first matched use; consume_token is the Stage 2 single-use step.
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(approval_tokens)").fetchall()}
+        if "bound_session" not in cols:
+            conn.execute("ALTER TABLE approval_tokens ADD COLUMN bound_session TEXT")
+        if "first_matched_at" not in cols:
+            conn.execute("ALTER TABLE approval_tokens ADD COLUMN first_matched_at TEXT")
+        conn.execute("DELETE FROM schema_version")
+        conn.execute("INSERT INTO schema_version (version) VALUES (4)")
+        version = 4
+    if version < 5:
+        # v5 (security review #14, partial): tickets carry an HMAC over
+        # their approval fields. Existing rows stay unsigned and so never
+        # authorize again (they expire within TOKEN_TTL_MINUTES anyway);
+        # they are NOT signed here, which would bless a row forged earlier.
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(approval_tokens)").fetchall()}
+        if "signature" not in cols:
+            conn.execute("ALTER TABLE approval_tokens ADD COLUMN signature TEXT")
+        conn.execute("DELETE FROM schema_version")
+        conn.execute("INSERT INTO schema_version (version) VALUES (5)")
+        version = 5
+    if version < 6:
+        # v6 (v0.7 phase 1): kanban_links is created by SCHEMA above
+        # (CREATE TABLE IF NOT EXISTS); nothing existing changes.
+        conn.execute("DELETE FROM schema_version")
+        conn.execute("INSERT INTO schema_version (version) VALUES (6)")
+
+
+def _ensure_unique_keys(conn: sqlite3.Connection) -> None:
+    """Review #28: one task per (run_id, task_key) and one task per chat
+    session. An old registry that already holds duplicates keeps working
+    (the index is skipped and the app-level checks still apply)."""
+    for sql in (
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_tasks_run_key ON tasks(run_id, task_key) WHERE task_key IS NOT NULL",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_tasks_chat_key ON tasks(task_key) WHERE task_key LIKE 'chat:%'",
+    ):
+        try:
+            conn.execute(sql)
+        except sqlite3.IntegrityError:
+            logger.warning("CEO Pack: duplicate task keys in the registry; unique index skipped")
 
 
 def init_db(db_path: Optional[str] = None) -> None:
@@ -380,9 +563,26 @@ def init_db(db_path: Optional[str] = None) -> None:
                 (SCHEMA_VERSION,)
             )
         _migrate(conn)
+        _ensure_unique_keys(conn)
 
 
 # ---------- Task Runs ----------
+
+def _redact(text):
+    """Mask secret-looking substrings in free text before it is stored
+    (review #24). Every write path — chat tools, dashboard, chat bar —
+    goes through the registry functions that call this."""
+    if not isinstance(text, str) or not text:
+        return text
+    try:
+        try:
+            from . import orchestration as o
+        except ImportError:
+            import orchestration as o
+        return o.redact_secrets(text)[0]
+    except Exception:
+        return text
+
 
 def create_task_run(
     goal: str,
@@ -391,15 +591,8 @@ def create_task_run(
     db_path: Optional[str] = None
 ) -> str:
     """Create a new orchestration run. Returns run_id."""
-    run_id = str(uuid.uuid4())
-    now = datetime.now(timezone.utc).isoformat()
     with _connect(db_path) as conn:
-        conn.execute(
-            """INSERT INTO task_runs (run_id, goal, head_seat, model_key, status, created_at, updated_at)
-               VALUES (?, ?, ?, ?, 'planned', ?, ?)""",
-            (run_id, goal, head_seat, model_key, now, now)
-        )
-    return run_id
+        return _insert_run_conn(conn, goal, head_seat, model_key)
 
 
 def get_task_run(run_id: str, db_path: Optional[str] = None) -> Optional[dict]:
@@ -439,7 +632,7 @@ def set_task_run_plan(run_id: str, plan_json: str, db_path: Optional[str] = None
 # ---------- Tasks ----------
 
 def create_task(
-    run_id: str,
+    run_id: Optional[str],
     seat: str,
     title: str,
     description: str = "",
@@ -453,47 +646,83 @@ def create_task(
     metadata: Optional[dict] = None,
     tool_name: Optional[str] = None,
     arguments: Optional[dict] = None,
-    db_path: Optional[str] = None
+    db_path: Optional[str] = None,
+    new_run_goal: Optional[str] = None,
 ) -> str:
     """Create a new task. Returns task_id (UUID).
 
     Idempotent on task_key within a run: creating twice with the same
     (run_id, task_key) returns the existing task id instead of a
-    duplicate row.
+    duplicate row. The lookup and the insert happen in one IMMEDIATE
+    transaction, backed by a unique index (review #28).
+
+    ``run_id=None`` with ``new_run_goal`` opens a new run for the task in
+    the same transaction, so a failed create never leaves an orphan run.
 
     Stage 1 gate: tool_name + arguments record the exact action this
-    task will execute (tool name + SHA-256 of the canonical arguments;
-    raw values are never stored). Approving the task later mints a
-    one-time ticket for that exact action. Invalid action params are
-    ignored (the task is still created, with no action recorded).
+    task will execute (tool name, SHA-256 of the canonical arguments and
+    a redacted preview). Approving the task later mints a one-time
+    ticket for that exact action. Invalid action params are ignored (the
+    task is still created, with no action recorded).
     """
-    if task_key is not None:
-        with _connect(db_path) as conn:
+    if run_id is None and not new_run_goal:
+        raise ValueError("run_id or new_run_goal is required")
+    with _connect(db_path, immediate=True) as conn:
+        if task_key is not None and run_id is not None:
             row = conn.execute(
                 "SELECT id FROM tasks WHERE run_id = ? AND task_key = ?",
                 (run_id, task_key)
             ).fetchone()
             if row:
                 return row["id"]
+        if run_id is None:
+            run_id = _insert_run_conn(conn, new_run_goal, seat)
+        return _insert_task_conn(
+            conn, run_id, seat, title, description=description, task_key=task_key,
+            due_date=due_date, owner=owner, model_route=model_route,
+            approval_required=approval_required, risk_flags=risk_flags,
+            parent_task_id=parent_task_id, metadata=metadata,
+            tool_name=tool_name, arguments=arguments)
+
+
+def _insert_run_conn(conn: sqlite3.Connection, goal: str, head_seat: str,
+                     model_key: str = "free_default", status: str = "planned") -> str:
+    run_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    conn.execute(
+        """INSERT INTO task_runs (run_id, goal, head_seat, model_key, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (run_id, _redact(goal), head_seat, model_key, status, now, now))
+    return run_id
+
+
+def _insert_task_conn(conn: sqlite3.Connection, run_id: str, seat: str, title: str,
+                      description: str = "", task_key: Optional[str] = None,
+                      due_date: Optional[str] = None, owner: Optional[str] = None,
+                      model_route: Optional[str] = None, approval_required: bool = False,
+                      risk_flags: Optional[list] = None, parent_task_id: Optional[str] = None,
+                      metadata: Optional[dict] = None, tool_name: Optional[str] = None,
+                      arguments: Optional[dict] = None, status: str = "proposed") -> str:
+    title, description = _redact(title), _redact(description)
     task_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
     action_tool, action_hash = _action_pair(tool_name, arguments)
-    with _connect(db_path) as conn:
-        conn.execute(
-            """INSERT INTO tasks (
-                id, run_id, task_key, seat, title, description, status, priority,
-                owner, model_route, due_date, created_at, updated_at,
-                approval_required, risk_flags, parent_task_id, metadata,
-                action_tool, action_args_hash
-            ) VALUES (?, ?, ?, ?, ?, ?, 'proposed', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                task_id, run_id, task_key, seat, title, description,
-                owner, model_route, due_date, now, now,
-                approval_required, json.dumps(risk_flags or []), parent_task_id,
-                json.dumps(metadata or {}), action_tool, action_hash
-            )
+    conn.execute(
+        """INSERT INTO tasks (
+            id, run_id, task_key, seat, title, description, status, priority,
+            owner, model_route, due_date, created_at, updated_at, started_at,
+            approval_required, risk_flags, parent_task_id, metadata,
+            action_tool, action_args_hash, action_preview
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            task_id, run_id, task_key, seat, title, description, status,
+            owner, model_route, due_date, now, now, now if status == "running" else None,
+            approval_required, json.dumps(risk_flags or []), parent_task_id,
+            json.dumps(metadata or {}), action_tool, action_hash,
+            action_preview(action_tool, arguments) if action_tool else None
         )
-        _log_history(conn, task_id, None, "proposed", "system", "Task created")
+    )
+    _log_history(conn, task_id, None, "proposed", "system", "Task created")
     return task_id
 
 
@@ -508,7 +737,7 @@ def _log_history(
     conn.execute(
         """INSERT INTO task_history (task_id, from_status, to_status, actor, note, at)
            VALUES (?, ?, ?, ?, ?, ?)""",
-        (task_id, from_status, to_status, actor, note, datetime.now(timezone.utc).isoformat())
+        (task_id, from_status, to_status, actor, _redact(note), datetime.now(timezone.utc).isoformat())
     )
 
 
@@ -600,6 +829,11 @@ _LEGAL_TRANSITIONS = {
     ("failed", "running"),
 }
 
+# Statuses in which a task's approval tickets stop authorizing anything.
+_TICKET_ENDING_STATUSES = frozenset({"rejected", "failed", "completed", "verified"})
+# Statuses in which a live ticket may authorize its exact action.
+_TICKET_USABLE_STATUSES = ("approved", "assigned", "running")
+
 
 def update_task_status(
     task_id: str,
@@ -620,8 +854,8 @@ def update_task_status(
         raise ValueError(f"Invalid status: {new_status}. Valid: {valid_statuses}")
 
     now = datetime.now(timezone.utc).isoformat()
-    with _connect(db_path) as conn:
-        # Get current status for history
+    with _connect(db_path, immediate=True) as conn:
+        # Get current status for history (inside the write transaction)
         row = conn.execute("SELECT status FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if not row:
             return False
@@ -648,16 +882,21 @@ def update_task_status(
             updates.append("error_json = ?")
             params.append(json.dumps(error))
 
-        params.append(task_id)
-        conn.execute(f"UPDATE tasks SET {', '.join(updates)} WHERE id = ?", params)
-        changed = conn.total_changes > 0
+        # Compare-and-set: only move the row if it is still in the state we
+        # read. Belt and braces with BEGIN IMMEDIATE above.
+        params.extend([task_id, old_status])
+        cur = conn.execute(
+            f"UPDATE tasks SET {', '.join(updates)} WHERE id = ? AND status = ?", params)
+        changed = cur.rowcount == 1
         if changed:
             _log_history(conn, task_id, old_status, new_status, actor, note)
-            if new_status == "rejected":
-                # Rejecting revokes the task's live tickets: a rejected
-                # action must never be executable on a stale approval.
+            if new_status in _TICKET_ENDING_STATUSES:
+                # A task that is rejected, failed, completed or verified
+                # must never be executable on a stale approval: revoke its
+                # live tickets in the same transaction. A retry after
+                # failure needs a fresh owner approval.
                 _revoke_tokens_for_task_conn(conn, task_id, actor)
-    return True
+    return changed
 
 
 def assign_task(task_id: str, owner: str, model_route: Optional[str] = None, db_path: Optional[str] = None) -> bool:
@@ -683,20 +922,18 @@ def move_to_assigned(task_id: str, actor: str = "system", note: str = "", db_pat
     Returns True if the task moved to assigned.
     """
     now = datetime.now(timezone.utc).isoformat()
-    with _connect(db_path) as conn:
-        row = conn.execute("SELECT status FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    with _connect(db_path, immediate=True) as conn:
+        row = conn.execute("SELECT status, approval_required FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if not row or row["status"] not in ("proposed", "approved"):
             return False
         old_status = row["status"]
-        if old_status == "proposed":
-            gate = conn.execute("SELECT approval_required FROM tasks WHERE id = ?", (task_id,)).fetchone()
-            if gate and gate["approval_required"]:
-                return False   # Type 1: only the owner's approval opens this gate
-        conn.execute(
-            "UPDATE tasks SET status = 'assigned', updated_at = ? WHERE id = ?",
-            (now, task_id)
+        if old_status == "proposed" and row["approval_required"]:
+            return False   # Type 1: only the owner's approval opens this gate
+        cur = conn.execute(
+            "UPDATE tasks SET status = 'assigned', updated_at = ? WHERE id = ? AND status = ?",
+            (now, task_id, old_status)
         )
-        changed = conn.total_changes > 0
+        changed = cur.rowcount == 1
         if changed:
             _log_history(conn, task_id, old_status, "assigned", actor, note)
         return changed
@@ -714,7 +951,7 @@ def approve_task(task_id: str, approved_by: str, note: Optional[str] = None, too
     approving alone authorizes nothing. Minting is idempotent per
     (task, tool, args), in the same transaction as the approval."""
     now = datetime.now(timezone.utc).isoformat()
-    with _connect(db_path) as conn:
+    with _connect(db_path, immediate=True) as conn:
         row = conn.execute(
             "SELECT action_tool, action_args_hash FROM tasks WHERE id = ? AND status = 'proposed'",
             (task_id,),
@@ -722,14 +959,18 @@ def approve_task(task_id: str, approved_by: str, note: Optional[str] = None, too
         if not row:
             return False
         action_tool, action_hash = _action_pair(tool_name, arguments)
-        if action_tool is None and row["action_tool"] and row["action_args_hash"]:
+        preview = action_preview(action_tool, arguments) if action_tool else None
+        if row["action_tool"] and row["action_args_hash"]:
+            # A recorded action is fixed: approval covers exactly what the
+            # owner was shown, never a different action passed at approval.
             action_tool = row["action_tool"]
             action_hash = row["action_args_hash"]
-        conn.execute(
-            "UPDATE tasks SET status = 'approved', approved_at = ?, approved_by = ?, updated_at = ?, action_tool = COALESCE(?, action_tool), action_args_hash = COALESCE(?, action_args_hash) WHERE id = ? AND status = 'proposed'",
-            (now, approved_by, now, action_tool, action_hash, task_id)
+            preview = None
+        cur = conn.execute(
+            "UPDATE tasks SET status = 'approved', approved_at = ?, approved_by = ?, updated_at = ?, action_tool = COALESCE(?, action_tool), action_args_hash = COALESCE(?, action_args_hash), action_preview = COALESCE(?, action_preview) WHERE id = ? AND status = 'proposed'",
+            (now, approved_by, now, action_tool, action_hash, preview, task_id)
         )
-        changed = conn.total_changes > 0
+        changed = cur.rowcount == 1
         if changed:
             _log_history(conn, task_id, "proposed", "approved", approved_by, note or "Type 1 approval granted")
             if action_tool and action_hash:
@@ -768,7 +1009,9 @@ def try_assign_task(task_id: str, owner: str, model_route: Optional[str] = None,
     design): this stops duplicate work, it authorizes nothing.
     """
     now = datetime.now(timezone.utc).isoformat()
-    with _connect(db_path) as conn:
+    # BEGIN IMMEDIATE: the read below happens inside the write transaction,
+    # so two concurrent assigns cannot both see "proposed" and both write.
+    with _connect(db_path, immediate=True) as conn:
         row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if not row:
             return "not_found", None
@@ -782,10 +1025,12 @@ def try_assign_task(task_id: str, owner: str, model_route: Optional[str] = None,
             return "refused", dict(row)
         if row["approval_required"] and status != "approved":
             return "awaiting_approval", dict(row)
-        conn.execute(
-            "UPDATE tasks SET owner = ?, model_route = ?, status = 'assigned', updated_at = ? WHERE id = ?",
-            (owner, model_route, now, task_id)
+        cur = conn.execute(
+            "UPDATE tasks SET owner = ?, model_route = ?, status = 'assigned', updated_at = ? WHERE id = ? AND status = ?",
+            (owner, model_route, now, task_id, status)
         )
+        if cur.rowcount != 1:
+            return "refused", dict(row)
         _log_history(conn, task_id, status, "assigned", actor, "Assigned to %s" % owner)
         row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         return "assigned", dict(row)
@@ -1100,6 +1345,10 @@ def _chat_title(text: str) -> str:
     return line if len(line) <= CHAT_TITLE_MAX else line[:CHAT_TITLE_MAX - 1].rstrip() + "…"
 
 
+class ChatSeatMismatch(ValueError):
+    """A chat turn named a different seat than the one its session opened with."""
+
+
 def record_chat_turn(
     seat: str,
     session_id: str,
@@ -1128,27 +1377,35 @@ def record_chat_turn(
     if not seat or not session_id:
         raise ValueError("seat and session_id are required")
     key = "chat:" + str(session_id)
-    with _connect(db_path) as conn:
+    # One IMMEDIATE transaction for the lookup and the whole opening
+    # (run + task + assigned + running), backed by a unique index on chat
+    # keys: two first messages at once open one task, and a failure part
+    # way leaves nothing behind (review #28).
+    with _connect(db_path, immediate=True) as conn:
         row = conn.execute(
-            "SELECT id, status FROM tasks WHERE task_key = ? ORDER BY created_at LIMIT 1",
+            "SELECT id, status, seat FROM tasks WHERE task_key = ? ORDER BY created_at LIMIT 1",
             (key,),
         ).fetchone()
+        if row is not None and row["seat"] != seat:
+            # Review #32: one chat session is one seat's task. A turn for
+            # another seat never attaches to it.
+            raise ChatSeatMismatch("chat session %s belongs to %s" % (session_id, row["seat"]))
+        if row is None:
+            if phase != "submit":
+                return None   # a reply with no opening message has nothing to attach to
+            title = _chat_title(text)
+            run_id = _insert_run_conn(conn, title, seat, status="running")
+            task_id = _insert_task_conn(
+                conn, run_id, seat, title,
+                description=str(text or ""),
+                task_key=key,
+                owner=seat,
+                metadata={"source": "chat", "chat_session_id": str(session_id)},
+                status="running",
+            )
+            _log_history(conn, task_id, "proposed", "assigned", actor, "Assigned to %s from chat" % seat)
+            _log_history(conn, task_id, "assigned", "running", actor, "Owner started a chat")
     if row is None:
-        if phase != "submit":
-            return None   # a reply with no opening message has nothing to attach to
-        title = _chat_title(text)
-        run_id = create_task_run(title, seat, db_path=db_path)
-        task_id = create_task(
-            run_id, seat, title,
-            description=str(text or ""),
-            task_key=key,
-            owner=seat,
-            metadata={"source": "chat", "chat_session_id": str(session_id)},
-            db_path=db_path,
-        )
-        move_to_assigned(task_id, actor=actor, note="Assigned to %s from chat" % seat, db_path=db_path)
-        update_task_status(task_id, "running", actor=actor, note="Owner started a chat", db_path=db_path)
-        update_task_run_status(run_id, "running", db_path=db_path)
         return get_task(task_id, db_path=db_path)
 
     task_id, status = row["id"], row["status"]
@@ -1245,6 +1502,73 @@ def canonical_args_hash(arguments: Any) -> Optional[str]:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+_PREVIEW_STR = 400        # longest string shown whole; longer ones show head + tail
+_PREVIEW_TOTAL = 6000     # whole preview budget
+_PREVIEW_DEPTH = 12
+def action_preview(tool_name: Optional[str], arguments: Any) -> Optional[str]:
+    """Redacted canonical rendering of an exact action, for the owner.
+
+    JSON {"tool", "arguments", "truncated"}: keys sorted, values whose key
+    or content reads as a credential replaced by "[redacted]", long
+    strings shown as head + "…[N chars hidden]…" + tail. ``truncated`` is
+    true whenever anything was hidden, so every surface can say so — a
+    long payload cannot silently push the dangerous part out of view.
+    Returns None when there is no valid action."""
+    if not isinstance(tool_name, str) or not tool_name.strip() or not isinstance(arguments, dict):
+        return None
+    try:
+        try:
+            from . import orchestration as o
+        except ImportError:
+            import orchestration as o
+        is_secret_value, is_secret_key, redact = o._value_is_secret, o._is_secret_key, o.redact_secrets
+    except Exception:
+        is_secret_value = is_secret_key = lambda _x: False
+        redact = lambda t: ("[redacted]", True)   # fail closed: hide, never store raw
+    hidden = [False]
+
+    def walk(v, depth):
+        if depth > _PREVIEW_DEPTH:
+            hidden[0] = True
+            return "[nested too deep]"
+        if isinstance(v, dict):
+            out = {}
+            for k in sorted(v, key=lambda x: str(x)):
+                label = "[redacted key]" if is_secret_value(str(k)) else str(k)
+                if label == "[redacted key]" or is_secret_key(k):
+                    out[label] = "[redacted]"
+                else:
+                    out[label] = walk(v[k], depth + 1)
+            return out
+        if isinstance(v, (list, tuple)):
+            return [walk(x, depth + 1) for x in v]
+        if isinstance(v, str):
+            v, _hit = redact(v)
+            if len(v) > _PREVIEW_STR:
+                hidden[0] = True
+                half = _PREVIEW_STR // 2
+                return "%s…[%d chars hidden]…%s" % (v[:half], len(v) - 2 * half, v[-half:])
+            return v
+        if v is None or isinstance(v, (bool, int, float)):
+            return v
+        return str(v)[:_PREVIEW_STR]
+
+    body = walk(arguments, 0)
+    text = json.dumps(body, sort_keys=True, ensure_ascii=False)
+    if len(text) > _PREVIEW_TOTAL:
+        hidden[0] = True
+        text = json.dumps(text[:_PREVIEW_TOTAL] + "…[preview cut]", ensure_ascii=False)
+        body = json.loads(text)
+    return json.dumps({"tool": tool_name.strip(), "arguments": body, "truncated": hidden[0]},
+                      sort_keys=True, ensure_ascii=False)
+
+
+def confirm_code(args_hash: Optional[str]) -> Optional[str]:
+    """Short code the owner types / the dashboard echoes to approve the
+    exact action they were shown (first 8 hex of the args hash)."""
+    return args_hash[:8] if isinstance(args_hash, str) and len(args_hash) >= 8 else None
+
+
 def _action_pair(tool_name: Optional[str], arguments: Optional[dict]) -> tuple:
     """Validate a (tool_name, arguments) pair into (tool, hash) or
     (None, None). A pair is only an action when the tool name is a
@@ -1317,13 +1641,14 @@ def _log_gate_decision_conn(
     session_id: Optional[str] = None,
     reason: Optional[str] = None,
     mode: str = "warn",
+    args_preview: Optional[str] = None,
 ) -> None:
     conn.execute(
         """INSERT INTO gate_audit (at, decision, tool_name, args_hash, task_id,
-               token_id, approved_by, actor, session_id, reason, mode)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               token_id, approved_by, actor, session_id, reason, mode, args_preview)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (datetime.now(timezone.utc).isoformat(), decision, tool_name, args_hash,
-         task_id, token_id, approved_by, actor, session_id, reason, mode),
+         task_id, token_id, approved_by, actor, session_id, reason, mode, args_preview),
     )
 
 
@@ -1339,18 +1664,205 @@ def log_gate_decision(
     reason: Optional[str] = None,
     mode: str = "warn",
     db_path: Optional[str] = None,
+    args_preview: Optional[str] = None,
 ) -> None:
     """Append one gate_audit row. Never raises: audit logging must never
-    break the call it observes. Argument values are never written here —
-    only the hash."""
+    break the call it observes. Raw argument values are never written —
+    only the hash and, for reviewable rows, a redacted preview
+    (action_preview: secrets masked, long strings cut)."""
     try:
         with _connect(db_path) as conn:
             _log_gate_decision_conn(
                 conn, decision, tool_name, args_hash, task_id, token_id,
-                approved_by, actor, session_id, reason, mode,
+                approved_by, actor, session_id, reason, mode, args_preview,
             )
     except Exception:
         logger.exception("CEO Pack: gate audit write failed")
+
+
+# ---------- Seat isolation (review #29) ----------
+#
+# In "one profile per seat" mode every seat profile shares one registry.
+# A seat profile's model-callable tools, its gate ticket matching and its
+# observation recording only see tasks of the seat(s) bound to that
+# profile. The head seat's profile sees everything. Owner surfaces (the
+# dashboard, owner-typed slash commands) are not scoped. Single-profile
+# mode is unchanged: one agent, nothing to isolate.
+
+ALL_SEATS = None   # caller_seats() result meaning "no restriction"
+
+
+def current_profile() -> str:
+    """This process's Hermes profile name ("default" for the root home)."""
+    home = _hermes_home()
+    try:
+        if home.parent.name == "profiles":
+            return home.name
+        if home.resolve() == _root_home().resolve():
+            return "default"
+    except OSError:
+        pass
+    return home.name or "default"
+
+
+def caller_seats(db_path: Optional[str] = None) -> Optional[frozenset]:
+    """Seats whose tasks and tickets this profile may see and use.
+
+    ``None`` means all (single-profile mode, or the head seat's profile).
+    Otherwise the seats bound to this profile, possibly empty: a profile
+    bound to no seat sees no tasks and matches no tickets (fail closed).
+    An unreadable seat map also fails closed."""
+    if not shared_registry_on():
+        return ALL_SEATS
+    try:
+        try:
+            from . import seat_profiles as sp, orchestration as o
+        except ImportError:
+            import seat_profiles as sp
+            import orchestration as o
+        bindings = sp.load(db_path)
+        head = o.get_head_seat()
+    except Exception:
+        logger.exception("CEO Pack: seat map unreadable; this profile sees no seat's tasks")
+        return frozenset()
+    me = current_profile()
+    seats = frozenset(seat for seat, prof in bindings.items() if prof == me)
+    if head in seats:
+        return ALL_SEATS
+    return seats
+
+
+def seat_visible(task: Optional[dict], seats: Optional[frozenset]) -> bool:
+    """Can a caller scoped to *seats* see *task*?"""
+    if seats is ALL_SEATS:
+        return task is not None
+    return bool(task) and task.get("seat") in seats
+
+
+def _seat_clause(seats: Optional[frozenset], column: str = "t.seat") -> tuple:
+    """SQL fragment + params restricting rows to *seats* (empty = nothing)."""
+    if seats is ALL_SEATS:
+        return "", ()
+    if not seats:
+        return " AND 0", ()
+    ordered = tuple(sorted(seats))
+    return " AND %s IN (%s)" % (column, ",".join("?" * len(ordered))), ordered
+
+
+# ---------- Signed tickets (review #14, partial mitigation) ----------
+#
+# Every ticket row carries an HMAC-SHA256 over its approval fields, keyed
+# by a 32-byte secret in ``ticket.key``. A row written straight into the
+# registry with sqlite3 (the forgery in review #14) has no valid signature
+# and never authorizes. This only helps while the agent cannot read the
+# key: by default the key sits next to the registry (same reach as the
+# DB); set CEO_PACK_TICKET_KEY_FILE to a path the agent's tools cannot
+# read for the mitigation to mean anything. See docs/SECURITY.md.
+
+TICKET_KEY_ENV = "CEO_PACK_TICKET_KEY_FILE"
+TICKET_KEY_NAME = "ticket.key"
+_TICKET_KEY_BYTES = 32
+_SIGNED_FIELDS = ("token_id", "task_id", "tool_name", "args_hash",
+                  "approved_by", "approved_at", "expires_at", "minted_via")
+
+
+def _conn_db_path(conn: sqlite3.Connection) -> Optional[str]:
+    """The file behind an open registry connection (for locating the key).
+    None for a Postgres connection (hosted server: the key comes from env)."""
+    if not isinstance(conn, sqlite3.Connection):
+        return None
+    try:
+        for row in conn.execute("PRAGMA database_list").fetchall():
+            if row[1] == "main" and row[2]:
+                return row[2]
+    except sqlite3.Error:
+        pass
+    return None
+
+
+def ticket_key_path(db_path: Optional[str] = None) -> Path:
+    env = os.environ.get(TICKET_KEY_ENV)
+    if env:
+        return Path(env)
+    return _resolve_db_path(db_path).parent / TICKET_KEY_NAME
+
+
+def _load_ticket_key(db_path: Optional[str] = None, create: bool = False) -> Optional[bytes]:
+    """The signing key, or None when it is missing / unreadable / short.
+    ``create`` makes a new owner-only key when none exists (minting only)."""
+    if _pg_active(db_path):
+        # Hosted server: every instance must share one key, and the local
+        # disk is per-instance and temporary. Derive it from the server's
+        # secret (never stored in the database the tools can reach).
+        secret = (os.environ.get("CEO_PACK_TICKET_SECRET")
+                  or os.environ.get("CEO_PACK_AUTH_SECRET") or "")
+        if len(secret) < 32:
+            return None
+        return hmac.new(secret.encode("utf-8"), b"ceo-pack ticket key v1", hashlib.sha256).digest()
+    path = ticket_key_path(db_path)
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        if not create:
+            return None
+        # Write the whole key to a private temp file, then link it into
+        # place: a concurrent reader sees either no key or the full key,
+        # never an empty file, and a lost race adopts the winner's key.
+        import tempfile
+        tmp = None
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=".ticket-", dir=str(path.parent))
+            try:
+                os.write(fd, os.urandom(_TICKET_KEY_BYTES))
+            finally:
+                os.close(fd)
+            os.chmod(tmp, 0o600)
+            try:
+                os.link(tmp, str(path))
+            except FileExistsError:
+                pass   # lost the race: use theirs
+            except OSError:
+                # No hard links on this filesystem: exclusive create instead.
+                try:
+                    kfd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                except FileExistsError:
+                    kfd = None
+                if kfd is not None:
+                    try:
+                        os.write(kfd, Path(tmp).read_bytes())
+                    finally:
+                        os.close(kfd)
+        except OSError:
+            logger.exception("CEO Pack: cannot create the ticket key")
+            return None
+        finally:
+            if tmp:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+        return _load_ticket_key(db_path, create=False)
+    except OSError:
+        return None
+    return data if len(data) >= _TICKET_KEY_BYTES else None
+
+
+def _ticket_signature(key: bytes, row: dict) -> str:
+    msg = "\x1f".join("" if row.get(f) is None else str(row.get(f)) for f in _SIGNED_FIELDS)
+    return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def ticket_signature_state(row: dict, db_path: Optional[str] = None, key: Optional[bytes] = None) -> str:
+    """``ok`` | ``unsigned`` | ``forged`` | ``no_key``. Only ``ok`` authorizes."""
+    sig = row.get("signature") if isinstance(row, dict) else None
+    if not isinstance(sig, str) or not sig:
+        return "unsigned"
+    if key is None:
+        key = _load_ticket_key(db_path)
+    if key is None:
+        return "no_key"
+    return "ok" if hmac.compare_digest(sig, _ticket_signature(key, row)) else "forged"
 
 
 def _mint_token_conn(
@@ -1380,14 +1892,30 @@ def _mint_token_conn(
         (task_id, tool_name, args_hash, now),
     ).fetchone()
     if row:
-        return row["token_id"]
+        full = conn.execute("SELECT * FROM approval_tokens WHERE token_id = ?",
+                            (row["token_id"],)).fetchone()
+        if full and ticket_signature_state(dict(full), _conn_db_path(conn)) == "ok":
+            return row["token_id"]
+        # An unsigned / forged live row for this exact action: revoke it so
+        # the owner's fresh approval mints a real, signed ticket instead.
+        conn.execute("UPDATE approval_tokens SET status = 'revoked' WHERE token_id = ?",
+                     (row["token_id"],))
+    key = _load_ticket_key(_conn_db_path(conn), create=True)
+    if key is None:
+        logger.error("CEO Pack: no ticket key; refusing to mint an unsigned ticket")
+        return None
     token_id = str(uuid.uuid4())
     expires_at = (datetime.now(timezone.utc) + timedelta(minutes=ttl_minutes)).isoformat()
+    signature = _ticket_signature(key, {
+        "token_id": token_id, "task_id": task_id, "tool_name": tool_name,
+        "args_hash": args_hash, "approved_by": approved_by, "approved_at": now,
+        "expires_at": expires_at, "minted_via": minted_via,
+    })
     conn.execute(
         """INSERT INTO approval_tokens (token_id, task_id, tool_name, args_hash,
-               approved_by, approved_at, expires_at, used_at, status, minted_via)
-           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'live', ?)""",
-        (token_id, task_id, tool_name, args_hash, approved_by, now, expires_at, minted_via),
+               approved_by, approved_at, expires_at, used_at, status, minted_via, signature)
+           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'live', ?, ?)""",
+        (token_id, task_id, tool_name, args_hash, approved_by, now, expires_at, minted_via, signature),
     )
     _log_gate_decision_conn(
         conn, decision="token_minted", tool_name=tool_name, args_hash=args_hash,
@@ -1440,7 +1968,8 @@ def get_live_token(
     if not row:
         return None
     d = dict(row)
-    if token_row_is_live(d, datetime.now(timezone.utc).isoformat()):
+    if token_row_is_live(d, datetime.now(timezone.utc).isoformat()) \
+            and ticket_signature_state(d, db_path) == "ok":
         return d
     return None
 
@@ -1450,6 +1979,7 @@ def find_live_token(
     args_hash: str,
     db_path: Optional[str] = None,
     timeout: float = 1.0,
+    seats: Optional[frozenset] = ALL_SEATS,
 ) -> Optional[dict]:
     """The live token matching one exact (tool, args) call, or None.
 
@@ -1461,17 +1991,26 @@ def find_live_token(
         return None
     if not isinstance(args_hash, str) or not _GATE_HASH_RE.fullmatch(args_hash):
         return None
+    # A ticket only authorizes while its task is still in an executable
+    # state (approved / assigned / running). A task that failed, completed,
+    # was verified or rejected never lends its ticket to a later call.
+    # Review #29: a seat profile only matches its own seat's tickets.
+    seat_sql, seat_params = _seat_clause(seats)
     with _read_connect(db_path, timeout=timeout) as conn:
         rows = conn.execute(
-            """SELECT * FROM approval_tokens
-               WHERE tool_name = ? AND args_hash = ?
-               AND status = 'live' AND used_at IS NULL""",
-            (tool_name, args_hash),
+            """SELECT a.* FROM approval_tokens a
+               JOIN tasks t ON t.id = a.task_id
+               WHERE a.tool_name = ? AND a.args_hash = ?
+               AND a.status = 'live' AND a.used_at IS NULL
+               AND t.status IN (%s)%s""" % (",".join("?" * len(_TICKET_USABLE_STATUSES)), seat_sql),
+            (tool_name, args_hash, *_TICKET_USABLE_STATUSES, *seat_params),
         ).fetchall()
     now = datetime.now(timezone.utc).isoformat()
+    key = _load_ticket_key(db_path) if rows else None
     for row in rows:
         d = dict(row)
-        if token_row_is_live(d, now):
+        # Review #14: only a ticket signed with the owner's key counts.
+        if token_row_is_live(d, now) and ticket_signature_state(d, db_path, key) == "ok":
             return d
     return None
 
@@ -1480,6 +2019,7 @@ def list_tokens_for_tool(
     tool_name: str,
     db_path: Optional[str] = None,
     timeout: float = 1.0,
+    seats: Optional[frozenset] = ALL_SEATS,
 ) -> list[dict]:
     """All token rows for one tool (any status/hash), newest first. Used
     by the gate hook to tell "ticket exists but the call changed" apart
@@ -1488,10 +2028,18 @@ def list_tokens_for_tool(
     if not isinstance(tool_name, str) or not tool_name.strip():
         return []
     with _read_connect(db_path, timeout=timeout) as conn:
-        rows = conn.execute(
-            "SELECT * FROM approval_tokens WHERE tool_name = ? ORDER BY approved_at DESC",
-            (tool_name,),
-        ).fetchall()
+        if seats is ALL_SEATS:
+            rows = conn.execute(
+                "SELECT * FROM approval_tokens WHERE tool_name = ? ORDER BY approved_at DESC",
+                (tool_name,),
+            ).fetchall()
+        else:
+            seat_sql, seat_params = _seat_clause(seats)
+            rows = conn.execute(
+                "SELECT a.* FROM approval_tokens a JOIN tasks t ON t.id = a.task_id "
+                "WHERE a.tool_name = ?%s ORDER BY a.approved_at DESC" % seat_sql,
+                (tool_name, *seat_params),
+            ).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -1515,7 +2063,9 @@ def token_status_for(tool_name: str, arguments: Any, db_path: Optional[str] = No
         if row.get("status") == "revoked":
             continue
         if token_row_is_live(row, now):
-            return "live"
+            if ticket_signature_state(row, db_path) == "ok":
+                return "live"
+            continue   # review #14: an unsigned / forged row is no ticket
         if row.get("used_at"):
             seen_used = True
         else:
@@ -1574,4 +2124,215 @@ def get_gate_decisions(limit: int = 50, db_path: Optional[str] = None) -> list[d
             "SELECT * FROM gate_audit ORDER BY at DESC, id DESC LIMIT ?",
             (max(0, int(limit)),),
         ).fetchall()
+    return [dict(r) for r in rows]
+
+
+# ---------- Observed results and owner verification (review #21) ----------
+
+_OBSERVABLE_STATUSES = ("approved", "assigned", "running", "completed")
+_OBS_STATUSES = frozenset({"success", "error", "blocked", "needs_approval", "unknown"})
+
+
+def record_observation(tool_name: str, args_hash: str, status: str,
+                       session_id: Optional[str] = None, db_path: Optional[str] = None,
+                       seats: Optional[frozenset] = ALL_SEATS) -> Optional[str]:
+    """Store what the host saw when a task's recorded action actually ran.
+    Returns the matched task id, or None when no task records this exact
+    call (nothing is stored then)."""
+    if not tool_name or not args_hash:
+        return None
+    status = status if status in _OBS_STATUSES else "unknown"
+    with _connect(db_path) as conn:
+        # Review #29: a seat profile's calls are evidence only for its own
+        # seat's tasks, never for another seat's.
+        seat_sql, seat_params = _seat_clause(seats, column="seat")
+        row = conn.execute(
+            "SELECT id FROM tasks WHERE action_tool = ? AND action_args_hash = ? "
+            "AND status IN (?,?,?,?)%s ORDER BY updated_at DESC LIMIT 1" % seat_sql,
+            (tool_name, args_hash) + _OBSERVABLE_STATUSES + seat_params).fetchone()
+        if not row:
+            return None
+        conn.execute(
+            "INSERT INTO tool_observations (at, task_id, tool_name, args_hash, session_id, status) "
+            "VALUES (?,?,?,?,?,?)",
+            (datetime.now(timezone.utc).isoformat(), row["id"], tool_name, args_hash,
+             str(session_id)[:200] if session_id else None, status))
+        return row["id"]
+
+
+def get_observations(task_id: str, db_path: Optional[str] = None) -> list[dict]:
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM tool_observations WHERE task_id = ? ORDER BY id DESC", (task_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def verify_task(task_id: str, actor: str, note: Optional[str] = None,
+                db_path: Optional[str] = None) -> dict:
+    """completed -> verified, owner surfaces only (/task-verify, dashboard).
+
+    Evidence rule: a task that records an exact action needs a host
+    observation of that action — success verifies; error/blocked refuses;
+    no observation refuses; an unreadable outcome verifies as
+    observed_unreadable (the owner looked at it). A task with no recorded
+    action can only be owner_attested. Returns {"ok", "reason", "evidence"}.
+    """
+    with _connect(db_path, immediate=True) as conn:
+        task = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not task:
+            return {"ok": False, "reason": "not_found", "evidence": None}
+        if task["status"] != "completed":
+            return {"ok": False, "reason": "not_completed", "evidence": None}
+        evidence = "owner_attested"
+        if task["action_tool"] and task["action_args_hash"]:
+            obs = conn.execute(
+                "SELECT status FROM tool_observations WHERE task_id = ? AND tool_name = ? AND args_hash = ? "
+                "ORDER BY id DESC LIMIT 1",
+                (task_id, task["action_tool"], task["action_args_hash"])).fetchone()
+            if obs is None:
+                return {"ok": False, "reason": "action_not_observed", "evidence": None}
+            if obs["status"] == "success":
+                evidence = "observed_success"
+            elif obs["status"] == "unknown":
+                evidence = "observed_unreadable"
+            else:
+                return {"ok": False, "reason": "observed_" + obs["status"], "evidence": None}
+        now = datetime.now(timezone.utc).isoformat()
+        cur = conn.execute(
+            "UPDATE tasks SET status = 'verified', updated_at = ? WHERE id = ? AND status = 'completed'",
+            (now, task_id))
+        if cur.rowcount != 1:
+            return {"ok": False, "reason": "moved", "evidence": None}
+        text = "evidence: " + evidence + ((" — " + note.strip()[:500]) if note and note.strip() else "")
+        conn.execute(
+            "INSERT INTO task_history (task_id, from_status, to_status, actor, note, at) VALUES (?,?,?,?,?,?)",
+            (task_id, "completed", "verified", str(actor)[:80], _redact(text), now))
+        return {"ok": True, "reason": "verified", "evidence": evidence}
+
+
+# ---------- Ticket use: session binding and single use (review #19) ----------
+
+_NO_SESSION = ""
+
+
+def note_token_match(token_id: str, session_id: Optional[str], db_path: Optional[str] = None) -> str:
+    """Record that a live ticket matched a call, atomically. Returns:
+
+    - ``first``: first matched use; the ticket is now bound to this session;
+    - ``repeat``: matched again in the same session — single use means
+      Stage 2 would have spent it on the first match;
+    - ``other_session``: matched from a different session than the one it
+      is bound to;
+    - ``gone``: the ticket is no longer live.
+
+    Stage 1 never blocks; the gate reports the last three as would_block.
+    A host that passes no session id is one "no session" session."""
+    sess = str(session_id)[:200] if session_id else _NO_SESSION
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect(db_path, immediate=True) as conn:
+        row = conn.execute(
+            "SELECT status, used_at, bound_session, first_matched_at FROM approval_tokens WHERE token_id = ?",
+            (token_id,)).fetchone()
+        if not row or row["status"] != "live" or row["used_at"]:
+            return "gone"
+        if row["first_matched_at"] is None:
+            cur = conn.execute(
+                "UPDATE approval_tokens SET bound_session = ?, first_matched_at = ? "
+                "WHERE token_id = ? AND first_matched_at IS NULL", (sess, now, token_id))
+            return "first" if cur.rowcount == 1 else "repeat"
+        return "repeat" if (row["bound_session"] or _NO_SESSION) == sess else "other_session"
+
+
+def consume_token(token_id: str, session_id: Optional[str] = None, db_path: Optional[str] = None,
+                  seats: Optional[frozenset] = ALL_SEATS) -> bool:
+    """Stage 2 single-use step: spend a live, unexpired ticket exactly once.
+
+    One compare-and-set UPDATE in an IMMEDIATE transaction; True only for
+    the caller whose UPDATE changed the row. A ticket bound to a session
+    can only be spent from that session. Not called in Stage 1 (warn mode)."""
+    sess = str(session_id)[:200] if session_id else _NO_SESSION
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect(db_path, immediate=True) as conn:
+        row = conn.execute("SELECT * FROM approval_tokens WHERE token_id = ?", (token_id,)).fetchone()
+        if not row or ticket_signature_state(dict(row), db_path) != "ok":
+            return False   # review #14: a forged or unsigned ticket is never spent
+        if seats is not ALL_SEATS:
+            owner = conn.execute("SELECT seat FROM tasks WHERE id = ?", (row["task_id"],)).fetchone()
+            if not owner or owner["seat"] not in seats:
+                return False   # review #29: another seat's ticket
+        cur = conn.execute(
+            """UPDATE approval_tokens SET used_at = ?, status = 'used',
+                   bound_session = COALESCE(bound_session, ?), first_matched_at = COALESCE(first_matched_at, ?)
+               WHERE token_id = ? AND status = 'live' AND used_at IS NULL AND expires_at > ?
+                 AND (bound_session IS NULL OR bound_session = ?)
+                 AND task_id IN (SELECT id FROM tasks WHERE status IN (%s))"""
+            % ",".join("?" * len(_TICKET_USABLE_STATUSES)),
+            (now, sess, now, token_id, now, sess, *_TICKET_USABLE_STATUSES))
+        return cur.rowcount == 1
+
+
+# ---------- Hermes Kanban links (v0.7 phase 1) ----------
+
+KANBAN_STATUSES = ("created", "running", "blocked", "done")
+
+
+def link_kanban(kanban_task_id: str, *, board: Optional[str] = None, ceo_task_id: Optional[str] = None,
+                run_id: Optional[str] = None, kind: str = "task", assignee: Optional[str] = None,
+                db_path: Optional[str] = None) -> bool:
+    """Record a card the host created for a CEO Pack task (or a run's
+    brief card). Idempotent per kanban_task_id; an existing link keeps
+    its status. Returns True when a new link was written."""
+    if not kanban_task_id or kind not in ("task", "brief"):
+        return False
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect(db_path, immediate=True) as conn:
+        if conn.execute("SELECT 1 FROM kanban_links WHERE kanban_task_id = ?", (kanban_task_id,)).fetchone():
+            return False
+        conn.execute(
+            "INSERT INTO kanban_links (kanban_task_id, board, ceo_task_id, run_id, kind, assignee, status, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'created', ?, ?)",
+            (str(kanban_task_id), board, ceo_task_id, run_id, kind, assignee, now, now))
+        cur = conn.execute("SELECT status FROM tasks WHERE id = ?", (ceo_task_id,)).fetchone() if ceo_task_id else None
+        if cur:
+            _log_history(conn, ceo_task_id, cur[0], cur[0], "hermes-kanban",
+                         "On Hermes Kanban as card %s%s" % (kanban_task_id, " (board %s)" % board if board else ""))
+    return True
+
+
+def get_kanban_link(kanban_task_id: str, db_path: Optional[str] = None) -> Optional[dict]:
+    with _connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM kanban_links WHERE kanban_task_id = ?", (str(kanban_task_id),)).fetchone()
+    return dict(row) if row else None
+
+
+def set_kanban_status(kanban_task_id: str, status: str, db_path: Optional[str] = None) -> bool:
+    if status not in KANBAN_STATUSES:
+        raise ValueError("Invalid kanban status: %s" % status)
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect(db_path, immediate=True) as conn:
+        cur = conn.execute("UPDATE kanban_links SET status = ?, updated_at = ? WHERE kanban_task_id = ?",
+                           (status, now, str(kanban_task_id)))
+        return cur.rowcount > 0
+
+
+def kanban_links_for_tasks(task_ids, db_path: Optional[str] = None) -> dict:
+    """{ceo_task_id: link} for the given tasks (latest card wins)."""
+    ids = [t for t in (task_ids or []) if t]
+    if not ids:
+        return {}
+    out = {}
+    with _connect(db_path) as conn:
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            rows = conn.execute(
+                "SELECT * FROM kanban_links WHERE ceo_task_id IN (%s) ORDER BY created_at" % ",".join("?" * len(chunk)),
+                chunk).fetchall()
+            for r in rows:
+                out[r["ceo_task_id"]] = dict(r)
+    return out
+
+
+def kanban_links_for_run(run_id: str, db_path: Optional[str] = None) -> list:
+    with _connect(db_path) as conn:
+        rows = conn.execute("SELECT * FROM kanban_links WHERE run_id = ? ORDER BY created_at", (run_id,)).fetchall()
     return [dict(r) for r in rows]

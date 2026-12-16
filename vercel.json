@@ -1,3 +1,9 @@
 {
+  "fluid": true,
+  "functions": {
+    "api/index.py": {
+      "excludeFiles": "{tests/**,assets/**,desktop/**,dashboard/**,demo/**,docs/**,engines/**,tools/**,claude/**,skills/**,agents/**,openai/skills/**,openai/assets/**,**/__pycache__/**}"
+    }
+  },
   "rewrites": [{ "source": "/(.*)", "destination": "/api/index?__p=/$1" }]
 }

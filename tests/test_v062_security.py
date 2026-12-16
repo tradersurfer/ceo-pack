@@ -1044,7 +1044,7 @@ class TestSignedTickets(_RegistryCase):
         c.commit(); c.close()
         tasks_mod.init_db()
         c = sqlite3.connect(self.db)
-        self.assertEqual(c.execute("SELECT version FROM schema_version").fetchone()[0], 5)
+        self.assertEqual(c.execute("SELECT version FROM schema_version").fetchone()[0], 6)
         c.close()
         self.assertEqual(self._decide()["reason"], "token_unsigned")
         # A fresh approval of the same action mints a signed ticket.

@@ -183,6 +183,26 @@ def _public_task(task: dict) -> dict:
     return out
 
 
+def _kanban_public(link: Optional[dict]) -> Optional[dict]:
+    if not link:
+        return None
+    return {"card": link.get("kanban_task_id"), "board": link.get("board"),
+            "assignee": link.get("assignee"), "status": link.get("status"),
+            "updated_at": link.get("updated_at")}
+
+
+def _with_kanban(rows: list) -> list:
+    """Public tasks, each with ``kanban`` (the Hermes Kanban card it runs as, or None)."""
+    out = [_public_task(t) for t in rows]
+    try:
+        links = _tasks.kanban_links_for_tasks([t.get("task_id") for t in out])
+    except Exception:
+        links = {}
+    for t in out:
+        t["kanban"] = _kanban_public(links.get(t.get("task_id")))
+    return out
+
+
 def _public_history(event: dict) -> dict:
     return {
         "id": event.get("id"),
@@ -329,7 +349,7 @@ def list_tasks(status: Optional[str] = None, seat: Optional[str] = None,
         raise HTTPException(status_code=503, detail="task registry unavailable")
     return {
         "generated_at": _now_iso(),
-        "tasks": [_public_task(t) for t in rows],
+        "tasks": _with_kanban(rows),
         "count": len(rows),
         "filters": {"status": status, "seat": seat, "run_id": run_id, "limit": limit},
     }
@@ -350,7 +370,7 @@ def task_detail(task_id: str):
         raise
     except sqlite3.Error:
         raise HTTPException(status_code=503, detail="task registry unavailable")
-    out = _public_task(task)
+    out = _with_kanban([task])[0]
     out["history"] = [_public_history(h) for h in history]
     out["dependencies"] = deps
     out["dependents"] = dependents
@@ -416,8 +436,16 @@ def run_detail(run_id: str):
         "completed_at": run.get("completed_at"),
         "task_count": len(run_tasks),
         "status_counts": counts,
-        "tasks": [_public_task(t) for t in run_tasks],
+        "tasks": _with_kanban(run_tasks),
+        "kanban_brief": next((_kanban_public(link) for link in _safe_run_links(run["run_id"]) if link.get("kind") == "brief"), None),
     }
+
+
+def _safe_run_links(run_id: str) -> list:
+    try:
+        return _tasks.kanban_links_for_run(run_id)
+    except Exception:
+        return []
 
 
 @router.get("/activity")
@@ -797,9 +825,14 @@ def seat_install_status_route():
     if _seats is None:
         raise HTTPException(status_code=503, detail="setup unavailable")
     profiles = _seats.seat_install_profiles()
+    versions = _seats.installed_versions(profiles)
+    current = _seats.own_version()
+    outdated = _seats.outdated_profiles(versions, current)
     return {"status": "success", "profiles": profiles,
             "installed": _seats.check_installed(profiles),
-            "commands": _seats.install_commands(profiles)}
+            "commands": _seats.install_commands(profiles),
+            "versions": versions, "current_version": current, "outdated": outdated,
+            "update_commands": _seats.install_commands(outdated, force=True) if outdated else None}
 
 
 @router.get("/seats/profiles")

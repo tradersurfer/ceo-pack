@@ -1451,3 +1451,10 @@
 .ceo-action-preview p { margin: 4px 0; }
 .ceo-preview-args { margin: 6px 0; padding: 8px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; background: color-mix(in srgb, var(--ceo-fg) 6%, transparent); border-radius: 4px; }
 .ceo-warn { color: var(--color-destructive, #e5484d); font-weight: 600; font-size: 13px; }
+
+/* v0.7: Hermes Kanban chip on task cards. */
+.ceo-kanban-chip { margin-left: 6px; border: 1px solid var(--ceo-teal); color: var(--ceo-fg); background: transparent; }
+.ceo-kanban-running { border-color: var(--ceo-teal); }
+.ceo-kanban-blocked { border-color: #e0a100; }
+.ceo-kanban-done { opacity: .8; }
+.ceo-dot-update { background: #e0a100; box-shadow: 0 0 6px rgba(224,161,0,.7); border-color: #e0a100; }

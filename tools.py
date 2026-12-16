@@ -1089,3 +1089,26 @@ def ceo_run_status(args, **kwargs):
             for t in run_tasks
         ]
     }, ignored=_ignored("ceo_run_status", args))
+
+
+def ceo_board_plan(args, **kwargs):
+    """v0.7 phase 1: card specs for putting a run on Hermes Kanban."""
+    args, bad = _prep(args)
+    if bad:
+        return bad
+    try:
+        from . import tasks, kanban_bridge
+    except ImportError:
+        import tasks
+        import kanban_bridge
+    run_id, e = _text(args, "run_id")
+    if e:
+        return _err("Need run_id")
+    board = args.get("board")
+    if board is not None and (not isinstance(board, str) or not board.strip()):
+        return _err("board must be a board name")
+    plan = kanban_bridge.board_plan(run_id, board=(board or "").strip() or None, scope=_seat_scope(tasks))
+    if plan.get("status") == "error":
+        return _err(plan.get("error") or "Could not plan the board")
+    plan.pop("status", None)
+    return _ok(plan, ignored=_ignored("ceo_board_plan", args))

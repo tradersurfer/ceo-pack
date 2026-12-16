@@ -24,7 +24,7 @@ DB_NAME = "ceo_pack_tasks.db"
 # Registry schema version. v2 adds the Type 1 gate tables (approval_tokens,
 # gate_audit, tool_intents) and the action_tool / action_args_hash columns
 # on tasks. Migrations are additive only; see _migrate().
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA = """
 PRAGMA journal_mode = WAL;
@@ -167,6 +167,24 @@ CREATE TABLE IF NOT EXISTS tool_intents (
 );
 
 CREATE INDEX IF NOT EXISTS idx_intents_tool_hash ON tool_intents(tool_name, args_hash);
+
+-- v6 (v0.7 phase 1): cards CEO Pack handed to Hermes Kanban. Written only
+-- from what the host reports: a kanban_create call it observed (post_tool_call)
+-- and Hermes' kanban lifecycle hooks. Ids and status words only.
+CREATE TABLE IF NOT EXISTS kanban_links (
+    kanban_task_id TEXT PRIMARY KEY,     -- Hermes Kanban task id
+    board TEXT,                          -- Hermes board slug (default board when NULL)
+    ceo_task_id TEXT,                    -- CEO Pack task (NULL for the run's brief card)
+    run_id TEXT,                         -- CEO Pack run
+    kind TEXT NOT NULL,                  -- task | brief
+    assignee TEXT,                       -- Hermes profile the card is assigned to
+    status TEXT NOT NULL,                -- created | running | blocked | done
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_kanban_ceo_task ON kanban_links(ceo_task_id);
+CREATE INDEX IF NOT EXISTS idx_kanban_run ON kanban_links(run_id);
 """
 
 def _hermes_home() -> Path:
@@ -449,6 +467,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE approval_tokens ADD COLUMN signature TEXT")
         conn.execute("DELETE FROM schema_version")
         conn.execute("INSERT INTO schema_version (version) VALUES (5)")
+        version = 5
+    if version < 6:
+        # v6 (v0.7 phase 1): kanban_links is created by SCHEMA above
+        # (CREATE TABLE IF NOT EXISTS); nothing existing changes.
+        conn.execute("DELETE FROM schema_version")
+        conn.execute("INSERT INTO schema_version (version) VALUES (6)")
 
 
 def _ensure_unique_keys(conn: sqlite3.Connection) -> None:
@@ -2168,3 +2192,70 @@ def consume_token(token_id: str, session_id: Optional[str] = None, db_path: Opti
             % ",".join("?" * len(_TICKET_USABLE_STATUSES)),
             (now, sess, now, token_id, now, sess, *_TICKET_USABLE_STATUSES))
         return cur.rowcount == 1
+
+
+# ---------- Hermes Kanban links (v0.7 phase 1) ----------
+
+KANBAN_STATUSES = ("created", "running", "blocked", "done")
+
+
+def link_kanban(kanban_task_id: str, *, board: Optional[str] = None, ceo_task_id: Optional[str] = None,
+                run_id: Optional[str] = None, kind: str = "task", assignee: Optional[str] = None,
+                db_path: Optional[str] = None) -> bool:
+    """Record a card the host created for a CEO Pack task (or a run's
+    brief card). Idempotent per kanban_task_id; an existing link keeps
+    its status. Returns True when a new link was written."""
+    if not kanban_task_id or kind not in ("task", "brief"):
+        return False
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect(db_path, immediate=True) as conn:
+        if conn.execute("SELECT 1 FROM kanban_links WHERE kanban_task_id = ?", (kanban_task_id,)).fetchone():
+            return False
+        conn.execute(
+            "INSERT INTO kanban_links (kanban_task_id, board, ceo_task_id, run_id, kind, assignee, status, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'created', ?, ?)",
+            (str(kanban_task_id), board, ceo_task_id, run_id, kind, assignee, now, now))
+        cur = conn.execute("SELECT status FROM tasks WHERE id = ?", (ceo_task_id,)).fetchone() if ceo_task_id else None
+        if cur:
+            _log_history(conn, ceo_task_id, cur[0], cur[0], "hermes-kanban",
+                         "On Hermes Kanban as card %s%s" % (kanban_task_id, " (board %s)" % board if board else ""))
+    return True
+
+
+def get_kanban_link(kanban_task_id: str, db_path: Optional[str] = None) -> Optional[dict]:
+    with _connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM kanban_links WHERE kanban_task_id = ?", (str(kanban_task_id),)).fetchone()
+    return dict(row) if row else None
+
+
+def set_kanban_status(kanban_task_id: str, status: str, db_path: Optional[str] = None) -> bool:
+    if status not in KANBAN_STATUSES:
+        raise ValueError("Invalid kanban status: %s" % status)
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect(db_path, immediate=True) as conn:
+        cur = conn.execute("UPDATE kanban_links SET status = ?, updated_at = ? WHERE kanban_task_id = ?",
+                           (status, now, str(kanban_task_id)))
+        return cur.rowcount > 0
+
+
+def kanban_links_for_tasks(task_ids, db_path: Optional[str] = None) -> dict:
+    """{ceo_task_id: link} for the given tasks (latest card wins)."""
+    ids = [t for t in (task_ids or []) if t]
+    if not ids:
+        return {}
+    out = {}
+    with _connect(db_path) as conn:
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            rows = conn.execute(
+                "SELECT * FROM kanban_links WHERE ceo_task_id IN (%s) ORDER BY created_at" % ",".join("?" * len(chunk)),
+                chunk).fetchall()
+            for r in rows:
+                out[r["ceo_task_id"]] = dict(r)
+    return out
+
+
+def kanban_links_for_run(run_id: str, db_path: Optional[str] = None) -> list:
+    with _connect(db_path) as conn:
+        rows = conn.execute("SELECT * FROM kanban_links WHERE run_id = ? ORDER BY created_at", (run_id,)).fetchall()
+    return [dict(r) for r in rows]

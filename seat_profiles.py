@@ -466,7 +466,8 @@ def seat_install_profiles(db_path: Optional[str] = None) -> list:
     return sorted({p for p in load(db_path).values() if p and p != MAIN_AGENT_PROFILE})
 
 
-def install_commands(profiles: list, source: Optional[str] = None, revision: Optional[str] = None) -> dict:
+def install_commands(profiles: list, source: Optional[str] = None, revision: Optional[str] = None,
+                     force: bool = False) -> dict:
     """Hermes' own commands to put CEO Pack in each seat profile, for
     PowerShell and for bash/zsh: install (pinned) + enable.
 
@@ -481,7 +482,7 @@ def install_commands(profiles: list, source: Optional[str] = None, revision: Opt
     if rev and not _SAFE_REV_RE.fullmatch(rev):
         rev = None
     profiles = [p for p in profiles if isinstance(p, str) and _NAME_RE.match(p)]
-    pin = (" --ref %s" % rev) if rev else ""
+    pin = (" --force" if force else "") + ((" --ref %s" % rev) if rev else "")
     key = "plugins.entries.%s.allow_gateway_injection" % PLUGIN_NAME
     if not profiles:
         return {"powershell": "", "bash": "", "powershell_replies": "", "bash_replies": "",
@@ -537,3 +538,60 @@ def check_installed(profiles: list) -> dict:
                 continue
         out[p] = found
     return out
+
+
+_VERSION_RE = re.compile(r"^version:\s*['\"]?([0-9][0-9A-Za-z.\-+]*)['\"]?\s*$", re.M)
+
+
+def _manifest_version(text: str) -> Optional[str]:
+    m = _VERSION_RE.search(text or "")
+    return m.group(1) if m else None
+
+
+def own_version() -> Optional[str]:
+    """The version this copy of CEO Pack runs (its own plugin.yaml)."""
+    try:
+        return _manifest_version((Path(__file__).resolve().parent / "plugin.yaml").read_text(encoding="utf-8"))
+    except OSError:
+        return None
+
+
+def installed_versions(profiles: list) -> dict:
+    """{profile: version string | None}: the CEO Pack version in each
+    profile's plugins (None when not installed or unreadable). Read-only."""
+    out = {}
+    for p in profiles:
+        home = _profile_dir(p)
+        ver = None
+        root = home / "plugins" if home is not None else None
+        try:
+            children = list(root.iterdir()) if root is not None and root.is_dir() else []
+        except OSError:
+            children = []
+        for child in children:
+            manifest = child / "plugin.yaml"
+            try:
+                if child.is_dir() and manifest.is_file():
+                    text = manifest.read_text(encoding="utf-8")
+                    if re.search(r"^name:\s*ceo-pack\s*$", text, re.M):
+                        ver = _manifest_version(text)
+                        break
+            except OSError:
+                continue
+        out[p] = ver
+    return out
+
+
+def _vkey(version: Optional[str]) -> tuple:
+    parts = []
+    for piece in re.split(r"[.\-+]", version or ""):
+        parts.append((0, int(piece)) if piece.isdigit() else (1, piece))
+    return tuple(parts)
+
+
+def outdated_profiles(versions: dict, current: Optional[str]) -> list:
+    """Profiles running an older CEO Pack than this copy. Unknown versions
+    are left out: the owner can't act on a guess."""
+    if not current:
+        return []
+    return [p for p, v in (versions or {}).items() if v and _vkey(v) < _vkey(current)]

@@ -1,0 +1,23 @@
+# Keeps the hosted CEO Pack server (ceo-pack-mcp.vercel.app) warm so a
+# ChatGPT call rarely lands on a cold start. Hits the static support page:
+# no database query, no sign-in, no user data. GitHub runs scheduled jobs
+# on a best-effort basis (often a few minutes late), so this lowers cold
+# starts rather than removing them. Disable from the Actions tab any time.
+name: Keep hosted server warm
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping the server
+        run: |
+          curl -sS -o /dev/null -w "status %{http_code} in %{time_total}s\n" \
+            --max-time 30 https://ceo-pack-mcp.vercel.app/support || true

@@ -105,7 +105,10 @@ class TestHappyPaths(HandlerBase):
         self.assertEqual(by_seat["tasks"][0]["seat"], "CFO")
         by_run_status = call(tools.ceo_task_list, run_id=run_id, status="proposed")
         self.assertEqual(by_run_status["count"], 2)
-        self.assertEqual(call(tools.ceo_task_list)["status"], "error")
+        # v1.2.0: every filter is optional; no filter lists the whole board.
+        everything = call(tools.ceo_task_list)
+        self.assertEqual(everything["status"], "success")
+        self.assertEqual(everything["count"], 2)
 
     def test_past_due_date_still_creates(self):
         tid = self.make_task(due_date="2020-01-15")

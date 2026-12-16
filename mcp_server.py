@@ -1,6 +1,7 @@
 """CEO Pack as a remote MCP server (streamable HTTP, stateless, OAuth 2.1).
 
-Wraps the 21 ceo_* / q4 tool handlers in tools.py. The handlers are plain
+Wraps the 24 ceo_* / q4 tool handlers in tools.py (21 shared with the Hermes
+plugin, plus the v1.2.0 task lifecycle tools start, verify and delete). The handlers are plain
 functions (args dict -> JSON string), so this module adds transport, the
 OAuth 2.1 authorization server ChatGPT links through, the owner-approval
 page, and the public listing pages.

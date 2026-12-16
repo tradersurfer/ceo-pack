@@ -205,8 +205,10 @@ CEO_CLOSEOUT_CHECKLIST = {
 CEO_DAILY_CHECK = {
     "name": "ceo_daily_check",
     "description": (
-        "Daily check or end-of-day check: what shipped, what earned, what is "
-        "stuck, what needs a decision. A report, not an action."
+        "Daily check or end-of-day check. Reads this account's task board and "
+        "returns what shipped today, what is stuck, what awaits owner approval "
+        "and what is due soon, plus the checklist (what earned, decisions, "
+        "tomorrow's top 3). A report, not an action."
     ),
     "parameters": {
         "type": "object",
@@ -314,7 +316,8 @@ CEO_TASK_STATUS = {
 CEO_TASK_LIST = {
     "name": "ceo_task_list",
     "description": (
-        "List tasks by seat, status, run, or filter. Returns array of task summaries."
+        "List tasks on the board, newest first. Every filter is optional: with "
+        "none, returns the whole board up to limit. Returns task summaries."
     ),
     "parameters": {
         "type": "object",
@@ -350,10 +353,9 @@ CEO_TASK_COMPLETE = {
     "description": (
         "Mark a running task completed. Only a task in 'running' can be "
         "completed — proposed/approved/assigned has not started, "
-        "blocked/failed goes back through running, and terminal states "
-        "(completed/verified/rejected) never move again. Completed is NOT "
-        "verified: verification is a separate step (completed -> verified) "
-        "and has no tool yet."
+        "blocked/failed goes back through running (ceo_task_start), and "
+        "terminal states (completed/verified/rejected) never move again. "
+        "Completed is NOT verified: verify with ceo_task_verify."
     ),
     "parameters": {
         "type": "object",
@@ -362,6 +364,61 @@ CEO_TASK_COMPLETE = {
             "completed_by": {"type": "string", "description": "Who marked it complete (owner by default)."},
         },
         "required": ["task_id"],
+    },
+}
+
+# --- v1.2.0: task lifecycle tools (hosted server) ---
+
+CEO_TASK_START = {
+    "name": "ceo_task_start",
+    "description": (
+        "Start work on a task: assigned (or blocked/failed) -> running. "
+        "Lifecycle: ceo_task_create -> ceo_task_assign -> ceo_task_start -> "
+        "ceo_task_complete -> ceo_task_verify. A Type 1 task cannot start "
+        "until the owner has approved it; the model cannot approve."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "task_id": {"type": "string", "description": "Task UUID."},
+            "started_by": {"type": "string", "description": "Who started it (owner by default)."},
+        },
+        "required": ["task_id"],
+    },
+}
+
+CEO_TASK_VERIFY = {
+    "name": "ceo_task_verify",
+    "description": (
+        "Verify a completed task: completed -> verified. Give the evidence: "
+        "what was checked, against which acceptance criteria. Verifying "
+        "records the check; it approves no external action."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "task_id": {"type": "string", "description": "Task UUID."},
+            "evidence": {"type": "string", "description": "What was checked and how it met the acceptance criteria."},
+            "verified_by": {"type": "string", "description": "Who verified it (owner by default)."},
+        },
+        "required": ["task_id", "evidence"],
+    },
+}
+
+CEO_TASK_DELETE = {
+    "name": "ceo_task_delete",
+    "description": (
+        "Delete a task from the owner's own board, with its history. Cannot "
+        "be undone: ask the owner first, then pass confirm: true. Refuses a "
+        "running task or one with subtasks. Revokes any live approval ticket."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "task_id": {"type": "string", "description": "Task UUID."},
+            "confirm": {"type": "boolean", "description": "Must be true: the owner asked for this task to be deleted."},
+        },
+        "required": ["task_id", "confirm"],
     },
 }
 

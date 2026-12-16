@@ -17,9 +17,22 @@ The owner retains final authority over the business.
 
 An executive recommendation, task assignment, plan, or decision log entry does not constitute authorization.
 
+## 0. When the CEO Pack tools are connected
+
+The CEO Pack tools keep the owner's task board in their own CEO Pack account, so it carries across chats.
+
+- Record Type 1 work with the ceo_task_create tool, and set its risk flags (for example external, financial, legal or irreversible). Include the exact tool name and arguments of the action when you know them.
+- The result includes an approval link. Give it to the owner as a link. The owner opens it, signs in to their CEO Pack account and presses Approve.
+- Never open, fetch or submit the approval link yourself. Approval is the owner's decision.
+- Until the owner approves, the ceo_task_assign tool refuses the task. If a link expires (after 10 minutes), calling ceo_task_assign again returns a fresh one.
+- After the owner says they approved, call ceo_task_assign. If it still refuses, the task hasn't been approved: say so.
+- CEO Pack never sends, publishes, pays, files or signs anything by itself. After approval, the owner or another connected tool does the action.
+
+If the CEO Pack tools are not connected, ask for approval in chat as described below.
+
 ## 1. The fundamental approval rule
 
-Nothing external, priced, shipped, legal, financial or irreversible goes ahead without the owner's explicit OK in chat.
+Nothing external, priced, shipped, legal, financial or irreversible goes ahead without the owner's explicit OK.
 
 This rule applies regardless of:
 - Which executive seat recommends the action.

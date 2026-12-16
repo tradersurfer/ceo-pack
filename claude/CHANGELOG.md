@@ -1,5 +1,12 @@
 # Changelog: CEO Pack for Claude
 
+## 1.0.4
+
+- Connects the hosted CEO Pack tools, so the task board is saved in your own CEO Pack account. Claude asks you to sign in to your CEO Pack account before the tools can be used.
+- Adds the eight executive seats as subagents, each carrying its seat sheet.
+- Approvals, Get started, Decision log and Verify use the CEO Pack approval page when the tools are connected, and ask in chat otherwise.
+- Privacy policy rewritten for the data the hosted server stores.
+
 ## 1.0.3
 
 - Four skills now describe the seat sheets in plain words instead of naming their folder. No change to what the skills do. These four lines now differ from the ChatGPT copy.

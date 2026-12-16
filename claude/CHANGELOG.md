@@ -1,5 +1,9 @@
 # Changelog: CEO Pack for Claude
 
+## 1.0.3
+
+- Four skills now describe the seat sheets in plain words instead of naming their folder. No change to what the skills do. These four lines now differ from the ChatGPT copy.
+
 ## 1.0.2
 
 - Documentation cleanup for directory review. No skill changes.
@@ -11,7 +15,7 @@
 ## 1.0.0
 
 - First release as a Claude plugin, skills only.
-- The skills are copied from the ChatGPT build (1.0.0), which was ported from CEO Pack v0.6.0 (a06dec6):
+- The skills are copied from the ChatGPT build (1.0.0), which was ported from CEO Pack v0.6.0:
   - get-started
   - ceo-orchestrate
   - ceo-brief

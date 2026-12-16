@@ -51,8 +51,8 @@ Limit the main daily priorities to what can reasonably receive
 attention. Keep lower-priority work visible without pretending
 everything is equally urgent.
 
-Use the seat sheets in the `ceo-route-assign` skill's `seats/`
-folder when detailed seat responsibilities are needed.
+Use the seat sheets bundled with the ceo-route-assign skill
+when detailed seat responsibilities are needed.
 
 ## 3. Review Execution
 

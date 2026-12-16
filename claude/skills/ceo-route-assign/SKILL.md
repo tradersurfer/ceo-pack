@@ -15,7 +15,7 @@ The owner remains the final authority. Assigning responsibility does not grant p
 
 ## 1. The eight executive seats
 
-The authoritative role sheets are located in this skill's `seats/` folder.
+The authoritative role sheets are bundled with this skill, one sheet per seat.
 
 Read the relevant seat sheets when determining executive responsibility.
 

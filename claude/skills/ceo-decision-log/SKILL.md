@@ -93,8 +93,8 @@ Record for each action:
 - Approval requirements.
 - Current status.
 
-Use the seat sheets in the `ceo-route-assign` skill's `seats/`
-folder when detailed seat responsibilities are needed.
+Use the seat sheets bundled with the ceo-route-assign skill
+when detailed seat responsibilities are needed.
 
 Do not assign work to a seat without making its responsibility clear.
 

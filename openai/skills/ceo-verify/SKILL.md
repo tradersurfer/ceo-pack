@@ -9,13 +9,21 @@ description: Check completed business work against requirements, acceptance crit
 
 Determine whether completed work actually meets its intended requirements.
 
-Use this skill before closing important tasks, reporting project completion, accepting deliverables, or confirming that an approved action was carried out.
+Use this skill before closing important tasks, reporting work as complete, accepting deliverables, or confirming that an approved action was carried out.
 
 The central rule is simple:
 
 **Completed means produced. Verified means checked.**
 
 Never treat those states as interchangeable.
+
+## 0. When the CEO Pack tools are connected
+
+- Check a tool result with `ceo_verify` (`tool_name` and `result`).
+- When a board task's work checks out, call `ceo_task_verify` with the `evidence`: what was checked, against which acceptance criteria. Only a completed task can be verified.
+- Read the task's record and history first with `ceo_task_status`.
+
+If the CEO Pack tools are not connected, follow the steps below in chat.
 
 ## 1. Identify What Must Be Verified
 
@@ -76,7 +84,7 @@ Examples include:
 - Pricing or commercial commitments.
 - Irreversible business changes.
 
-A general instruction to work on a project is not automatically approval for every external action within it.
+A general instruction to work on a plan is not automatically approval for every external action within it.
 
 If approval evidence is missing, flag the issue. Do not retroactively describe the action as authorized.
 

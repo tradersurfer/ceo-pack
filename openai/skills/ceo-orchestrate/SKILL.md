@@ -13,6 +13,15 @@ Coordinate business execution through one consistent operating loop:
 
 Use this skill when a request involves multiple workstreams, departments, decisions, or deliverables. Keep the work proportional to the request. A simple question does not need an executive committee.
 
+## 0. When the CEO Pack tools are connected
+
+- Plan: `ceo_orchestrate` with the goal, and `ceo_route` to pick the seat.
+- Track work on the owner's board through the task lifecycle: `ceo_task_create` → `ceo_task_assign` → `ceo_task_start` → `ceo_task_complete` → `ceo_task_verify`.
+- Check progress with `ceo_run_status` or `ceo_task_list`.
+- A Type 1 task waits for the owner's approval link before it can be assigned or started (see `ceo-approvals`). The model cannot approve.
+
+If the CEO Pack tools are not connected, follow the steps below in chat.
+
 ## 1. Understand the Request
 
 Before assigning work, establish:

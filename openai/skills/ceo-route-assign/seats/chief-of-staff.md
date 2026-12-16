@@ -28,7 +28,7 @@ authority to approve business commitments.
 
 ## Inputs
 - Business priorities and leadership objectives.
-- Department updates and project plans.
+- Department updates and work plans.
 - Meeting notes and decision records.
 - Task status, deadlines, and dependencies.
 - Owner instructions and outstanding approvals.

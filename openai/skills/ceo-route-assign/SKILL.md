@@ -1,6 +1,6 @@
 ---
 name: ceo-route-assign
-description: Routes business work to the appropriate executive seat, defines responsibility, identifies supporting seats, and establishes deliverables and deadlines.
+description: Use when deciding which executive seat should own a piece of business work, or when assigning it. Routes the work to the right seat, names one accountable owner and any supporting seats, and sets deliverables and deadlines.
 ---
 
 # CEO Route and Assign
@@ -12,6 +12,14 @@ Determine which executive seat should own a business task, which seats should su
 This skill establishes the organizational structure of CEO Pack.
 
 The owner remains the final authority. Assigning responsibility does not grant permission to perform a Type 1 action.
+
+## 0. When the CEO Pack tools are connected
+
+- Call `ceo_route` with the task to get the recommended seat, and `ceo_roster` to see the seats.
+- Use `ceo_assign` for a quick owner-and-due-date assignment, or put it on the board with `ceo_task_create` then `ceo_task_assign`.
+- Assigning does not approve. A Type 1 task waits for the owner's approval (see `ceo-approvals`).
+
+If the CEO Pack tools are not connected, follow the steps below in chat.
 
 ## 1. The eight executive seats
 

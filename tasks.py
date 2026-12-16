@@ -746,6 +746,53 @@ def complete_task(task_id: str, actor: str = "system", note: str = "", db_path: 
     return update_task_status(task_id, "completed", actor=actor, note=note, db_path=db_path)
 
 
+def start_task(task_id: str, actor: str = "system", note: str = "", db_path: Optional[str] = None) -> bool:
+    """assigned/blocked/failed -> running. Returns True when the task moved.
+
+    A Type 1 task only reaches assigned after the owner approved it
+    (try_assign_task refuses otherwise), so starting it opens no new gate.
+    Defense in depth: a Type 1 task with no recorded approval never starts."""
+    task = get_task(task_id, db_path=db_path)
+    if not task:
+        return False
+    if task.get("approval_required") and not task.get("approved_at"):
+        return False
+    return update_task_status(task_id, "running", actor=actor, note=note, db_path=db_path)
+
+
+def verify_task(task_id: str, actor: str = "system", note: str = "", db_path: Optional[str] = None) -> bool:
+    """completed -> verified. The note records what was checked."""
+    return update_task_status(task_id, "verified", actor=actor, note=note, db_path=db_path)
+
+
+def delete_task(task_id: str, actor: str = "system", db_path: Optional[str] = None) -> tuple:
+    """Remove one task from the board. Returns (outcome, task_or_None).
+
+    Outcomes: "deleted", "not_found", "running" (stop it first),
+    "has_subtasks" (delete those first). One transaction: live approval
+    tickets are revoked (the revocation stays in the audit log), open
+    approval links and recorded intents are removed, then the task, its
+    history and its dependency rows."""
+    with _connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not row:
+            return "not_found", None
+        task = dict(row)
+        if task["status"] == "running":
+            return "running", task
+        child = conn.execute("SELECT id FROM tasks WHERE parent_task_id = ? LIMIT 1", (task_id,)).fetchone()
+        if child:
+            return "has_subtasks", task
+        _revoke_tokens_for_task_conn(conn, task_id, actor)
+        conn.execute("DELETE FROM approval_links WHERE task_id = ?", (task_id,))
+        conn.execute("DELETE FROM tool_intents WHERE task_id = ?", (task_id,))
+        conn.execute("DELETE FROM task_history WHERE task_id = ?", (task_id,))
+        conn.execute("DELETE FROM task_dependencies WHERE task_id = ? OR depends_on_task_id = ?",
+                     (task_id, task_id))
+        conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+    return "deleted", task
+
+
 def try_assign_task(task_id: str, owner: str, model_route: Optional[str] = None, actor: str = "system", db_path: Optional[str] = None) -> tuple:
     """Assign with duplicate protection. Returns (outcome, task_or_None).
 

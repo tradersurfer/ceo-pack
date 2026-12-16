@@ -151,7 +151,10 @@ _RISK_CUES = {
         r"[^.]{0,60}\b(?:client|customer|vendor|investor|press|public|prospect|partner|board|regulator|irs|"
         r"audience|followers|subscribers|everyone)s?\b|\b(?:publish|announce|go live|launch(?:ing|es|ed)?|roll(?:ing)? out)\b", re.I),
     "irreversible": re.compile(
-        r"\b(?:delete|wipe|destroy|purge|drop\s+(?:table|database)|shut\s?down|decommission|"
+        # "delete me" / "delete this task" / "delete later" name no data:
+        # a test-task label, not an irreversible action (v1.2.0).
+        r"\b(?:(?:delete|wipe|destroy|purge)\b(?![\s-]+(?:me|this\s+task|later)\b)|"
+        r"drop\s+(?:table|database)|shut\s?down|decommission|"
         r"cancel\s+(?:the\s+)?(?:account|subscription|contract))\b", re.I),
     "people": re.compile(
         r"\b(?:hire|hiring|fire|firing|terminate|layoff|lay\s?off|promote|demote|discipline|"
@@ -204,6 +207,9 @@ EXPECTED_FIELDS = {
     "ceo_task_status": ["task_id", "task_status"],
     "ceo_task_list": ["count"],
     "ceo_task_assign": ["task_id", "owner", "task_status"],
+    "ceo_task_start": ["task_id", "task_status"],
+    "ceo_task_verify": ["task_id", "task_status"],
+    "ceo_task_delete": ["task_id", "deleted"],
     "ceo_run_status": ["run_id", "run_status"],
 }
 

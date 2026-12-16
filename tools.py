@@ -425,6 +425,62 @@ def ceo_closeout_checklist(args, **kwargs):
     return _ok(_closeout_payload(quarter, year, entity))
 
 
+_OPEN_STATUSES = ("proposed", "approved", "assigned", "running", "blocked", "failed")
+_BOARD_ITEMS = 10
+_DUE_SOON_DAYS = 3
+
+
+def _board_summary(day=None):
+    """What the account's board says today: shipped, stuck, awaiting
+    approval, due soon. Read-only. Never raises: with no registry the
+    check still returns its checklist, with board.available false."""
+    import datetime as _dt
+    try:
+        tasks = _tasks_mod()
+        rows = tasks.list_tasks(limit=500)
+    except Exception:
+        return {"available": False,
+                "note": "The task board could not be read, so only the checklist is shown."}
+    today = _dt.date.fromisoformat(day) if day else _dt.datetime.now(_dt.timezone.utc).date()
+    soon = today + _dt.timedelta(days=_DUE_SOON_DAYS)
+
+    def item(t):
+        return {"task_id": t.get("id"), "title": t.get("title"), "seat": t.get("seat"),
+                "status": t.get("status"), "due_date": t.get("due_date")}
+
+    def bucket(found):
+        return {"count": len(found), "items": [item(t) for t in found[:_BOARD_ITEMS]]}
+
+    shipped, stuck, awaiting, due = [], [], [], []
+    for t in rows:
+        status = t.get("status")
+        if status in ("completed", "verified") and str(t.get("completed_at") or "")[:10] == today.isoformat():
+            shipped.append(t)
+        if status in ("blocked", "failed"):
+            stuck.append(t)
+        if status == "proposed" and t.get("approval_required"):
+            awaiting.append(t)
+        if status in _OPEN_STATUSES and t.get("due_date"):
+            try:
+                if _dt.date.fromisoformat(str(t["due_date"])[:10]) <= soon:
+                    due.append(t)
+            except ValueError:
+                pass
+    due.sort(key=lambda t: str(t.get("due_date")))
+    return {
+        "available": True,
+        "as_of": today.isoformat(),
+        "shipped": bucket(shipped),
+        "stuck": bucket(stuck),
+        "awaiting_approval": bucket(awaiting),
+        "due_soon": bucket(due),
+        "open_count": sum(1 for t in rows if t.get("status") in _OPEN_STATUSES),
+        "note": ("Counts come from this account's task board (dates in UTC). Due soon means due within "
+                 "%d days or overdue. Awaiting approval waits on the owner; the model cannot approve."
+                 % _DUE_SOON_DAYS),
+    }
+
+
 def ceo_daily_check(args, **kwargs):
     """Daily check or end-of-day check: what shipped, earned, stuck, decided."""
     args, bad = _prep(args)
@@ -454,6 +510,7 @@ def ceo_daily_check(args, **kwargs):
         "period": period,
         "date": day or None,
         "checklist": items,
+        "board": _board_summary(day),
         "inferred_risk": _orch().infer_risk({"task": "daily check"}),
         "approval_required": False,
         "note": "A check is a report, not an action. Anything external, priced, or shipped still needs owner approval.",
@@ -809,8 +866,9 @@ def ceo_task_list(args, **kwargs):
     elif seat:
         task_list = tasks.get_tasks_by_seat(seat, status)
     else:
-        # No filter - get all would be too much, require a filter
-        return _err("Provide at least one filter: run_id, seat, or status")
+        # No run or seat filter: the whole board (status filter optional),
+        # newest first, capped by limit. Every filter is optional (v1.2.0).
+        task_list = tasks.list_tasks(limit=min(limit, 500), status=status or None)
     
     # Apply status filter if run_id provided but seat not
     if run_id and not seat and status:
@@ -869,7 +927,9 @@ def ceo_task_complete(args, **kwargs):
     if status != "running":
         if status in ("completed", "verified", "rejected"):
             return _err(f"Task is already '{status}'. A {status} task cannot be completed again.")
-        return _err(f"Task is '{status}', not 'running'. Only a running task can be marked complete.")
+        hint = (" Start it first with ceo_task_start." if status in ("assigned", "blocked", "failed")
+                else "")
+        return _err(f"Task is '{status}', not 'running'. Only a running task can be marked complete.{hint}")
 
     ok = tasks.complete_task(task_id, actor=completed_by or "owner", note="Marked complete from chat")
     if not ok:
@@ -881,6 +941,118 @@ def ceo_task_complete(args, **kwargs):
         "completed_by": completed_by or "owner",
         "note": "Task completed — completed, not verified. Verification is a separate step (completed -> verified).",
     }, ignored=_ignored("ceo_task_complete", args))
+
+
+def _tasks_mod():
+    try:
+        from . import tasks
+    except ImportError:
+        import tasks
+    return tasks
+
+
+def ceo_task_start(args, **kwargs):
+    """Start an assigned task (assigned/blocked/failed -> running). v1.2.0."""
+    args, bad = _prep(args)
+    if bad:
+        return bad
+    tasks = _tasks_mod()
+    task_id, e = _text(args, "task_id")
+    if e:
+        return _err("Need task_id")
+    started_by, e = _text(args, "started_by", required=False)
+    if e:
+        return e
+    task = tasks.get_task(task_id)
+    if not task:
+        return _err(f"Task {task_id} not found")
+    status = task.get("status")
+    if status == "running":
+        return _ok({"task_id": task_id, "task_status": "running",
+                    "note": "Already running — nothing changed."},
+                   ignored=_ignored("ceo_task_start", args))
+    if status in ("proposed", "approved"):
+        msg = f"Task is '{status}'. Assign it first with ceo_task_assign, then start it."
+        if task.get("approval_required") and status == "proposed":
+            msg = ("Type 1 task is waiting for owner approval; it cannot start until the owner approves it "
+                   "and it is assigned. The model cannot approve.")
+            link = _approval_link(task_id)
+            if link and link.get("approval_url"):
+                msg += (" Owner approval link (valid %d minutes, one use): %s — hand it to the owner. "
+                        "Do not open or submit it yourself." % (link["expires_in_minutes"], link["approval_url"]))
+        return _err(msg)
+    if status not in ("assigned", "blocked", "failed"):
+        return _err(f"Task is already '{status}'. Only an assigned, blocked or failed task can start.")
+    if not tasks.start_task(task_id, actor=started_by or "owner", note="Started from chat"):
+        if task.get("approval_required") and not task.get("approved_at"):
+            return _err("Type 1 task has no recorded owner approval; it cannot start.")
+        return _err("Failed to start task (it may have moved already)")
+    return _ok({
+        "task_id": task_id,
+        "task_status": "running",
+        "started_by": started_by or "owner",
+        "note": "Task started. Mark it done with ceo_task_complete when the work is finished.",
+    }, ignored=_ignored("ceo_task_start", args))
+
+
+def ceo_task_verify(args, **kwargs):
+    """Verify a completed task against its acceptance criteria (completed -> verified). v1.2.0."""
+    args, bad = _prep(args)
+    if bad:
+        return bad
+    tasks = _tasks_mod()
+    task_id, e = _text(args, "task_id")
+    if e:
+        return _err("Need task_id")
+    evidence, e = _text(args, "evidence")
+    if e:
+        return _err("Need evidence: what was checked, against which acceptance criteria.")
+    verified_by, e = _text(args, "verified_by", required=False)
+    if e:
+        return e
+    task = tasks.get_task(task_id)
+    if not task:
+        return _err(f"Task {task_id} not found")
+    status = task.get("status")
+    if status == "verified":
+        return _err("Task is already 'verified'.")
+    if status != "completed":
+        return _err(f"Task is '{status}', not 'completed'. Only a completed task can be verified.")
+    if not tasks.verify_task(task_id, actor=verified_by or "owner", note="Verified: " + evidence[:1000]):
+        return _err("Failed to verify task (it may have moved already)")
+    return _ok({
+        "task_id": task_id,
+        "task_status": "verified",
+        "verified_by": verified_by or "owner",
+        "evidence": evidence[:1000],
+        "note": "Task verified. Verifying records the check; it approves no external action.",
+    }, ignored=_ignored("ceo_task_verify", args))
+
+
+def ceo_task_delete(args, **kwargs):
+    """Delete a task from the owner's own board. v1.2.0."""
+    args, bad = _prep(args)
+    if bad:
+        return bad
+    tasks = _tasks_mod()
+    task_id, e = _text(args, "task_id")
+    if e:
+        return _err("Need task_id")
+    if args.get("confirm") is not True:
+        return _err("Deleting a task cannot be undone. Ask the owner, then call again with confirm: true.")
+    outcome, task = tasks.delete_task(task_id, actor="owner")
+    if outcome == "not_found":
+        return _err(f"Task {task_id} not found")
+    if outcome == "running":
+        return _err("Task is running. Complete it, or let it block or fail, before deleting it.")
+    if outcome == "has_subtasks":
+        return _err("Task has subtasks. Delete the subtasks first.")
+    return _ok({
+        "task_id": task_id,
+        "deleted": True,
+        "title": task.get("title"),
+        "note": "Task deleted from the board, with its history. Any live approval ticket for it was revoked.",
+    }, ignored=_ignored("ceo_task_delete", args))
 
 
 def ceo_task_assign(args, **kwargs):

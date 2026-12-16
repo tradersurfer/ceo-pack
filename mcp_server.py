@@ -191,6 +191,14 @@ def _page(body, status=200, title="CEO Pack", headers=None):
     return HTMLResponse(_PAGE % (e(title), body), status_code=status, headers=h)
 
 
+def _client_ip(request: Request) -> str:
+    """The caller's address as Vercel reports it, for sign-in rate limits."""
+    ip = request.headers.get("x-real-ip") or request.headers.get("x-forwarded-for", "").split(",")[0]
+    if not ip.strip() and request.client:
+        ip = request.client.host
+    return ip.strip()[:64]
+
+
 async def _form(request: Request) -> dict:
     body = (await request.body()).decode("utf-8", "replace")
     return dict(parse_qsl(body, keep_blank_values=True))
@@ -300,7 +308,8 @@ async def authorize(request: Request):
 
     email = form.get("email", "")
     try:
-        user = await asyncio.to_thread(auth.sign_in, email, form.get("password", ""), form.get("create") == "1")
+        user = await asyncio.to_thread(auth.sign_in, email, form.get("password", ""), form.get("create") == "1",
+                                       None, _client_ip(request))
     except auth.AuthError as ex:
         return _page(_signin_form(hidden, "/oauth/authorize", "Sign in to CEO Pack", intro, ex.description, email),
                      400, title="Sign in to CEO Pack")
@@ -400,7 +409,8 @@ async def approve_page(request: Request):
     if request.method == "POST" and form.get("action") == "signin":
         email = form.get("email", "")
         try:
-            user = await asyncio.to_thread(auth.sign_in, email, form.get("password", ""), False)
+            user = await asyncio.to_thread(auth.sign_in, email, form.get("password", ""), False, None,
+                                           _client_ip(request))
         except auth.AuthError as ex:
             return _page(_signin_form({"action": "signin"}, action, "Sign in to approve", signin_intro,
                                       ex.description, email), 400)

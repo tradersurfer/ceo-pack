@@ -50,6 +50,49 @@ class AuthTests(unittest.TestCase):
             with self.assertRaises(auth.AuthError):
                 auth.register_client({"redirect_uris": [bad]}, self.db)
 
+    def test_failed_sign_ins_lock_the_email_then_clear_on_success(self):
+        auth.sign_in("lock@example.com", "password123", create=True, db_path=self.db, ip="198.51.100.1")
+        for _ in range(auth.MAX_FAILS_PER_EMAIL):
+            with self.assertRaises(auth.AuthError) as cm:
+                auth.sign_in("lock@example.com", "wrongpass1", db_path=self.db, ip="198.51.100.1")
+            self.assertIn("wrong", cm.exception.description)
+        with self.assertRaises(auth.AuthError) as cm:  # right password, still locked
+            auth.sign_in("lock@example.com", "password123", db_path=self.db, ip="198.51.100.2")
+        self.assertIn("Too many", cm.exception.description)
+        with tasks._connect(self.db) as conn:  # window passes
+            conn.execute("UPDATE auth_attempts SET at = ?", ("2000-01-01T00:00:00+00:00",))
+        auth.sign_in("lock@example.com", "password123", db_path=self.db, ip="198.51.100.1")
+        with tasks._connect(self.db) as conn:
+            n = conn.execute("SELECT COUNT(*) AS n FROM auth_attempts WHERE key_hash = ?",
+                             (auth._attempt_key("email", "lock@example.com"),)).fetchone()["n"]
+        self.assertEqual(n, 0)  # a good sign-in clears the email's failures
+
+    def test_failed_sign_ins_lock_the_address_across_emails(self):
+        for i in range(auth.MAX_FAILS_PER_IP):
+            with self.assertRaises(auth.AuthError):
+                auth.sign_in("u%d@example.com" % i, "wrongpass1", db_path=self.db, ip="203.0.113.9")
+        with self.assertRaises(auth.AuthError) as cm:
+            auth.sign_in("fresh@example.com", "wrongpass1", db_path=self.db, ip="203.0.113.9")
+        self.assertIn("Too many", cm.exception.description)
+        with self.assertRaises(auth.AuthError) as cm:  # another address is unaffected
+            auth.sign_in("fresh@example.com", "wrongpass1", db_path=self.db, ip="203.0.113.10")
+        self.assertIn("wrong", cm.exception.description)
+
+    def test_new_accounts_limited_per_address(self):
+        for i in range(auth.MAX_SIGNUPS_PER_IP):
+            auth.sign_in("n%d@example.com" % i, "password123", create=True, db_path=self.db, ip="192.0.2.7")
+        with self.assertRaises(auth.AuthError):
+            auth.sign_in("extra@example.com", "password123", create=True, db_path=self.db, ip="192.0.2.7")
+        auth.sign_in("extra@example.com", "password123", create=True, db_path=self.db, ip="192.0.2.8")
+
+    def test_rate_limit_fails_open_without_its_table(self):
+        with tasks._connect(self.db) as conn:
+            conn.execute("DROP TABLE auth_attempts")
+        auth.sign_in("open@example.com", "password123", create=True, db_path=self.db, ip="192.0.2.1")
+        with self.assertRaises(auth.AuthError):
+            auth.sign_in("open@example.com", "wrongpass1", db_path=self.db, ip="192.0.2.1")
+        self.assertEqual(auth.sign_in("open@example.com", "password123", db_path=self.db)["email"], "open@example.com")
+
     def test_signup_signin_and_wrong_password(self):
         u = auth.sign_in("A@Example.com", "password123", create=True, db_path=self.db)
         self.assertEqual(auth.sign_in("a@example.com", "password123", db_path=self.db)["id"], u["id"])

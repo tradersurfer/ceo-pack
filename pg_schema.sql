@@ -113,11 +113,14 @@ create table if not exists oauth_codes (
 create table if not exists oauth_refresh_tokens (
   token_hash text primary key, client_id text not null, user_id text not null, scope text not null,
   resource text, expires_at text not null, revoked_at text, created_at text not null);
+create table if not exists auth_attempts (
+  key_hash text not null, kind text not null, at text not null);
+create index if not exists idx_auth_attempts on auth_attempts(key_hash, kind, at);
 
 do $$
 declare t text;
 begin
-  foreach t in array array['users','oauth_clients','oauth_codes','oauth_refresh_tokens','schema_version'] loop
+  foreach t in array array['users','oauth_clients','oauth_codes','oauth_refresh_tokens','auth_attempts','schema_version'] loop
     execute format('alter table ceo_pack.%I enable row level security', t);
     execute format('drop policy if exists ceo_pack_server_all on ceo_pack.%I', t);
     execute format('create policy ceo_pack_server_all on ceo_pack.%I for all to ceo_pack_server using (true) with check (true)', t);

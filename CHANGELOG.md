@@ -10,6 +10,11 @@
   - Tested end to end against Hermes main (2026-12-07): a real `kanban_create` through Hermes' tool path, then Hermes' own claim and complete, which fired the hooks. The brief card auto-promoted to ready when the seat cards finished.
 - **Seat versions in Get connected.** `GET /seats/install` adds `versions`, `current_version`, `outdated` and `update_commands` (Hermes' install with `--force`, pinned). The card shows each seat's version, an amber dot for seats that are behind, and the update command with a Copy button.
 - **Security docs (#15).** `docs/SECURITY.md` records #15 as settled: the default `narrow` policy is advisory only, and Stage 2 will block only under `gate_policy: strict`. #14 (owner-bound approvals) is still open and still blocks Stage 2.
+
+## 0.6.3: Dashboard privacy and chat follow-ups
+
+Follow-ups to the 0.6.2 security review (#25, #32).
+
 - **Dashboard avatars.** Only inline images (`data:image/png|jpeg|gif|webp;base64`, up to 64 KB) are shown; remote avatar URLs are no longer handed to the browser, so opening the dashboard contacts no third-party host. Other values are still stored, and shown as initials.
 - **Chat turns.** `POST /chat/turn` checks the `session_id` format and refuses (409) a turn for a session that belongs to another seat.
 

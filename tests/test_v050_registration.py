@@ -109,7 +109,7 @@ class TestRegistration(unittest.TestCase):
         self.assertEqual(registered, sorted(declared))
         self.assertEqual(len(registered), 22)   # +ceo_board_plan (0.7)
         self.assertNotIn("ceo_task_approve", registered)   # approval is owner-only
-        self.assertEqual(self.manifest["version"], "0.6.2")
+        self.assertEqual(self.manifest["version"], "0.6.3")
 
     def test_every_tool_has_schema_and_callable_handler(self):
         for name, entry in self.ctx.tools.items():

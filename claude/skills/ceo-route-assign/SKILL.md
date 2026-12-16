@@ -34,6 +34,8 @@ Available seats:
 
 Use the role sheets as the source of detailed responsibilities and boundaries.
 
+Each seat is also available as a subagent with the same name, carrying that seat's sheet. When a task needs a seat's detailed work, hand it to that seat's subagent and review what comes back before reporting it. A subagent recommends and drafts; it never acts on a Type 1 decision.
+
 Do not invent additional executive seats.
 
 ## 2. Routing principles
@@ -137,7 +139,7 @@ Before assignment, assess whether the work involves a Type 1 decision.
 
 Type 1 requires explicit approval from the owner before the action proceeds.
 
-Nothing external, priced, shipped, legal, financial or irreversible goes ahead without the owner's explicit OK in chat.
+Nothing external, priced, shipped, legal, financial or irreversible goes ahead without the owner's explicit OK.
 
 Additional risk categories include security, people, regulatory, reputation, and outside-authority decisions.
 

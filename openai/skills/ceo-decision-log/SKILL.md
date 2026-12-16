@@ -16,6 +16,13 @@ operations, customers, legal obligations, technology, or long-term direction.
 A discussion is not automatically a decision. A recommendation is not
 automatically approval. Keep those distinctions explicit.
 
+## 0. When the CEO Pack tools are connected
+
+- Record each decision with `ceo_decision_log` (`decision` and `chosen` are required).
+- A log entry is a record, not approval. For a Type 1 action, follow the `ceo-approvals` skill.
+
+If the CEO Pack tools are not connected, follow the steps below in chat.
+
 ## 1. Identify the Decision
 
 For each decision, establish:

@@ -18,6 +18,13 @@ A year-end closeout is an organized preparation process.
 It is not a substitute for formal accounting, tax, legal,
 or audit services.
 
+## 0. When the CEO Pack tools are connected
+
+- Call `ceo_closeout_checklist` with `quarter` `Q4` and the `year` (and `entity_type` when known) for the structured checklist, then work through it as below.
+- Put follow-up work on the board with `ceo_task_create`.
+
+If the CEO Pack tools are not connected, follow the steps below in chat.
+
 ## 1. Establish the Closeout Scope
 
 First establish:
@@ -193,7 +200,7 @@ Review the business beyond its accounting records.
 - Refunds and customer disputes.
 
 ### Operations
-- Major projects completed.
+- Major initiatives completed.
 - Delivery performance.
 - Process failures and bottlenecks.
 - Vendor performance.
@@ -253,7 +260,7 @@ For each proposed priority, define:
 - Success measure.
 - Approval requirements.
 
-Do not turn every observation into a new project.
+Do not turn every observation into a new initiative.
 
 Prioritize work based on business impact, urgency, feasibility,
 and available resources.

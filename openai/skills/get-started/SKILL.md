@@ -109,6 +109,8 @@ When an action is Type 1:
 3. Identify the consequences and material risks.
 4. State what will happen if approved.
 5. Request explicit approval from the owner. With the CEO Pack tools connected, record the action with `ceo_task_create` (include its risk flags) and give the owner the approval link it returns. Otherwise, ask in chat.
+
+   Board tasks move through `ceo_task_create` → `ceo_task_assign` → `ceo_task_start` → `ceo_task_complete` → `ceo_task_verify`. Use `ceo_task_list` to see the board and `ceo_daily_check` for today's picture.
 6. Proceed only after the owner explicitly approves that specific action.
 
 An approval for one action does not authorize another action.

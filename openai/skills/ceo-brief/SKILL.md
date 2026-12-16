@@ -1,6 +1,6 @@
 ---
 name: ceo-brief
-description: Prepare concise executive briefs, business updates, decision memos, and structured project summaries for an owner or leadership team.
+description: Prepare concise executive briefs, business updates, decision memos, and structured work summaries for an owner or leadership team.
 ---
 
 # CEO Brief
@@ -9,9 +9,17 @@ description: Prepare concise executive briefs, business updates, decision memos,
 
 Turn scattered information into a clear executive view of the situation.
 
-Use this skill when the owner needs to understand a business issue, evaluate a proposal, review project status, prepare for a meeting, or make a decision.
+Use this skill when the owner needs to understand a business issue, evaluate a proposal, review the status of work, prepare for a meeting, or make a decision.
 
 A useful brief reduces uncertainty. It does not hide complexity behind polished language.
+
+## 0. When the CEO Pack tools are connected
+
+- Call `ceo_brief` with the goal to get a structured starting brief, then write it up as below.
+- For a status brief, read the board first: `ceo_task_list` (no filter lists everything) and `ceo_run_status` for one run.
+- Report only what the tools and the owner supplied. If the board is empty, say so.
+
+If the CEO Pack tools are not connected, follow the steps below in chat.
 
 ## 1. Identify the Brief Type
 
@@ -19,7 +27,7 @@ Choose the format that matches the request:
 
 - **Executive Brief:** Current situation, important developments, and recommended priorities.
 - **Decision Brief:** A specific decision requiring owner direction.
-- **Project Brief:** Scope, deliverables, responsibilities, timeline, and risks.
+- **Initiative Brief:** Scope, deliverables, responsibilities, timeline, and risks.
 - **Status Brief:** Progress, blockers, changes, and next actions.
 - **Opportunity Brief:** Potential value, costs, requirements, and downside.
 - **Risk Brief:** Exposure, likelihood, impact, and mitigation.
@@ -91,7 +99,7 @@ Avoid presenting a recommendation as an already-authorized decision.
 
 If no option is clearly preferable, explain the trade-off instead of manufacturing certainty.
 
-## 5. Report Project Status
+## 5. Report Status
 
 Use consistent status labels:
 

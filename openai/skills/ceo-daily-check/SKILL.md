@@ -16,6 +16,14 @@ or short operational status assessment.
 The goal is clarity and momentum, not another meeting disguised
 as a report.
 
+## 0. When the CEO Pack tools are connected
+
+- Call `ceo_daily_check` with `period` `daily` (or `eod` for end of day). Its `board` field lists what shipped today, what is stuck, what awaits the owner's approval and what is due soon, from the owner's own task board.
+- Use `ceo_task_list` or `ceo_task_status` for detail on any task it names.
+- Base the check on those results. If `board.available` is false, say the board could not be read and work from what the owner tells you.
+
+If the CEO Pack tools are not connected, follow the steps below in chat.
+
 ## 1. Establish the Current Position
 
 Review available information about:
@@ -65,7 +73,8 @@ Classify active work using consistent task states:
 - Completed.
 - Verified.
 - Blocked.
-- Cancelled.
+- Failed.
+- Rejected.
 
 Highlight:
 

@@ -22,6 +22,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -47,6 +48,16 @@ _ALLOWED_REDIRECT_HOSTS = {"chatgpt.com", "chat.openai.com", "platform.openai.co
 # Claude's callback is one fixed path; accept only that path, on its two domains.
 _CLAUDE_REDIRECTS = {("claude.ai", "/api/mcp/auth_callback"), ("claude.com", "/api/mcp/auth_callback")}
 _LOCAL_HOSTS = {"localhost", "127.0.0.1"}
+# Sign-in rate limits. Failed sign-ins are counted per email and per client
+# address over FAIL_WINDOW; new accounts are counted per client address over
+# SIGNUP_WINDOW. Only SHA-256 hashes of the email and address are stored.
+FAIL_WINDOW = 15 * 60
+MAX_FAILS_PER_EMAIL = 5
+MAX_FAILS_PER_IP = 20
+SIGNUP_WINDOW = 60 * 60
+MAX_SIGNUPS_PER_IP = 10
+ATTEMPT_RETENTION = 24 * 60 * 60
+_TOO_MANY = "Too many sign-in attempts. Wait 15 minutes and try again."
 _EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,}$")
 
 AUTH_SCHEMA_SQLITE = """
@@ -60,6 +71,9 @@ CREATE TABLE IF NOT EXISTS oauth_codes (
 CREATE TABLE IF NOT EXISTS oauth_refresh_tokens (
   token_hash TEXT PRIMARY KEY, client_id TEXT NOT NULL, user_id TEXT NOT NULL, scope TEXT NOT NULL,
   resource TEXT, expires_at TEXT NOT NULL, revoked_at TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS auth_attempts (
+  key_hash TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_auth_attempts ON auth_attempts(key_hash, kind, at);
 """
 
 
@@ -180,13 +194,65 @@ def get_user(user_id: str, db_path=None) -> Optional[dict]:
     return dict(row) if row else None
 
 
-def sign_in(email: str, password: str, create: bool = False, db_path=None) -> dict:
-    """Return {id, email}. create=True makes a new account (fails if it exists)."""
+def _attempt_key(kind: str, value: str) -> str:
+    return _sha(kind + "|" + value)
+
+
+def _attempts_since(key: str, kind: str, window: int, db_path=None) -> int:
+    """Count recent attempts. Fails open (0) if the table is missing or the
+    database errors, so a missing migration never blocks sign-in."""
+    try:
+        with tasks._connect(db_path) as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM auth_attempts WHERE key_hash = ? AND kind = ? AND at > ?",
+                (key, kind, _iso(_now() - timedelta(seconds=window))),
+            ).fetchone()
+        return int(row["n"] if row is not None else 0)
+    except Exception as ex:  # noqa: BLE001
+        print("auth: rate-limit read skipped: %s" % type(ex).__name__, file=sys.stderr)
+        return 0
+
+
+def _record_attempts(pairs, db_path=None) -> None:
+    try:
+        now = _now()
+        with tasks._connect(db_path) as conn:
+            for key, kind in pairs:
+                conn.execute("INSERT INTO auth_attempts (key_hash, kind, at) VALUES (?, ?, ?)", (key, kind, _iso(now)))
+            conn.execute("DELETE FROM auth_attempts WHERE at < ?",
+                         (_iso(now - timedelta(seconds=ATTEMPT_RETENTION)),))
+    except Exception as ex:  # noqa: BLE001
+        print("auth: rate-limit write skipped: %s" % type(ex).__name__, file=sys.stderr)
+
+
+def _clear_attempts(key: str, kind: str, db_path=None) -> None:
+    try:
+        with tasks._connect(db_path) as conn:
+            conn.execute("DELETE FROM auth_attempts WHERE key_hash = ? AND kind = ?", (key, kind))
+    except Exception as ex:  # noqa: BLE001
+        print("auth: rate-limit clear skipped: %s" % type(ex).__name__, file=sys.stderr)
+
+
+def sign_in(email: str, password: str, create: bool = False, db_path=None, ip: Optional[str] = None) -> dict:
+    """Return {id, email}. create=True makes a new account (fails if it exists).
+
+    Rate limited: MAX_FAILS_PER_EMAIL failed sign-ins per email and
+    MAX_FAILS_PER_IP per client address within FAIL_WINDOW, and
+    MAX_SIGNUPS_PER_IP new accounts per address within SIGNUP_WINDOW."""
     email = _norm_email(email)
     if not _EMAIL_RE.match(email):
         raise AuthError("invalid_request", "Enter a valid email address.")
     if len(password or "") < 8:
         raise AuthError("invalid_request", "Password must be at least 8 characters.")
+    email_key = _attempt_key("email", email)
+    ip_key = _attempt_key("ip", ip) if ip else None
+    if create:
+        if ip_key and _attempts_since(ip_key, "signup", SIGNUP_WINDOW, db_path) >= MAX_SIGNUPS_PER_IP:
+            raise AuthError("access_denied", "Too many new accounts from this network. Try again later.")
+    else:
+        if (_attempts_since(email_key, "fail", FAIL_WINDOW, db_path) >= MAX_FAILS_PER_EMAIL
+                or (ip_key and _attempts_since(ip_key, "fail", FAIL_WINDOW, db_path) >= MAX_FAILS_PER_IP)):
+            raise AuthError("access_denied", _TOO_MANY)
     with tasks._connect(db_path) as conn:
         row = conn.execute("SELECT id, email, password_hash FROM users WHERE email = ?", (email,)).fetchone()
         if create:
@@ -197,9 +263,14 @@ def sign_in(email: str, password: str, create: bool = False, db_path=None) -> di
                 "INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)",
                 (uid, email, hash_password(password), _iso(_now())),
             )
-            return {"id": uid, "email": email}
+    if create:
+        if ip_key:
+            _record_attempts([(ip_key, "signup")], db_path)
+        return {"id": uid, "email": email}
     if not row or not check_password(password, row["password_hash"]):
+        _record_attempts([(email_key, "fail")] + ([(ip_key, "fail")] if ip_key else []), db_path)
         raise AuthError("access_denied", "Email or password is wrong.")
+    _clear_attempts(email_key, "fail", db_path)
     return {"id": row["id"], "email": row["email"]}
 
 

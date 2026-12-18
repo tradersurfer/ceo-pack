@@ -4,6 +4,11 @@
 
 Everything below shipped on main after 0.6.2. It includes the 0.6.3 follow-ups (dashboard avatars, chat turns), so 0.7.0 replaces a separate 0.6.3 release.
 
+- **v0.7: department names.** Seats now have plain department names that are easy to say and type: myCEO, myFinance (CFO), myOps (COO), myTech (CTO), myMarketing (CMO), myLegal (CLO), mySales (CRO); Chief of Staff keeps its name.
+  - Every seat field accepts them, plus spoken and spaced forms: "my finance", "finance", "the finance team", "my operations", "revenue", "myRev". The canonical seat ids, routing rules and approval gates are unchanged, and an install-config alias still wins.
+  - Seats show as "myFinance (CFO)" in the roster and on the dashboard, unless the owner set their own alias.
+  - Plain talk knows them too: "ask finance to...", "send this to myOps", "have marketing handle..." reach `ceo_assign`.
+  - Tests: `tests/test_v070_departments.py`.
 - **v0.7: plain talk and voice.** The owner no longer has to type a slash command or say "CEO Pack".
   - New `pre_llm_call` hook (`plain_talk.py`, stdlib phrase rules, no model call). When a turn's words, typed or spoken, read like a CEO Pack job ("plan our January launch", "who should own the pricing change?", "what's stuck today?", "we decided to raise prices 5%", "close out Q3"), Hermes adds a short note to that turn naming the CEO Pack tool to use. At most two hints a turn; nothing is added when CEO Pack is off, for slash commands, or for ordinary chat.
   - The note never approves anything. When approval words show up, it reminds the agent that a Type 1 task is approved only with `/task-approve` or the dashboard, and verified only with `/task-verify`; a yes in chat approves nothing.

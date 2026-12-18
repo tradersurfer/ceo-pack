@@ -223,6 +223,52 @@ META_TOOLS = {"ceo_tool_call", "ceo_verify"}
 SEAT_ALIASES = {}
 HEAD_SEAT = "CEO"
 
+# --- Department names (v0.7.0) ---
+# Plain names people say out loud ("ask finance", "send it to myOps").
+# Display only plus extra ways to name a seat: the canonical seat ids,
+# routing rules and approval gates do not change. An install-config alias
+# still wins over these for display and lookup.
+DEPARTMENT_NAMES = {
+    "CEO": "myCEO",
+    "CFO": "myFinance",
+    "COO": "myOps",
+    "CMO": "myMarketing",
+    "CTO": "myTech",
+    "CLO": "myLegal",
+    "CRO": "mySales",
+}
+# Spoken and typed forms, compared upper-case with spaces, dots and hyphens
+# removed, after dropping a leading "the" and a trailing "team",
+# "department" or "dept": "my finance", "the finance team", "Finance" all
+# become FINANCE or MYFINANCE.
+DEPARTMENT_ALIASES = {
+    "MYCEO": "CEO",
+    "MYFINANCE": "CFO", "FINANCE": "CFO",
+    "MYOPS": "COO", "OPS": "COO", "MYOPERATIONS": "COO", "OPERATIONS": "COO",
+    "MYMARKETING": "CMO", "MARKETING": "CMO",
+    "MYTECH": "CTO", "TECH": "CTO", "MYTECHNOLOGY": "CTO", "TECHNOLOGY": "CTO",
+    "MYLEGAL": "CLO", "LEGAL": "CLO",
+    "MYSALES": "CRO", "SALES": "CRO", "MYREV": "CRO", "REV": "CRO",
+    "MYREVENUE": "CRO", "REVENUE": "CRO",
+}
+_DEPT_LEAD = re.compile(r"^(?:THE)\s+")
+_DEPT_TAIL = re.compile(r"\s+(?:TEAM|DEPARTMENT|DEPT|DEPT\.)$")
+
+
+def department_seat(text):
+    """Canonical seat for a department name in any common form, else None."""
+    if not isinstance(text, str):
+        return None
+    s = re.sub(r"\s+", " ", text).strip().upper()
+    s = _DEPT_LEAD.sub("", s)
+    s = _DEPT_TAIL.sub("", s)
+    return DEPARTMENT_ALIASES.get(re.sub(r"[\s.\-]", "", s))
+
+
+def department_name(canonical):
+    """The plain department name for a canonical seat, or None (Chief of Staff has none)."""
+    return DEPARTMENT_NAMES.get(canonical)
+
 
 _ALIAS_MAX = 40
 _ALIAS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .'\-]*")
@@ -303,6 +349,9 @@ def display_seat(canonical):
     for alias, canon in SEAT_ALIASES.items():
         if canon == canonical:
             return "%s (%s)" % (alias.title(), canonical)
+    dept = DEPARTMENT_NAMES.get(canonical)
+    if dept:
+        return "%s (%s)" % (dept, canonical)
     return canonical
 
 
@@ -945,7 +994,7 @@ def normalize_seat(seat, aliases=None):
     for canonical in SEATS:
         if canonical.upper() == s:
             return canonical
-    return None
+    return department_seat(s)
 
 
 def _norm(text):

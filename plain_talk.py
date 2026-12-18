@@ -23,6 +23,10 @@ import re
 from typing import Iterable, List, Optional, Tuple
 
 _SEATS = r"(?:ceo|cfo|coo|cto|cmo|clo|cro|chief of staff|hermes)"
+# v0.7.0 department names, spoken or typed: myFinance, "my finance", "finance",
+# "the finance team". Same seats as above.
+_DEPTS = r"(?:my ?)?(?:ceo|finance|ops|operations|marketing|tech|technology|legal|sales|revenue|rev)(?: team| department| dept)?"
+_WHO = r"(?:" + _SEATS + r"|" + _DEPTS + r")"
 
 # (tool, what the owner is asking for, patterns). Order matters: the first
 # rules are the most specific, so they win when two would match.
@@ -48,7 +52,7 @@ _RULES: List[Tuple[str, str, Tuple[str, ...]]] = [
     )),
     ("ceo_performance_check", "a performance check on a seat or person", (
         r"\bperformance\b.{0,10}\b(?:check|review)\b",
-        r"\bhow(?:'s| is)\b.{0,25}\b" + _SEATS + r"\b.{0,15}\b(?:doing|performing)\b",
+        r"\bhow(?:'s| is| are)\b.{0,25}\b" + _WHO + r"\b.{0,15}\b(?:doing|performing)\b",
     )),
     ("ceo_decision_log", "logging a business decision", (
         r"\b(?:log|record|note|write down)\b.{0,15}\b(?:that we|we|the|a|this|our)?\s*(?:decided|decision)\b",
@@ -72,9 +76,10 @@ _RULES: List[Tuple[str, str, Tuple[str, ...]]] = [
         r"\bwhich (?:seat|exec|executive|role)\b",
     )),
     ("ceo_assign", "giving a job one owner and one due date", (
-        r"\b(?:assign|give|hand|delegate)\b.{0,30}\bto (?:the )?" + _SEATS + r"\b",
-        r"\bput (?:the )?" + _SEATS + r" on\b",
-        r"\bhave (?:the )?" + _SEATS + r"\b.{0,8}\b(?:handle|own|take|do)\b",
+        r"\b(?:assign|give|hand|delegate|send|pass)\b.{0,30}\bto (?:the )?" + _WHO + r"\b",
+        r"\bput (?:the )?" + _WHO + r" on\b",
+        r"\bhave (?:the )?" + _WHO + r"\b.{0,8}\b(?:handle|own|take|do)\b",
+        r"\b(?:ask|tell|get) (?:the )?" + _DEPTS + r"\b.{0,4}\b(?:to|for|about|if)\b",
     )),
     ("ceo_roster", "the C-suite roster (every seat and who fills it)", (
         r"\b(?:show|who(?:'s| is))\b.{0,12}\b(?:on )?(?:my|our|the) (?:c[- ]?suite|roster|team|seats)\b",

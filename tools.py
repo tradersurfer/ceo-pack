@@ -853,6 +853,8 @@ def ceo_task_list(args, **kwargs):
     if run_id:
         task_list = tasks.get_tasks_by_run(run_id)
     elif seat:
+        # v0.7.0: "myFinance", "finance" or "the ops team" filter like the seat id.
+        seat = _orch().normalize_seat(seat) or seat
         task_list = tasks.get_tasks_by_seat(seat, status)
     elif status:
         task_list = tasks.list_tasks(limit=limit, status=status)

@@ -44,7 +44,7 @@ _SKILLS = [
 _SKILL_DESCRIPTIONS = {
     "ceo-brief": "Use when the owner wants a goal written up, a quick executive brief, or a decision memo for a business task, in plain words or by voice.",
     "ceo-decision-log": "Use when the owner says they decided, agreed or chose something for the business, or asks to log or record a decision.",
-    "ceo-assign": "Use when the owner asks who should own a job, or wants work given to a seat (CFO, COO, CTO, CMO, CLO, CRO, Chief of Staff) with a due date.",
+    "ceo-assign": "Use when the owner asks who should own a job, or wants work given to a department (myFinance, myOps, myTech, myMarketing, myLegal, mySales, Chief of Staff) or a seat (CFO, COO, CTO, CMO, CLO, CRO), with a due date.",
     "q4-closeout": "Use when the owner talks about closing out the year, year-end books, Q4, or year-end filings for the business.",
     "orchestration": "Use when the owner wants to plan, organize or run a business goal (a launch, campaign, hire, pricing change, the week) across several jobs.",
     "model-selection": "Use when the owner asks which AI model to use for a business job, or wants to save money on models.",

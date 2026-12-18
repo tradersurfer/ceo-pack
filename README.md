@@ -36,7 +36,7 @@ CEO Pack is not a chat wrapper. It is an orchestration layer for Hermes: you tal
 
 The full list of changes per version lives in the [changelog](./CHANGELOG.md).
 
-## Coming in v0.7: your CEO board on Hermes Kanban
+## What's new in v0.7.0: your CEO board on Hermes Kanban
 
 CEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent work board) runs it.
 

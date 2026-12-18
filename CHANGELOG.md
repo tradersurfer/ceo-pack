@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.7.0: the CEO board on Hermes Kanban
+
+Everything below shipped on main after 0.6.2. It includes the 0.6.3 follow-ups (dashboard avatars, chat turns), so 0.7.0 replaces a separate 0.6.3 release.
 
 - **v0.7 phase 1: the CEO board on Hermes Kanban.**
   - New tool `ceo_board_plan` and slash command `/ceo-board`. They turn a run's *assigned* tasks into Hermes Kanban card specs: one per seat task, assigned to the seat's Hermes profile (or this agent in one-agent mode), with a `ceo-pack:` idempotency key. A CEO brief card is added with the seat cards as parents (fan-in). The plan changes nothing; the agent creates the cards with Hermes' `kanban_create`.

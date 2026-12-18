@@ -102,12 +102,25 @@ def _task_approve_command(raw_args):
     parts = (raw_args or "").strip().split()
     task_id = parts[0] if parts else ""
     given_code = parts[1].lower() if len(parts) > 1 else None
-    if not task_id:
-        return "Usage: /task-approve <task_id>  (owner only; moves a Type 1 task from proposed to approved)"
     try:
         from . import tasks
     except ImportError:
         import tasks
+    usage = "Usage: /task-approve <task_id>  (owner only; moves a Type 1 task from proposed to approved)"
+    if not task_id:
+        # Hermes Olympus: the chat asks the owner which task, as a choice card
+        # (buttons on Telegram/Discord/Slack, a picker in the CLI, TUI and Desktop).
+        waiting = [t for t in tasks.list_tasks(limit=50, status="proposed") if t.get("approval_required")]
+        if not waiting:
+            return "Nothing is waiting for your approval.\n\n" + usage
+        picked = _ask("Which task do you want to approve?", [
+            {"value": t["id"], "label": str(t.get("title") or t["id"])[:80],
+             "description": "%s · %s" % (t.get("seat") or "unassigned", t["id"])}
+            for t in waiting[:10]] + [{"value": "__cancel__", "label": "Cancel"}])
+        if not picked or picked == "__cancel__":
+            lines = ["- %s: %s" % (t["id"], t.get("title") or "") for t in waiting[:10]]
+            return usage + "\n\nWaiting for approval:\n" + "\n".join(lines) if not picked else "Nothing approved."
+        task_id = picked
     task = tasks.get_task(task_id)
     if not task:
         return f"No task with id {task_id}."
@@ -116,6 +129,18 @@ def _task_approve_command(raw_args):
     if task.get("status") != "proposed":
         return f"That task is '{task.get('status')}', not 'proposed'. Only proposed tasks can be approved."
     code = tasks.confirm_code(task.get("action_args_hash")) if task.get("action_tool") else None
+    if code and given_code is None:
+        # The owner confirms the exact action on a choice card instead of typing the code back.
+        # The card comes from the chat surface the owner typed the command on; the model can't answer it.
+        shown = _render_preview(task.get("action_preview")) or (
+            "Exact action: %s (recorded before previews existed; its arguments cannot be shown)." % task.get("action_tool"))
+        answer = _ask("Task (title written by the agent): %s\n\n%s\n\nApprove exactly this action?"
+                      % (task.get("title"), shown),
+                      [{"value": "approve", "label": "Approve exactly this"}, {"value": "cancel", "label": "Cancel"}])
+        if answer == "cancel":
+            return "Not approved. The task stays proposed."
+        if answer == "approve":
+            given_code = code
     if code and given_code != code:
         shown = _render_preview(task.get("action_preview")) or (
             "Exact action: %s (recorded before previews existed; its arguments cannot be shown)." % task.get("action_tool"))
@@ -863,7 +888,7 @@ def register(ctx):
     # (no tool prompt) and there is no model-callable approval tool.
     ctx.register_command(
         "task-approve", _task_approve_command,
-        description="Approve a Type 1 task (owner only): /task-approve <task_id>",
+        description="Approve a Type 1 task (owner only): /task-approve to pick one, or /task-approve <task_id>",
     )
     ctx.register_command(
         "task-verify", _task_verify_command,

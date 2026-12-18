@@ -4,6 +4,12 @@
 
 Everything below shipped on main after 0.6.2. It includes the 0.6.3 follow-ups (dashboard avatars, chat turns), so 0.7.0 replaces a separate 0.6.3 release.
 
+- **v0.7: plain talk and voice.** The owner no longer has to type a slash command or say "CEO Pack".
+  - New `pre_llm_call` hook (`plain_talk.py`, stdlib phrase rules, no model call). When a turn's words, typed or spoken, read like a CEO Pack job ("plan our January launch", "who should own the pricing change?", "what's stuck today?", "we decided to raise prices 5%", "close out Q3"), Hermes adds a short note to that turn naming the CEO Pack tool to use. At most two hints a turn; nothing is added when CEO Pack is off, for slash commands, or for ordinary chat.
+  - The note never approves anything. When approval words show up, it reminds the agent that a Type 1 task is approved only with `/task-approve` or the dashboard, and verified only with `/task-verify`; a yes in chat approves nothing.
+  - Every bundled skill now registers a "Use when..." description, so Hermes lists it with a cue in `<available_skills>`. Before 0.7 they were registered with no description.
+  - `ceo-pack-usage` says you can just talk.
+  - Tests: `tests/test_v070_plain_talk.py` (21 phrases, ordinary chat stays silent, spoken and multimodal turns, approval reminder, wiring).
 - **v0.7 phase 1: the CEO board on Hermes Kanban.**
   - New tool `ceo_board_plan` and slash command `/ceo-board`. They turn a run's *assigned* tasks into Hermes Kanban card specs: one per seat task, assigned to the seat's Hermes profile (or this agent in one-agent mode), with a `ceo-pack:` idempotency key. A CEO brief card is added with the seat cards as parents (fan-in). The plan changes nothing; the agent creates the cards with Hermes' `kanban_create`.
   - `post_tool_call` links a card when it sees a `kanban_create` call with a `ceo-pack:` key. Hermes' `kanban_task_claimed` / `kanban_task_completed` / `kanban_task_blocked` hooks move the linked task to running / completed / blocked, through the normal lifecycle only. A task that isn't at least assigned (an unapproved Type 1 task) never moves, and nothing becomes verified this way.

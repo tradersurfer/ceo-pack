@@ -38,6 +38,8 @@ The full list of changes per version lives in the [changelog](./CHANGELOG.md).
 
 ## What's new in v0.7.0: your CEO board on Hermes Kanban
 
+**Just talk.** Typed or by voice, plain words reach the right CEO Pack tool. "Plan our January launch", "who should own the pricing change?", "what's stuck today?", "we decided to raise prices 5%" and "close out Q3" all work with no slash command, and you never have to say "CEO Pack". Approvals still happen only with `/task-approve` or in the dashboard.
+
 CEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent work board) runs it.
 
 - **`/ceo-board` (tool `ceo_board_plan`)** turns a run's assigned tasks into Hermes Kanban cards: one per seat task, assigned to that seat's Hermes profile (or your main agent in one-agent mode), plus a **CEO brief** card that waits until every seat is done. The agent creates them with Hermes' own `kanban_create`; CEO Pack never writes Hermes' board itself.

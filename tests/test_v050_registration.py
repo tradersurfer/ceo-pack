@@ -127,7 +127,7 @@ class TestRegistration(unittest.TestCase):
         # Stage 1 gate (warn/observe only): pre_tool_call joined
         # post_tool_call; the pinned list is the exact hook set.
         self.assertEqual([name for name, _ in self.ctx.hooks],
-                         ["post_tool_call", "pre_tool_call",
+                         ["post_tool_call", "pre_tool_call", "pre_llm_call",
                           "kanban_task_claimed", "kanban_task_completed", "kanban_task_blocked"])
 
     def test_delegation_provider_registered(self):

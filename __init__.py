@@ -37,6 +37,20 @@ _SKILLS = [
     "ceo-pack-usage",
 ]
 
+# v0.7: what Hermes shows next to each skill in <available_skills>. Before
+# 0.7 the skills were registered with no description, so the model had no
+# cue to open them unless the owner named CEO Pack. Each line says when to
+# use the skill in the owner's own kind of words.
+_SKILL_DESCRIPTIONS = {
+    "ceo-brief": "Use when the owner wants a goal written up, a quick executive brief, or a decision memo for a business task, in plain words or by voice.",
+    "ceo-decision-log": "Use when the owner says they decided, agreed or chose something for the business, or asks to log or record a decision.",
+    "ceo-assign": "Use when the owner asks who should own a job, or wants work given to a seat (CFO, COO, CTO, CMO, CLO, CRO, Chief of Staff) with a due date.",
+    "q4-closeout": "Use when the owner talks about closing out the year, year-end books, Q4, or year-end filings for the business.",
+    "orchestration": "Use when the owner wants to plan, organize or run a business goal (a launch, campaign, hire, pricing change, the week) across several jobs.",
+    "model-selection": "Use when the owner asks which AI model to use for a business job, or wants to save money on models.",
+    "ceo-pack-usage": "Use when the owner talks about running their business: plans, owners, tasks, checks, decisions, closeouts. They don't need to say CEO Pack or type a command.",
+}
+
 _GATE_OBSERVER = None  # gate._on_pre_tool_call, bound in register()
 
 
@@ -457,6 +471,24 @@ def _set_org_on(on, actor="owner (/ceo)"):
         logger.debug("CEO Pack: org on/off not saved", exc_info=True)
 
 
+def _on_pre_llm_call(user_message=None, **kwargs):
+    """v0.7 plain talk: one note per turn when ordinary words (typed or
+    spoken) read like a CEO Pack job, so nobody has to type a slash command
+    or say "CEO Pack". Returns None (adds nothing) when CEO Pack is off, the
+    turn is a slash command, or no rule matches. Never blocks, never raises.
+    """
+    try:
+        try:
+            from . import plain_talk
+        except ImportError:
+            import plain_talk
+        note = plain_talk.build_context(user_message, is_on=_org_is_on())
+        return {"context": note} if note else None
+    except Exception:
+        logger.debug("CEO Pack: plain-talk hint skipped", exc_info=True)
+        return None
+
+
 def _org_is_on():
     try:
         return _org().is_on()
@@ -705,6 +737,8 @@ def register(ctx):
 
     ctx.register_hook("post_tool_call", _on_post_tool_call)
     ctx.register_hook("pre_tool_call", _on_pre_tool_call)
+    # v0.7: plain talk and voice. Ordinary words reach the right tool.
+    ctx.register_hook("pre_llm_call", _on_pre_llm_call)
     # v0.7 phase 1: follow cards CEO Pack handed to Hermes Kanban.
     try:
         from . import kanban_bridge as _kb
@@ -732,7 +766,12 @@ def register(ctx):
     for name in _SKILLS:
         skill_md = skills_dir / name / "SKILL.md"
         if skill_md.exists():
-            ctx.register_skill(name, skill_md)
+            description = _SKILL_DESCRIPTIONS.get(name, "")
+            try:
+                ctx.register_skill(name, skill_md, description=description)
+            except TypeError:
+                # Older hosts take (name, path) only.
+                ctx.register_skill(name, skill_md)
 
     # --- Core commands ---
     ctx.register_command("ceo", _ceo_command, description="CEO Pack brief and assignment help")

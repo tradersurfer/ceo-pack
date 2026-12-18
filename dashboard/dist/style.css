@@ -1133,8 +1133,9 @@
 .ceo-pack textarea {
   font-size: 12px;
 }
-.ceo-pack button[class*="inline-flex"],
-.ceo-pack .ceo-panel button[data-slot="button"] {
+/* Our own class (see Button in index.js), never the host's markup: Hermes
+   Olympus redesigned its buttons, and the plugin check flags app selectors. */
+.ceo-pack .ceo-btn {
   height: auto !important;
   min-height: 28px;
   padding: 4px 10px !important;

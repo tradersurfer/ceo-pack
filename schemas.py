@@ -34,7 +34,7 @@ CEO_ASSIGN = {
             "task": {"type": "string"},
             "seat": {
                 "type": "string",
-                "description": "One of: CEO, CFO, COO, CTO, CMO, CLO, Chief of Staff, CRO.",
+                "description": "One of: CEO, CFO, COO, CTO, CMO, CLO, Chief of Staff, CRO. Department names work too: myCEO, myFinance, myOps, myTech, myMarketing, myLegal, mySales (or plain \"finance\", \"the ops team\").",
             },
             "due_date": {"type": "string", "description": "Due date, e.g. 2026-11-15."},
         },
@@ -278,7 +278,7 @@ CEO_TASK_CREATE = {
         "type": "object",
         "properties": {
             "run_id": {"type": "string", "description": "Optional. Orchestration run ID to group this task under. Leave it out and a run is opened for the task."},
-            "seat": {"type": "string", "description": "Canonical seat: CEO, CFO, COO, CTO, CMO, CLO, Chief of Staff, CRO."},
+            "seat": {"type": "string", "description": "Canonical seat: CEO, CFO, COO, CTO, CMO, CLO, Chief of Staff, CRO. Department names work too (myFinance, myOps, myTech, myMarketing, myLegal, mySales, myCEO)."},
             "title": {"type": "string", "description": "Human-readable task title."},
             "description": {"type": "string", "description": "Detailed description of the task."},
             "due_date": {"type": "string", "description": "Due date ISO format YYYY-MM-DD."},
@@ -320,7 +320,7 @@ CEO_TASK_LIST = {
         "type": "object",
         "properties": {
             "run_id": {"type": "string", "description": "Filter by orchestration run ID."},
-            "seat": {"type": "string", "description": "Filter by seat (CEO, CFO, COO, CTO, CMO, CLO, Chief of Staff, CRO)."},
+            "seat": {"type": "string", "description": "Filter by seat (CEO, CFO, COO, CTO, CMO, CLO, Chief of Staff, CRO) or department name (myFinance, myOps, ...)."},
             "status": {"type": "string", "description": "Filter by status: proposed, approved, assigned, running, blocked, completed, verified, failed, rejected."},
             "limit": {"type": "integer", "description": "Max tasks to return (default 50)."},
         },

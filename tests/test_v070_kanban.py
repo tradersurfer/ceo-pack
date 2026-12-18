@@ -221,10 +221,12 @@ class TestSeatVersions(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        self._saved = {k: sys.modules.get(k) for k in ("hermes_cli", "hermes_cli.profiles")}
-        prof = types.ModuleType("hermes_cli.profiles")
-        prof.get_profile_dir = lambda name: self.root / name
-        sys.modules.update({"hermes_cli": types.ModuleType("hermes_cli"), "hermes_cli.profiles": prof})
+        self._saved = {k: sys.modules.get(k) for k in ("hermes_constants",)}
+        hc = types.ModuleType("hermes_constants")
+        hc.get_default_hermes_root = lambda: self.root.parent
+        sys.modules["hermes_constants"] = hc
+        self.root = self.root / "profiles"
+        self.root.mkdir()
 
     def tearDown(self):
         for k, v in self._saved.items():
@@ -249,7 +251,7 @@ class TestSeatVersions(unittest.TestCase):
         self.assertEqual(seat_profiles.outdated_profiles({"a": "0.6.10"}, "0.6.2"), [])
 
     def test_update_commands_force_and_stay_safe(self):
-        out = seat_profiles.install_commands(["cfo-agent"], revision="v0.6.2", force=True)
+        out = seat_profiles.install_commands(["cfo-agent"], source=seat_profiles.DEFAULT_SOURCE, revision="v0.6.2", force=True)
         self.assertIn("plugins install https://github.com/tradersurfer/ceo-pack.git --force --ref v0.6.2 --enable", out["powershell"])
         self.assertNotIn("--force", seat_profiles.install_commands(["cfo-agent"], revision="v0.6.2")["bash"])
         self.assertEqual(seat_profiles.install_commands(["bad name; rm"], force=True)["bash"], "")

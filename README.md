@@ -9,7 +9,7 @@ Your AI C-suite inside Hermes. Say what your business needs in plain words — t
 </p>
 
 <p align="center">
-  <strong>v0.6.0 · Hermes 0.23.0+ · Dashboard + chat bin + Desktop page · 21 tools</strong>
+  <strong>v0.7.0 · Hermes 1.0+ (Olympus) · Dashboard + chat bin + Desktop page · 22 tools</strong>
 </p>
 
 <p align="center">
@@ -91,7 +91,7 @@ When a seat has no clear match, `/ceo setup` asks you which agent to use, or whe
 
 ## Requirements
 
-- Hermes Agent 0.23.0 or later (tested on 0.23.1). The dashboard tab needs the web Dashboard; the Desktop page needs the Hermes Desktop app.
+- Hermes Agent 1.0 (Olympus) or later. The dashboard tab needs the web Dashboard; the Desktop page needs the Hermes Desktop app.
 - No extra services, no API keys, no paid models. The plugin is stdlib-only — it never calls a model itself and never touches the network. Your Hermes model does the work; the plugin recommends a pick per job.
 
 ## Quick start

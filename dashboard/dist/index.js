@@ -76,7 +76,14 @@
   var CardTitle = C.CardTitle || "div";
   var CardContent = C.CardContent || "div";
   var Badge = C.Badge || "span";
-  var Button = C.Button || "button";
+  var HostButton = C.Button || "button";
+  // Olympus: every button of ours carries our own class, so the page styles
+  // its buttons without reaching into the host's markup ([data-slot] etc.).
+  function Button(props) {
+    var p = Object.assign({}, props);
+    p.className = p.className ? p.className + " ceo-btn" : "ceo-btn";
+    return h(HostButton, p);
+  }
   var Separator = C.Separator || "hr";
   var Input = C.Input || "input";
   var Label = C.Label || "label";

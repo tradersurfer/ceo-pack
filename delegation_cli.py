@@ -363,9 +363,9 @@ def _pick_daybreak(route: dict[str, Any], current: bool) -> None:
 
 
 def _pick_profile(current: Optional[str] = None) -> Optional[str]:
-    from hermes_cli.profiles import get_active_profile_name, list_profile_names
-    me = get_active_profile_name()
-    names = [n for n in list_profile_names() if n != me]
+    from . import hermes_host
+    me = hermes_host.active_profile_name()
+    names = [n for n in hermes_host.profile_names() if n != me]
     if not names:
         print("There are no other profiles to route to yet. Create one with `hermes profile create <name>`, "
               "give it a model, then run this again.")

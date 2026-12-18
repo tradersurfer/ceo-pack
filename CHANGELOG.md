@@ -4,6 +4,10 @@
 
 Everything below shipped on main after 0.6.2. It includes the 0.6.3 follow-ups (dashboard avatars, chat turns), so 0.7.0 replaces a separate 0.6.3 release.
 
+- **v0.7: Hermes Olympus (1.0).** CEO Pack now needs Hermes 1.0 or later (`requires_hermes: ">=1.0.0"`).
+  - Profile and session lookups go through Hermes' public plugin API (`hermes_constants`, `hermes_cli.plugin_session`) in the new `hermes_host.py`. `hermes plugins validate` warnings for private Hermes imports drop from 22 to 18. The rest (creating a seat profile, the delegation model picker, Daybreak and speed tiers) have no public Hermes API yet.
+  - The dashboard and Desktop page style their buttons through their own `ceo-btn` class, never Hermes' markup (`[data-slot]`, utility classes), so they follow the redesigned Olympus buttons and pass the desktop surface review.
+  - Tests: `tests/test_v070_hermes_host.py`.
 - **v0.7: department names.** Seats now have plain department names that are easy to say and type: myCEO, myFinance (CFO), myOps (COO), myTech (CTO), myMarketing (CMO), myLegal (CLO), mySales (CRO); Chief of Staff keeps its name.
   - Every seat field accepts them, plus spoken and spaced forms: "my finance", "finance", "the finance team", "my operations", "revenue", "myRev". The canonical seat ids, routing rules and approval gates are unchanged, and an install-config alias still wins.
   - Seats show as "myFinance (CFO)" in the roster and on the dashboard, unless the owner set their own alias.

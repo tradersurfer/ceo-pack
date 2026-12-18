@@ -501,12 +501,12 @@ def install_commands(profiles: list, source: Optional[str] = None, revision: Opt
 
 
 def _profile_dir(name: str) -> Optional[Path]:
-    """A profile's Hermes home through Hermes' public ``get_profile_dir``."""
+    """A profile's Hermes home, through Hermes' public ``hermes_constants``."""
     try:
-        from hermes_cli.profiles import get_profile_dir
-        return Path(get_profile_dir(name))
-    except Exception:
-        return None
+        from . import hermes_host
+    except ImportError:
+        import hermes_host
+    return hermes_host.profile_dir(name)
 
 
 def check_installed(profiles: list) -> dict:

@@ -81,7 +81,7 @@ function timeAgo(iso) {
 
 // fetchJSON for the page: only this plugin's own API, through ctx.rest.
 function fetchJSON(url, init) {
-  if (!rest) return Promise.reject(new Error('CEO Pack is still starting. Try again in a moment.'))
+  if (!rest) return Promise.reject(new Error('myCEO Pack is still starting. Try again in a moment.'))
   if (typeof url !== 'string' || url.indexOf(API) !== 0) {
     return Promise.reject(new Error('Not available in the desktop app'))
   }
@@ -186,7 +186,7 @@ function loadPage() {
 function CeoPackPage() {
   const P = loadPage()
   return ReactNS.createElement('div', { className: 'ceo-desk' },
-    P ? ReactNS.createElement(P) : 'CEO Pack could not start. Reload desktop plugins and try again.')
+    P ? ReactNS.createElement(P) : 'myCEO Pack could not start. Reload desktop plugins and try again.')
 }
 
 function injectStyle() {

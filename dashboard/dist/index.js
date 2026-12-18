@@ -1711,11 +1711,11 @@ function createCeoChatWire(deps) {
     var gateClass = gate === "on" ? "ceo-chat-gate-on" : gate === "off" ? "ceo-chat-gate-off" : "ceo-chat-gate-unknown";
     var gateWord = gate === "on" ? "on" : gate === "paused" ? "paused" : gate === "off" ? "off" : "?";
     var gateTitle = gate === "on"
-      ? "Safety check: on. CEO Pack watches this agent's actions and flags risky ones (it warns, it doesn't block yet)."
+      ? "Safety check: on. myCEO Pack watches this agent's actions and flags risky ones (it warns, it doesn't block yet)."
       : gate === "paused"
-        ? "Safety check: paused, because CEO Pack is turned off for your whole team. Turn it on at the top right."
+        ? "Safety check: paused, because myCEO Pack is turned off for your whole team. Turn it on at the top right."
         : gate === "off"
-          ? "Safety check: off. This agent doesn't have CEO Pack yet. Use Get connected on the org chart."
+          ? "Safety check: off. This agent doesn't have myCEO Pack yet. Use Get connected on the org chart."
           : "Safety check: checking…";
     var canSend = conn === "open" && !conv.running && !conv.creating;
 
@@ -1775,7 +1775,7 @@ function createCeoChatWire(deps) {
               : null,
             bound && gate === "off"
               ? h("p", { className: "ceo-note" },
-                  displayName + "'s agent doesn't have CEO Pack yet, so it can chat but can't take tasks or use /ceo. ",
+                  displayName + "'s agent doesn't have myCEO Pack yet, so it can chat but can't take tasks or use /ceo. ",
                   "Press Get connected on the org chart to add it.")
               : null,
             h("div", { className: "ceo-chat-recent" },
@@ -1967,8 +1967,8 @@ function createCeoChatWire(deps) {
         h("span", { className: "ceo-note" },
           allReady
             ? "Every agent can take tasks, report back here, and check with you before anything risky."
-            : "Each agent needs CEO Pack to take tasks, report back here, and check with you before anything risky. " +
-              "Run Hermes' own commands below in a terminal on this computer. Hermes checks CEO Pack and asks you before it adds it. " +
+            : "Each agent needs myCEO Pack to take tasks, report back here, and check with you before anything risky. " +
+              "Run Hermes' own commands below in a terminal on this computer. Hermes checks myCEO Pack and asks you before it adds it. " +
               "We'll tick each agent off here as it comes online."),
         h("button", { type: "button", className: "ceo-icon-btn ceo-team-close", title: "Close", "aria-label": "Close", onClick: function () { setOpen(false); } }, "×")),
       h("div", { className: "ceo-team-pills" },
@@ -1996,14 +1996,14 @@ function createCeoChatWire(deps) {
                 className: cn("ceo-linklike", os === "bash" && "ceo-team-os-on"), onClick: function () { setOs("bash"); } }, "Mac / Linux")),
             h("pre", { className: "ceo-chat-code ceo-install-cmd" }, text),
             h("p", { className: "ceo-note" },
-              "For each agent this installs CEO Pack at the same version you run and switches it on. " +
+              "For each agent this installs myCEO Pack at the same version you run and switches it on. " +
               "Then restart that agent's gateway, or Hermes Desktop, so it loads."),
             replies
               ? h("details", { className: "ceo-team-optional" },
                   h("summary", null, "Optional: let each agent's /ceo commands reply in chat"),
                   h("p", { className: "ceo-note" },
-                    "This turns on Hermes' allow_gateway_injection for CEO Pack in each agent, so a /ceo command can start the agent's reply itself. " +
-                    "It also lets CEO Pack add messages to those chats. Leave it off if you'd rather type the follow-up yourself."),
+                    "This turns on Hermes' allow_gateway_injection for myCEO Pack in each agent, so a /ceo command can start the agent's reply itself. " +
+                    "It also lets myCEO Pack add messages to those chats. Leave it off if you'd rather type the follow-up yourself."),
                   h("pre", { className: "ceo-chat-code ceo-install-cmd" }, replies),
                   h("button", { type: "button", className: "ceo-btn", onClick: copyReplies }, "Copy this line"))
               : null)
@@ -2011,7 +2011,7 @@ function createCeoChatWire(deps) {
       allReady && outdated.length && st.update_commands
         ? h("div", { className: "ceo-team-diy" },
             h("p", { className: "ceo-note" },
-              outdated.length + (outdated.length === 1 ? " agent runs" : " agents run") + " an older CEO Pack" +
+              outdated.length + (outdated.length === 1 ? " agent runs" : " agents run") + " an older myCEO Pack" +
               (st.current_version ? " than yours (v" + st.current_version + ")" : "") +
               ". Run Hermes' own update below, then restart that agent's gateway."),
             h("pre", { className: "ceo-chat-code ceo-install-cmd" }, st.update_commands[os] || ""),
@@ -2685,7 +2685,7 @@ function createCeoChatWire(deps) {
             ? h("button", {
                 type: "button",
                 className: cn("ceo-tool ceo-tool-power", org.ceo_on ? "ceo-tool-on" : "ceo-tool-off"),
-                title: org.ceo_on ? "CEO Pack is on for your whole team. Click to turn it off everywhere." : "CEO Pack is off for your whole team. Click to turn it on everywhere.",
+                title: org.ceo_on ? "myCEO Pack is on for your whole team. Click to turn it off everywhere." : "myCEO Pack is off for your whole team. Click to turn it on everywhere.",
                 disabled: writeBusy === "org-on",
                 onClick: function () { doWrite("org-on", postJSON("/org/on", { on: !org.ceo_on })); },
               }, h("span", { className: "ceo-dot " + (org.ceo_on ? "ceo-dot-ok" : "ceo-dot-off") }), org.ceo_on ? "CEO on" : "CEO off")
@@ -2728,10 +2728,10 @@ function createCeoChatWire(deps) {
               type: "button", className: cn("ceo-tool ceo-tool-icon", settingsOpen && "ceo-tool-active"),
               title: "Settings", onClick: function () { setSettingsOpen(!settingsOpen); setBrowserOpen(false); },
             }, h(Icon, { name: "gear" })),
-            h(Popover, { open: settingsOpen, onClose: function () { setSettingsOpen(false); }, label: "CEO Pack settings" },
+            h(Popover, { open: settingsOpen, onClose: function () { setSettingsOpen(false); }, label: "myCEO Pack settings" },
               h("strong", null, "Settings"),
               h("div", { className: "ceo-pop-section" },
-                h("span", { className: "ceo-pop-label" }, "CEO Pack for your whole team"),
+                h("span", { className: "ceo-pop-label" }, "myCEO Pack for your whole team"),
                 org
                   ? h("button", {
                       type: "button", className: cn("ceo-switch", org.ceo_on && "ceo-switch-on"), role: "switch",

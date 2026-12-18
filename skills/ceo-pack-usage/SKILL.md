@@ -1,6 +1,6 @@
 # CEO Pack Usage
 
-CEO Pack is your AI C-suite inside Hermes. You talk like a business owner, it turns your words into a plan, gives each job to the right seat, and checks the work before calling it done.
+myCEO Pack (installed as `ceo-pack`, also called CEO Pack) is your AI C-suite inside Hermes. Call it myCEO Pack when you talk to the owner. You talk like a business owner, it turns your words into a plan, gives each job to the right seat, and checks the work before calling it done.
 
 ## How to use it
 

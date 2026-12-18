@@ -339,7 +339,7 @@ def _as_turn(build, label):
         prompt = build(raw_args or "")
         queued = _queue_turn(prompt, session_key)
         if queued:
-            return f"CEO Pack: {label}. Working on it."
+            return f"myCEO Pack: {label}. Working on it."
         if queued is False:
             return prompt + _INJECT_HINT
         return prompt
@@ -799,8 +799,8 @@ def register(ctx):
                 ctx.register_skill(name, skill_md)
 
     # --- Core commands ---
-    ctx.register_command("ceo", _ceo_command, description="CEO Pack brief and assignment help")
-    ctx.register_command("q4", _as_turn(_q4_command, "Q4 closeout"), description="CEO Pack year-end closeout checklist")
+    ctx.register_command("ceo", _ceo_command, description="myCEO Pack brief and assignment help")
+    ctx.register_command("q4", _as_turn(_q4_command, "Q4 closeout"), description="myCEO Pack year-end closeout checklist")
     ctx.register_command(
         "orchestrate",
         _as_turn(lambda raw: _tool_prompt(
@@ -808,7 +808,7 @@ def register(ctx):
             "first read the user's words below and work out the goal in one plain sentence",
             raw,
         ), "Orchestration plan"),
-        description="CEO Pack orchestration plan for a goal",
+        description="myCEO Pack orchestration plan for a goal",
     )    # --- v0.4.0: shortcuts to existing ceo_* tools ---
     # Each entry carries its own analyze-first instruction: the agent works
     # out the tool's inputs from the user's words instead of getting a bare
@@ -919,7 +919,7 @@ def register(ctx):
             help="CEO delegation modes: default, ceo_pack (unified seat routes)",
             setup_fn=delegation_cli.setup_parser,
             handler_fn=delegation_cli.handle,
-            description="Pick how CEO Pack routes subagents (Default or CEO Pack unified) "
+            description="Pick how myCEO Pack routes subagents (Default or myCEO Pack unified) "
                         "and edit per-seat routes. Changes apply to new sessions.",
         )
     except Exception:

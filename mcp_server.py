@@ -56,6 +56,25 @@ SCHEMAS = {
 }
 TOOL_NAMES = sorted(SCHEMAS)
 
+# Tool hints for ChatGPT and other MCP clients. Every tool works only on the
+# signed-in account's own board and reaches no outside site, so openWorldHint
+# is False throughout. Tools that only compute and return a plan, checklist or
+# check are read-only; the ceo_task_* / ceo_run_create tools write to the
+# board; only ceo_task_delete removes data.
+_WRITES = {
+    "ceo_task_create", "ceo_task_assign", "ceo_task_start", "ceo_task_complete",
+    "ceo_task_verify", "ceo_task_delete", "ceo_run_create",
+}
+_DESTRUCTIVE = {"ceo_task_delete"}
+TOOL_HINTS = {
+    name: {
+        "readOnlyHint": name not in _WRITES,
+        "destructiveHint": name in _DESTRUCTIVE,
+        "openWorldHint": False,
+    }
+    for name in TOOL_NAMES
+}
+
 server = Server("ceo-pack")
 
 
@@ -69,6 +88,7 @@ async def _list_tools() -> list[types.Tool]:
             name=name,
             description=SCHEMAS[name]["description"],
             inputSchema=SCHEMAS[name]["parameters"],
+            annotations=types.ToolAnnotations(**TOOL_HINTS[name]),
             **extra,
         )
         for name in TOOL_NAMES

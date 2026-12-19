@@ -44,11 +44,7 @@ CEO_ASSIGN = {
 
 CEO_DECISION_LOG = {
     "name": "ceo_decision_log",
-    "description": (
-        "Record a decision with its options, the chosen option, the reason, "
-        "and whether it needs owner approval. External, priced, or shipped "
-        "items always need approval."
-    ),
+    "description": "Write up a decision entry for this conversation: the options, the chosen option, the reason, and whether it needs owner approval. It returns the entry and saves nothing; to track the decision on the board, use ceo_task_create. External, priced, or shipped items always need approval.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -240,11 +236,7 @@ CEO_PERFORMANCE_CHECK = {
 
 CEO_STATUS_CHECK = {
     "name": "ceo_status_check",
-    "description": (
-        "Status of a briefing, assignment, task, log, plan, or run. The plugin "
-        "keeps no state, so pass the item's result (and tool_name to verify "
-        "it); without an item the status is honestly unknown."
-    ),
+    "description": "Check the status of a result from another CEO Pack tool, such as a brief, assignment, decision entry, plan, or run, and say what to do next. It reads only the item you pass (and tool_name to verify it) and changes nothing; for a task on the board, use ceo_task_status. Without an item the status is unknown.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -271,11 +263,7 @@ CEO_ROSTER = {
 
 CEO_TASK_CREATE = {
     "name": "ceo_task_create",
-    "description": (
-        "Create a persistent task with full lifecycle tracking. "
-        "Returns a task_id for tracking. Status starts at 'proposed'. "
-        "Type 1 tasks require owner approval before execution."
-    ),
+    "description": "Add a task to the owner's CEO Pack board, saved to their account, with a title, an owner seat, and an optional due date. Returns a task_id. A new task starts as 'proposed'. A Type 1 task (external, priced, legal, financial, or irreversible) waits for the owner's approval before it can start.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -350,13 +338,7 @@ CEO_TASK_ASSIGN = {
 
 CEO_TASK_COMPLETE = {
     "name": "ceo_task_complete",
-    "description": (
-        "Mark a running task completed. Only a task in 'running' can be "
-        "completed — proposed/approved/assigned has not started, "
-        "blocked/failed goes back through running (ceo_task_start), and "
-        "terminal states (completed/verified/rejected) never move again. "
-        "Completed is NOT verified: verify with ceo_task_verify."
-    ),
+    "description": "Mark a task on the owner's CEO Pack board as completed once its work is done. It saves the new status and a history entry to the owner's account. Only a task that is running can be completed; start it first with ceo_task_start. A completed, verified, or rejected task cannot change again. Completed is not the same as verified: check the result with ceo_task_verify.",
     "parameters": {
         "type": "object",
         "properties": {

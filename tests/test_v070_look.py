@@ -1,0 +1,60 @@
+"""v0.7: the myCEO Pack look for Hermes Olympus (from the Figma mockup the
+owner picked): Team tab with "Needs your yes", the board as status columns,
+a mic in the chat bar, and department initials."""
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+JS = (ROOT / "dashboard" / "dist" / "index.js").read_text(encoding="utf-8")
+CSS = (ROOT / "dashboard" / "dist" / "style.css").read_text(encoding="utf-8")
+
+
+class TestLook(unittest.TestCase):
+    def test_tabs_and_brand(self):
+        self.assertIn('{ id: "org", label: "Team" }', JS)
+        self.assertIn('{ id: "board", label: "Board" }', JS)
+        self.assertIn('"ceo-brand-my" }, "my"), "CEO Pack"', JS)
+
+    def test_yes_cards_only_approve_a_fully_shown_action(self):
+        self.assertIn("function YesCard", JS)
+        self.assertIn("var YES_ACTION_MAX = 140;", JS)
+        # A truncated or preview-less action is never approved from the card.
+        self.assertIn("if (!parsed || parsed.truncated) return { text: t.action_tool, full: false };", JS)
+        self.assertIn("act.full\n          ? h(Button, {", JS)
+        self.assertIn('"Review the full action"', JS)
+
+    def test_board_columns(self):
+        self.assertIn("function renderColumns", JS)
+        for lane in ("Proposed", "Approved", "Running", "Stuck", "Done"):
+            self.assertIn('label: "%s"' % lane, JS)
+
+    def test_mic_only_fills_the_input(self):
+        self.assertIn("function MicButton", JS)
+        self.assertIn("window.SpeechRecognition || window.webkitSpeechRecognition", JS)
+        mic = JS[JS.index("function MicButton"):JS.index("function yesAction")]
+        self.assertNotIn("doSend", mic)
+        self.assertNotIn("chatSend", mic)
+
+    def test_theme_vars_only(self):
+        tail = CSS[CSS.index("v0.7 myCEO Pack look"):]
+        # Colors are host theme vars; a hex appears only as a var() fallback.
+        for m in re.finditer(r"#[0-9a-fA-F]{3,6}\b", tail):
+            before = tail[max(0, m.start() - 40):m.start()]
+            self.assertIn("var(--", before, tail[m.start() - 40:m.end()])
+
+
+class TestInitials(unittest.TestCase):
+    def test_department_initial(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ceo_pack_dash_look", ROOT / "dashboard" / "plugin_api.py")
+        api = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(api)
+        self.assertEqual(api._seat_node({"seat": "CFO", "display_name": "myFinance"})["initials"], "F")
+        self.assertEqual(api._seat_node({"seat": "Chief of Staff", "display_name": "Chief of Staff"})["initials"], "CO")
+        self.assertEqual(api._seat_node({"seat": "CFO", "display_name": "Maya"})["initials"], "M")
+        self.assertEqual(api._seat_node({"seat": "CFO", "display_name": "my finance"})["initials"], "MF")
+
+
+if __name__ == "__main__":
+    unittest.main()

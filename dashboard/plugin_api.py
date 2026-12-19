@@ -231,7 +231,9 @@ def _seat_node(entry: dict, last_activity=None) -> dict:
     # that host; anything else falls back to initials.
     avatar_url = avatar.strip() if _orch is not None and _orch.avatar_is_inline_image(avatar) else None
     name = entry.get("display_name") or entry.get("seat") or "?"
-    initials = "".join(w[0] for w in name.replace("(", " ").split() if w)[:2].upper() or "?"
+    # v0.7 department names: "myFinance" shows "F", not "M" on every seat.
+    base = name[2:] if len(name) > 2 and name.startswith("my") and name[2].isupper() else name
+    initials = "".join(w[0] for w in base.replace("(", " ").split() if w)[:2].upper() or "?"
     return {
         "kind": "seat",
         "seat": entry.get("seat"),

@@ -1333,13 +1333,99 @@ function createCeoChatWire(deps) {
   // Org chart: a compact tree with real reporting lines drawn in CSS
   // (.ceo-tree ul/li). Avatar is the seat's picture when the install config
   // gives one, otherwise initials.
+  // v0.7: a seat's own name without the "(CFO)" the roster adds, since the
+  // seat code is shown on its own line under it ("myFinance" / "CFO").
+  function seatTitle(node) {
+    var name = node.display_name || node.seat;
+    var m = /^(.*) \(([^)]+)\)$/.exec(name);
+    return m && m[2] === node.seat ? m[1] : name;
+  }
+
+  // v0.7: speak instead of typing. The browser turns speech into text in the
+  // chat input; nothing is sent until the owner presses Send. Shown only
+  // where the browser offers speech recognition.
+  function MicButton(props) {
+    var Rec = typeof window !== "undefined" ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
+    var _l = useState(false);
+    var listening = _l[0], setListening = _l[1];
+    var ref = useState(function () { return { current: null }; })[0];
+    useEffect(function () {
+      return function () { if (ref.current) { try { ref.current.abort(); } catch (e) { /* already stopped */ } } };
+    }, []);
+    if (!Rec) return null;
+    function toggle() {
+      if (ref.current) { try { ref.current.stop(); } catch (e) { /* already stopped */ } return; }
+      var rec = new Rec();
+      rec.interimResults = false;
+      rec.continuous = false;
+      rec.lang = (typeof navigator !== "undefined" && navigator.language) || "en-US";
+      rec.onresult = function (e) {
+        var said = "";
+        for (var i = e.resultIndex; i < e.results.length; i++) said += e.results[i][0].transcript;
+        if (said.trim()) props.onText(said.trim());
+      };
+      rec.onend = rec.onerror = function () { ref.current = null; setListening(false); };
+      ref.current = rec;
+      setListening(true);
+      try { rec.start(); } catch (e) { ref.current = null; setListening(false); }
+    }
+    return h("button", {
+      type: "button", className: cn("ceo-mic", listening && "ceo-mic-on"),
+      title: listening ? "Listening… press to stop" : "Speak instead of typing (nothing sends until you press Send)",
+      "aria-pressed": listening ? "true" : "false", onClick: toggle,
+    }, h(Icon, { name: "mic" }));
+  }
+
+  // v0.7: "Needs your yes" beside the team. The exact action is shown in
+  // full; an action too long to show in a line, or one recorded before
+  // previews existed, is approved on the Approvals tab instead.
+  var YES_ACTION_MAX = 140;
+  function yesAction(t) {
+    if (!t.action_tool) return { text: null, full: true };
+    var parsed = null;
+    try { parsed = t.action_preview ? JSON.parse(t.action_preview) : null; } catch (e) { parsed = null; }
+    if (!parsed || parsed.truncated) return { text: t.action_tool, full: false };
+    var args = parsed.arguments || {};
+    var bits = Object.keys(args).map(function (k) {
+      var v = args[k];
+      return k + "=" + (typeof v === "string" ? v : JSON.stringify(v));
+    });
+    var text = t.action_tool + (bits.length ? " " + bits.join(" ") : "");
+    return { text: text, full: text.length <= YES_ACTION_MAX };
+  }
+
+  function YesCard(props) {
+    var t = props.task;
+    var key = t.task_id;
+    var act = yesAction(t);
+    var busy = props.busy === "approve:" + key;
+    return h("div", { className: "ceo-yes-card" },
+      h("div", { className: "ceo-yes-head" },
+        h("span", { className: "ceo-yes-kicker" }, t.approval_required ? "Type 1 · needs you" : "Needs you"),
+        h("span", { className: "ceo-yes-from" }, "from " + props.seatName)),
+      h("div", { className: "ceo-yes-title", title: "Written by the agent; check the action below" }, t.title || "(untitled task)"),
+      act.text
+        ? h("div", { className: "ceo-yes-action" },
+            h("span", { className: "ceo-yes-action-label" }, "Exact action"),
+            h("code", null, act.full ? act.text : act.text + " …"))
+        : h("p", { className: "ceo-note" }, "No action recorded: approving lets it be assigned."),
+      h("div", { className: "ceo-approval-actions" },
+        act.full
+          ? h(Button, {
+              className: "ceo-approve", disabled: busy,
+              onClick: function () { props.onApprove(key, t.confirm_code); },
+            }, busy ? "Approving…" : (t.action_tool ? "Approve exactly this" : "Approve"))
+          : null,
+        h(Button, { onClick: props.onOpen }, act.full ? "Details" : "Review the full action")));
+  }
+
   function OrgNode(props) {
     var node = props.node;
     var selected = props.selectedSeat === node.seat;
     var live = isLive(node.last_activity);
     var changedSeats = props.changedSeats || {};
     var gaps = (node.missing || []).length;
-    var name = node.display_name || node.seat;
+    var name = seatTitle(node);
     return h("li", null,
       h("button", {
         type: "button",
@@ -1750,7 +1836,7 @@ function createCeoChatWire(deps) {
     }
 
     var placeholder = conn === "open"
-      ? ("Message " + displayName + "…")
+      ? ("Talk to " + displayName + ", or just say what you need…")
       : (conn === "connecting" || conn === "retrying")
         ? "Connecting to Hermes… you can type now"
         : "Not connected to Hermes. Press Retry above";
@@ -1880,6 +1966,7 @@ function createCeoChatWire(deps) {
             if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend(); }
           },
         }),
+        h(MicButton, { onText: function (said) { setInput(function (prev) { return prev && prev.trim() ? prev.replace(/\s*$/, " ") + said : said; }); } }),
         conv.running
           ? h(Button, { onClick: doStop }, "Stop")
           : h(Button, { disabled: conv.creating || !input.trim(), onClick: doSend }, conv.creating ? "Opening…" : "Send"),
@@ -2103,6 +2190,7 @@ function createCeoChatWire(deps) {
       globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0 0c2.5-2.4 3.8-5.4 3.8-9S14.5 5.4 12 3m0 18c-2.5-2.4-3.8-5.4-3.8-9S9.5 5.4 12 3M3.5 9h17M3.5 15h17",
       refresh: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7",
       chat: "M4 5h16v11H9l-5 4V5Z",
+      mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Zm-7 8a7 7 0 0 0 14 0M12 18v3",
     };
     return h("svg", { viewBox: "0 0 24 24", width: 15, height: 15, fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
       h("path", { d: paths[props.name] }));
@@ -2377,12 +2465,11 @@ function createCeoChatWire(deps) {
           h("span", { className: "ceo-stat-value" }, String(value)));
       }
       var strip = h("div", { className: "ceo-stats" },
-        stat("Tasks", summary.tasks_total, "gold", "▤", "board", "All tasks on the board", false),
-        stat("Running", running, "teal", "▶", "activity", running ? "Work happening right now — see who's on it" : "Nothing running right now", running > 0),
-        stat("Stuck", stuck, "red", "⚠", "activity", stuck ? "Blocked or failed — needs a look" : "Nothing stuck", stuck > 0),
-        stat("Needs your OK", pending, "amber", "◷", "approvals", pending ? "Waiting for you to approve" : "Nothing waiting on you", pending > 0),
-        stat("Verified", c.verified || 0, "green", "✓", "board", "Done and checked", false),
-        stat("Runs", summary.total_runs, "teal", "▸", "board", "Plans the team has run", false));
+        stat("Waiting on you", pending, "gold", "◷", "approvals", pending ? "Waiting for you to approve" : "Nothing waiting on you", pending > 0),
+        stat("Running now", running, "green", "▶", "activity", running ? "Work happening right now — see who's on it" : "Nothing running right now", running > 0),
+        stat("Stuck", stuck, "amber", "⚠", "activity", stuck ? "Blocked or failed — needs a look" : "Nothing stuck", stuck > 0),
+        stat("Done", c.completed || 0, "teal", "✓", "board", "Completed, not verified yet", false),
+        stat("Verified by you", c.verified || 0, "plain", "✓✓", "board", "Done and checked by you", false));
       if (!summary.empty) return strip;
       return h("div", null, strip,
         h("p", { className: "ceo-note" }, "No tasks yet — the registry is empty. Ask any seat for something in the chat bar below, and it shows up here."));
@@ -2457,6 +2544,11 @@ function createCeoChatWire(deps) {
                   })
                 : h(EmptyState, null, "No tasks for this seat yet."))
               : null),
+          h("div", { className: "ceo-side" },
+            renderYes(),
+            h("div", { className: "ceo-talk-tip" },
+              h("span", { className: "ceo-talk-kicker" }, "Just talk"),
+              h("span", null, "\u201cAsk finance to price the January bundle\u201d or \u201cwhat's stuck today?\u201d Typed or by voice. No slash commands.")),
           h("div", { className: "ceo-live-panel" },
             h("h3", null, "Live activity"),
             liveSeats.length
@@ -2475,7 +2567,38 @@ function createCeoChatWire(deps) {
               : h(EmptyState, null, "No seats yet."),
             roster.snapshot_loaded
               ? null
-              : h("p", { className: "ceo-note" }, "Showing the default team — no install settings found yet."))));
+              : h("p", { className: "ceo-note" }, "Showing the default team — no install settings found yet.")))));
+    }
+
+    function approveTask(id, code) {
+      doWrite("approve:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/approve", code ? { confirm: code } : {}));
+    }
+
+    function renderYes() {
+      if (!approvals) return null;
+      var pending = approvals.pending || [];
+      var seatsBy = {};
+      (roster ? roster.seats || [] : []).forEach(function (s) { seatsBy[s.seat] = s; });
+      return h("div", { className: "ceo-yes" },
+        h("div", { className: "ceo-yes-heading" },
+          h("h3", null, "Needs your yes"),
+          h("span", { className: "ceo-kicker" }, pending.length ? "Nothing runs before you approve" : "All clear")),
+        writeError && tab === "org" ? writeErrorBox() : null,
+        pending.length
+          ? pending.slice(0, 3).map(function (t) {
+              var s = seatsBy[t.seat];
+              return h(YesCard, {
+                key: t.task_id, task: t, busy: writeBusy,
+                seatName: s ? seatTitle(s) : (t.seat || "an unassigned seat"),
+                onApprove: approveTask,
+                onOpen: function () { setSelectedTaskId(t.task_id); setTab("approvals"); },
+              });
+            })
+          : h(EmptyState, null, "Nothing is waiting on you."),
+        pending.length > 3
+          ? h("button", { type: "button", className: "ceo-linklike", onClick: function () { setTab("approvals"); } },
+              "See all " + pending.length + " on the Approvals tab")
+          : null);
     }
 
     // How the team works. Shown on the org chart until a choice is made,
@@ -2612,9 +2735,40 @@ function createCeoChatWire(deps) {
           ? h(EmptyState, null, "No tasks in the registry yet. Create one from chat (ceo_task_create) — it appears here, with its real status, once it exists.")
           : filteredTasks.length === 0
             ? h(EmptyState, null, "No tasks in this view.")
-            : filteredTasks.map(function (t) {
-                return h(TaskCard, { key: t.task_id, task: t, selected: selectedTaskId === t.task_id, onSelect: setSelectedTaskId, changed: changed.tasks[t.task_id] });
-              }));
+            : filterStatus === "all"
+              ? renderColumns(filteredTasks)
+              : filteredTasks.map(function (t) {
+                  return h(TaskCard, { key: t.task_id, task: t, selected: selectedTaskId === t.task_id, onSelect: setSelectedTaskId, changed: changed.tasks[t.task_id] });
+                }));
+    }
+
+    // v0.7: the board as status columns, the same lanes as Hermes Kanban.
+    var BOARD_COLUMNS = [
+      { id: "proposed", label: "Proposed", statuses: ["proposed"] },
+      { id: "approved", label: "Approved", statuses: ["approved", "assigned"] },
+      { id: "running", label: "Running", statuses: ["running"] },
+      { id: "stuck", label: "Stuck", statuses: ["blocked", "failed"] },
+      { id: "done", label: "Done", statuses: ["completed", "verified"] },
+    ];
+    function renderColumns(list) {
+      var rejected = list.filter(function (t) { return t.status === "rejected"; }).length;
+      return h("div", null,
+        h("div", { className: "ceo-columns" },
+          BOARD_COLUMNS.map(function (col) {
+            var rows = list.filter(function (t) { return col.statuses.indexOf(t.status) !== -1; });
+            return h("div", { key: col.id, className: "ceo-column ceo-column-" + col.id },
+              h("div", { className: "ceo-column-head" },
+                h("span", { className: "ceo-column-title" }, col.label),
+                h("span", { className: "ceo-column-count" }, String(rows.length))),
+              rows.length
+                ? rows.map(function (t) {
+                    return h(TaskCard, { key: t.task_id, task: t, selected: selectedTaskId === t.task_id, onSelect: setSelectedTaskId, changed: changed.tasks[t.task_id] });
+                  })
+                : h("span", { className: "ceo-column-empty" }, "Nothing here"));
+          })),
+        rejected
+          ? h("p", { className: "ceo-note" }, rejected + " rejected task" + (rejected === 1 ? " is" : "s are") + " hidden from the columns.")
+          : null);
     }
 
     function renderApprovals() {
@@ -2633,7 +2787,7 @@ function createCeoChatWire(deps) {
                 changed: changed.tasks[t.task_id],
                 seats: roster ? roster.seats : [],
                 busy: writeBusy,
-                onApprove: function (id, code) { doWrite("approve:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/approve", code ? { confirm: code } : {})); },
+                onApprove: approveTask,
                 onReject: function (id) { doWrite("reject:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/reject", {})); },
                 onAssign: function (id, seat) { doWrite("assign:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/assign", { owner: seat })); },
               });
@@ -2651,11 +2805,12 @@ function createCeoChatWire(deps) {
         h("p", { className: "ceo-note" }, approvals.decisions_note || ""));
     }
 
+    var pendingCount = approvals ? (approvals.pending_count || 0) : 0;
     var tabs = [
-      { id: "org", label: "Org Chart" },
+      { id: "org", label: "Team" },
+      { id: "board", label: "Board" },
+      { id: "approvals", label: pendingCount ? "Approvals · " + pendingCount : "Approvals" },
       { id: "activity", label: "Activity" },
-      { id: "board", label: "Task Board" },
-      { id: "approvals", label: "Approvals" },
     ];
 
     function openBrowser() {
@@ -2672,6 +2827,9 @@ function createCeoChatWire(deps) {
 
     return h("div", { className: "ceo-pack" },
       h("div", { className: "ceo-topbar" },
+        h("div", { className: "ceo-brand-row" },
+        h("span", { className: "ceo-brand", "aria-label": "myCEO Pack" },
+          h("span", { className: "ceo-brand-my" }, "my"), "CEO Pack"),
         h("div", { className: "ceo-tabs", role: "tablist" },
           tabs.map(function (t) {
             return h("button", {
@@ -2679,7 +2837,7 @@ function createCeoChatWire(deps) {
               className: cn("ceo-tab", tab === t.id && "ceo-tab-active"),
               onClick: function () { setTab(t.id); },
             }, t.label);
-          })),
+          }))),
         h("div", { className: "ceo-toolbar" },
           org
             ? h("button", {
@@ -2688,7 +2846,7 @@ function createCeoChatWire(deps) {
                 title: org.ceo_on ? "myCEO Pack is on for your whole team. Click to turn it off everywhere." : "myCEO Pack is off for your whole team. Click to turn it on everywhere.",
                 disabled: writeBusy === "org-on",
                 onClick: function () { doWrite("org-on", postJSON("/org/on", { on: !org.ceo_on })); },
-              }, h("span", { className: "ceo-dot " + (org.ceo_on ? "ceo-dot-ok" : "ceo-dot-off") }), org.ceo_on ? "CEO on" : "CEO off")
+              }, h("span", { className: "ceo-dot " + (org.ceo_on ? "ceo-dot-ok" : "ceo-dot-off") }), org.ceo_on ? "Team on" : "Team off")
             : null,
           h("button", {
             type: "button", className: cn("ceo-tool ceo-tool-icon", chatOpen && "ceo-tool-active"),

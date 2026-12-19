@@ -1600,3 +1600,45 @@
 .ceo-mic:hover { background: color-mix(in srgb, var(--ceo-teal) 12%, transparent); }
 .ceo-mic-on { color: var(--color-destructive, #c0392b); animation: ceo-pulse 1.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .ceo-mic-on { animation: none; } }
+
+/* v0.7 preview fixes (Dec 19): phone layout, hiding approval cards, quick add. */
+@media (max-width: 900px) { .ceo-org-layout { grid-template-columns: minmax(0, 1fr); } }
+.ceo-yes-head .ceo-yes-hide {
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-muted-foreground, #9a9a9a);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.ceo-yes-head .ceo-yes-hide:hover { background: color-mix(in srgb, var(--ceo-fg) 8%, transparent); color: var(--ceo-fg); }
+.ceo-yes-card { touch-action: pan-y; transition: transform 0.18s ease, opacity 0.18s ease; }
+.ceo-yes-card-swiping { transition: none; }
+.ceo-yes-folded { padding: 8px 0; }
+.ceo-board-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 10px; }
+.ceo-board-head .ceo-note { margin: 0; }
+.ceo-pack .ceo-new-task {
+  border-color: var(--color-warning, #d4a017) !important;
+  color: var(--color-warning, #d4a017);
+  font-weight: 700;
+}
+.ceo-column-add {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--color-warning, #d4a017);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.ceo-detail-error { margin: 8px 0; }
+@media (prefers-reduced-motion: reduce) { .ceo-yes-card { transition: none; } }
+/* The live list scrolls inside its own box, so it stays short and readable
+   above the chat bar. */
+.ceo-live-panel { max-height: 360px; overflow-y: auto; }

@@ -58,3 +58,24 @@ class TestInitials(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPreviewFixes(unittest.TestCase):
+    """Dec 19 preview feedback: swipe-to-hide approvals, phone layout, quick add, tap opens details."""
+
+    def test_hide_approvals_never_decides(self):
+        self.assertIn("var SWIPE_HIDE_PX = 90;", JS)
+        hide = JS[JS.index("function hideYes"):JS.index("function renderYes")]
+        self.assertNotIn("/reject", hide)
+        self.assertNotIn("/approve", hide)
+        self.assertIn("HIDDEN_YES_KEY", JS)
+
+    def test_phone_layout(self):
+        self.assertIn("@media (max-width: 900px) { .ceo-org-layout { grid-template-columns: minmax(0, 1fr); } }", CSS)
+        self.assertGreater(CSS.rindex("@media (max-width: 900px) { .ceo-org-layout"), CSS.rindex("grid-template-columns: minmax(0, 1fr) 360px"))
+        self.assertIn("useState(function () { return !isNarrowScreen(); })", JS)
+
+    def test_quick_add_and_details_everywhere(self):
+        self.assertIn('"+ New task"', JS)
+        self.assertIn('"+ Add"', JS)
+        self.assertEqual(JS.count("renderDetail()"), 4)  # Team, Board, Approvals + the definition

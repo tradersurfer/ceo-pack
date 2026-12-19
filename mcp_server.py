@@ -66,6 +66,35 @@ _WRITES = {
     "ceo_task_verify", "ceo_task_delete", "ceo_run_create",
 }
 _DESTRUCTIVE = {"ceo_task_delete"}
+# Plain display titles, so no tool name reads as more than the tool does.
+TOOL_TITLES = {
+    "ceo_assign": "Draft a task assignment",
+    "ceo_brief": "Draft a goal brief",
+    "ceo_choose_model": "Suggest a model for a job",
+    "ceo_closeout_checklist": "Quarter or month closeout checklist",
+    "ceo_daily_check": "Daily board check",
+    "ceo_decision_log": "Write up a decision entry",
+    "ceo_orchestrate": "Draft a step-by-step work plan",
+    "ceo_performance_check": "Performance review template",
+    "ceo_roster": "Show the leadership seats",
+    "ceo_route": "Suggest which seat owns a task",
+    "ceo_run_create": "Start a work run on the board",
+    "ceo_run_status": "Show a work run's progress",
+    "ceo_status_check": "Check a result's status",
+    "ceo_task_assign": "Assign a board task",
+    "ceo_task_complete": "Mark a board task completed",
+    "ceo_task_create": "Add a task to the board",
+    "ceo_task_delete": "Delete a board task",
+    "ceo_task_list": "List board tasks",
+    "ceo_task_start": "Start a board task",
+    "ceo_task_status": "Show a board task's details",
+    "ceo_task_verify": "Mark a board task verified",
+    "ceo_tool_call": "Check a planned tool call",
+    "ceo_verify": "Check a tool result",
+    "q4_closeout_checklist": "Year-end closeout checklist",
+}
+assert set(TOOL_TITLES) == set(TOOL_NAMES), sorted(set(TOOL_NAMES) ^ set(TOOL_TITLES))
+
 TOOL_HINTS = {
     name: {
         "readOnlyHint": name not in _WRITES,
@@ -86,9 +115,10 @@ async def _list_tools() -> list[types.Tool]:
     return [
         types.Tool(
             name=name,
+            title=TOOL_TITLES[name],
             description=SCHEMAS[name]["description"],
             inputSchema=SCHEMAS[name]["parameters"],
-            annotations=types.ToolAnnotations(**TOOL_HINTS[name]),
+            annotations=types.ToolAnnotations(title=TOOL_TITLES[name], **TOOL_HINTS[name]),
             **extra,
         )
         for name in TOOL_NAMES

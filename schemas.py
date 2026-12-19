@@ -135,12 +135,7 @@ CEO_CHOOSE_MODEL = {
 
 CEO_TOOL_CALL = {
     "name": "ceo_tool_call",
-    "description": (
-        "Validate a tool-call envelope before dispatch: exact tool name, "
-        "JSON arguments, no credential keys or values (nested included), "
-        "required fields, and an approval flag. This validates the call; "
-        "it does not execute an external tool by itself."
-    ),
+    "description": "Check a planned call to another CEO Pack tool before it is made: that the tool name is one CEO Pack knows, the arguments are JSON with the required fields, no passwords or keys are included, and whether owner approval is needed. It only checks and returns the result; it runs nothing and saves nothing.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -263,7 +258,7 @@ CEO_ROSTER = {
 
 CEO_TASK_CREATE = {
     "name": "ceo_task_create",
-    "description": "Add a task to the owner's CEO Pack board, saved to their account, with a title, an owner seat, and an optional due date. Returns a task_id. A new task starts as 'proposed'. A Type 1 task (external, priced, legal, financial, or irreversible) waits for the owner's approval before it can start.",
+    "description": "Add one task to the owner's CEO Pack board. Give a title and a seat; a due date, description and owner are optional. Returns the new task_id. The task starts as 'proposed'. Tasks marked as needing approval cannot start until the owner approves them.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -338,7 +333,7 @@ CEO_TASK_ASSIGN = {
 
 CEO_TASK_COMPLETE = {
     "name": "ceo_task_complete",
-    "description": "Mark a task on the owner's CEO Pack board as completed once its work is done. It saves the new status and a history entry to the owner's account. Only a task that is running can be completed; start it first with ceo_task_start. A completed, verified, or rejected task cannot change again. Completed is not the same as verified: check the result with ceo_task_verify.",
+    "description": "Change one task on the owner's CEO Pack board from running to completed. Give the task_id, and optionally who completed it. Only a running task can be completed; a task that has not started needs ceo_task_start first. This does not verify the task; use ceo_task_verify for that.",
     "parameters": {
         "type": "object",
         "properties": {

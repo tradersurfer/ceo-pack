@@ -39,6 +39,11 @@ class ToolHintTests(unittest.TestCase):
             self.assertEqual(a.destructiveHint, name == "ceo_task_delete", name)
             self.assertFalse(a.openWorldHint, name)
 
+    def test_every_tool_has_a_plain_title(self):
+        for name, tool in self.tools.items():
+            self.assertTrue(tool.title, name)
+            self.assertEqual(tool.annotations.title, tool.title, name)
+
 
 if __name__ == "__main__":
     unittest.main()

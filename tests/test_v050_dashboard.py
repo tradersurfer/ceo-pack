@@ -460,6 +460,8 @@ class TestErrorsVisible(DashboardBase):
             "/chat/turn",
             "/org/mode",
             "/org/on",
+            "/runs/{run_id}/confirm",    # owner-only, 0.7 goal intake
+            "/runs/{run_id}/discard",    # owner-only, 0.7 goal intake
             "/seats/{seat}/profile",
             "/tasks",
             "/tasks/{task_id}/approve",

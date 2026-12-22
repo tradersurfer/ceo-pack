@@ -9,7 +9,7 @@ Your AI C-suite inside Hermes. Say what your business needs in plain words — t
 </p>
 
 <p align="center">
-  <strong>v0.7.0 · Hermes 1.0+ (Olympus) · Dashboard + chat bin + Desktop page · 22 tools</strong>
+  <strong>v0.7.0 · Hermes 1.0+ (Olympus) · Dashboard + chat bin + Desktop page · 24 tools</strong>
 </p>
 
 <p align="center">
@@ -49,6 +49,11 @@ CEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent wor
 - **CEO Pack follows along.** When a card starts, finishes or gets stuck, its task moves to running, completed or blocked on the CEO board, with the card's summary in the history. Task cards show a "Kanban · working / needs input / done" chip.
 - **The same rules hold.** Only *assigned* tasks go on the board, so a Type 1 task waits for your approval first. A finished card makes a task *completed*, never *verified*: you still verify.
 - You need Hermes' kanban tools turned on where you chat (`hermes tools enable kanban --platform <platform>`) and the gateway running (it hosts the dispatcher).
+
+**Goal intake: one goal in, a checked task list out.** Say "turn our Q1 goal into tasks" (or type `/goal`). The head seat drafts the breakdown: one task per job, each with one seat, an optional due date, the order between them, and which ones are Type 1. Nothing exists yet.
+
+- **You check it before it's real.** `/goal-confirm <run_id>` shows the numbered draft and a confirm code; `/goal-confirm <run_id> <code>` creates exactly those tasks. The dashboard's Approvals tab shows the same draft under "Goals waiting for you" with "Confirm exactly these tasks" and "Discard". The agent never sees the code and has no confirm tool.
+- **The rules don't change.** Ordinary tasks are assigned to their seat on confirm, ready for `/ceo-board`. Type 1 tasks wait for `/task-approve` as always. `/goal-discard <run_id>` drops a draft.
 
 **Get connected now shows versions.** Each seat's pill shows the CEO Pack version it runs. When a seat is behind, the card shows Hermes' own update command (`--force`, pinned) for you to run.
 
@@ -184,7 +189,7 @@ Each seat runs on a model route or a Hermes profile route, configured with `/ceo
 
 ## Tools
 
-22 tools. The chat tools:
+24 tools. The chat tools:
 
 | Group | Tools |
 |---|---|
@@ -192,8 +197,9 @@ Each seat runs on a model route or a Hermes profile route, configured with `/ceo
 | Closeout & checks | `q4_closeout_checklist`, `ceo_closeout_checklist`, `ceo_daily_check`, `ceo_performance_check`, `ceo_status_check` |
 | Tasks & runs (v0.5.0) | `ceo_task_create`, `ceo_task_status`, `ceo_task_list`, `ceo_task_assign`, `ceo_task_complete`, `ceo_run_create`, `ceo_run_status` |
 | Hermes Kanban (v0.7) | `ceo_board_start`, `ceo_board_plan` |
+| Goal intake (v0.7) | `ceo_goal_draft` |
 
-Slash commands: `/ceo`, `/q4`, `/orchestrate`, plus `/brief`, `/assign`, `/verify`, `/log`, `/decision`, `/route`, `/models`, `/weekly-pulse`, `/closeout`, `/q1`, `/q2`, `/q3`, `/monthly-closeout`, `/daily-checks`, `/eod-checks`, `/performance-checks`, `/status-check`, `/roster`, `/task-create`, `/task-status`, `/task-list`, `/task-approve`, `/task-assign`, `/task-complete`, `/run-create`, `/run-status`, `/ceo-board`, and `/ceo delegation`.
+Slash commands: `/ceo`, `/q4`, `/orchestrate`, plus `/brief`, `/assign`, `/verify`, `/log`, `/decision`, `/route`, `/models`, `/weekly-pulse`, `/closeout`, `/q1`, `/q2`, `/q3`, `/monthly-closeout`, `/daily-checks`, `/eod-checks`, `/performance-checks`, `/status-check`, `/roster`, `/task-create`, `/task-status`, `/task-list`, `/task-approve`, `/task-assign`, `/task-complete`, `/run-create`, `/run-status`, `/ceo-board`, `/goal`, `/goal-confirm`, `/goal-discard`, and `/ceo delegation`.
 
 Every slash command is analyze-first: it reads your words and works out the tool's inputs before calling it, asking ONE short question when something required is missing — never a bare pointer. The `ceo-pack-usage` skill ships in the plugin with the whole flow in plain words.
 

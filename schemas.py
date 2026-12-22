@@ -435,3 +435,40 @@ CEO_BOARD_PLAN = {
         "required": ["run_id"],
     },
 }
+
+
+CEO_GOAL_DRAFT = {
+    "name": "ceo_goal_draft",
+    "description": (
+        "Draft a goal's breakdown into seat tasks (v0.7). Saves a draft only: no task exists until the owner "
+        "confirms it with /goal-confirm or the dashboard, and you cannot confirm it. Give one item per job, each "
+        "owned by one seat. depends_on lists the numbers of earlier items that must finish first. Risky items are "
+        "Type 1 automatically and wait for the owner's approval after confirmation. After the owner confirms, "
+        "Type 2 tasks are assigned to their seats and /ceo-board puts the run on Hermes Kanban."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "goal": {"type": "string", "description": "The goal in one plain sentence."},
+            "items": {
+                "type": "array",
+                "description": "1-20 seat tasks, in order.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "seat": {"type": "string", "description": "CEO, CFO, COO, CTO, CMO, CLO, Chief of Staff or CRO."},
+                        "title": {"type": "string", "description": "Short task title."},
+                        "description": {"type": "string", "description": "What done looks like."},
+                        "due_date": {"type": "string", "description": "Optional YYYY-MM-DD."},
+                        "depends_on": {"type": "array", "items": {"type": "integer"},
+                                       "description": "Numbers (1-based) of earlier items this one waits for."},
+                        "approval_required": {"type": "boolean", "description": "Ask for owner approval (Type 1). You can ask for it, never waive it."},
+                        "risk_flags": {"type": "array", "items": {"type": "string"}, "description": "Risk flags; any flag makes the item Type 1."},
+                    },
+                    "required": ["seat", "title"],
+                },
+            },
+        },
+        "required": ["goal", "items"],
+    },
+}

@@ -571,6 +571,141 @@ def set_task_run_plan(run_id: str, plan_json: str, db_path: Optional[str] = None
         return conn.total_changes > 0
 
 
+# ---------- Goal intake (v0.7 phase 2) ----------
+# A goal becomes registry work only after the owner confirms a breakdown.
+# The model drafts it (ceo_goal_draft): a run in status 'draft' whose
+# plan_json holds the items, and no tasks, so nothing can be assigned,
+# put on the board or run. The owner confirms the exact breakdown they
+# were shown (/goal-confirm or the dashboard, with its confirm code); then
+# every task and dependency is written in one transaction, and Type 2
+# tasks are assigned to their seat's profile, ready for /ceo-board.
+
+GOAL_MAX_ITEMS = 20
+GOAL_DRAFT = "draft"
+GOAL_DISCARDED = "discarded"
+
+
+def create_goal_draft(goal: str, head_seat: str, items: list, model_key: str = "free_default",
+                      db_path: Optional[str] = None) -> str:
+    """Store a validated breakdown as a draft run. ``items`` come from
+    ceo_goal_draft, already checked: each has seat, title, description,
+    due_date, depends_on (1-based numbers of earlier items) and
+    approval_required. Text is stored redacted. Returns the run id."""
+    if not isinstance(items, list) or not 1 <= len(items) <= GOAL_MAX_ITEMS:
+        raise ValueError("a goal draft needs 1-%d items" % GOAL_MAX_ITEMS)
+    clean = []
+    for n, it in enumerate(items, start=1):
+        deps = sorted({int(d) for d in (it.get("depends_on") or [])})
+        if any(d < 1 or d >= n for d in deps):
+            raise ValueError("item %d may only depend on earlier items" % n)
+        clean.append({
+            "n": n,
+            "seat": it["seat"],
+            "title": _redact(it["title"]),
+            "description": _redact(it.get("description") or ""),
+            "due_date": it.get("due_date") or None,
+            "depends_on": deps,
+            "approval_required": bool(it.get("approval_required")),
+            "risk_flags": list(it.get("risk_flags") or []),
+        })
+    plan = json.dumps({"kind": "goal_draft", "version": 1, "items": clean}, sort_keys=True)
+    with _connect(db_path, immediate=True) as conn:
+        run_id = _insert_run_conn(conn, goal, head_seat, model_key, status=GOAL_DRAFT)
+        conn.execute("UPDATE task_runs SET plan_json = ? WHERE run_id = ?", (plan, run_id))
+    return run_id
+
+
+def goal_draft(run: Optional[dict]) -> Optional[dict]:
+    """The stored breakdown of a draft run (or None if it is not one)."""
+    if not run or not run.get("plan_json"):
+        return None
+    try:
+        plan = json.loads(run["plan_json"])
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(plan, dict) or plan.get("kind") != "goal_draft" or not isinstance(plan.get("items"), list):
+        return None
+    return plan
+
+
+def goal_confirm_code(run: Optional[dict]) -> Optional[str]:
+    """Short code for the exact breakdown (goal + items) the owner was
+    shown. A breakdown changed after the owner looked gets a new code."""
+    if not goal_draft(run):
+        return None
+    digest = hashlib.sha256(("%s\n%s" % (run.get("goal") or "", run["plan_json"])).encode("utf-8")).hexdigest()
+    return confirm_code(digest)
+
+
+def confirm_goal(run_id: str, code: Optional[str], actor: str, owner_for=None,
+                 db_path: Optional[str] = None) -> dict:
+    """Owner-only: turn a draft into tasks. One transaction: the run must
+    still be a draft and the code must match the breakdown as stored, then
+    every task and dependency is written and Type 2 tasks are assigned to
+    ``owner_for(seat)`` (default: this agent's profile). Type 1 tasks stay
+    proposed until the owner approves them. Returns {ok, reason, ...}."""
+    owner_for = owner_for or (lambda seat: current_profile())
+    given = (code or "").strip().lower()
+    with _connect(db_path, immediate=True) as conn:
+        row = conn.execute("SELECT * FROM task_runs WHERE run_id = ?", (run_id,)).fetchone()
+        if row is None:
+            return {"ok": False, "reason": "not_found"}
+        run = dict(row)
+        if run.get("status") != GOAL_DRAFT:
+            return {"ok": False, "reason": "not_draft", "run_status": run.get("status")}
+        plan = goal_draft(run)
+        if plan is None:
+            return {"ok": False, "reason": "not_draft", "run_status": run.get("status")}
+        expected = goal_confirm_code(run)
+        if not given or given != expected:
+            return {"ok": False, "reason": "code_mismatch"}
+        ids, assigned, waiting = {}, [], []
+        for it in plan["items"]:
+            n = int(it["n"])
+            tid = _insert_task_conn(
+                conn, run_id, it["seat"], it["title"], description=it.get("description") or "",
+                task_key="goal:%d" % n, due_date=it.get("due_date"),
+                approval_required=bool(it.get("approval_required")), risk_flags=it.get("risk_flags") or [],
+                metadata={"goal_item": n})
+            ids[n] = tid
+            for d in it.get("depends_on") or []:
+                conn.execute("INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES (?, ?)",
+                             (tid, ids[int(d)]))
+            if it.get("approval_required"):
+                waiting.append(tid)
+                continue
+            owner = owner_for(it["seat"]) or current_profile()
+            now = datetime.now(timezone.utc).isoformat()
+            conn.execute("UPDATE tasks SET owner = ?, status = 'assigned', updated_at = ? WHERE id = ? AND status = 'proposed'",
+                         (owner, now, tid))
+            _log_history(conn, tid, "proposed", "assigned", actor, "Assigned to %s when the owner confirmed the goal" % owner)
+            assigned.append(tid)
+        conn.execute("UPDATE task_runs SET status = 'planned', updated_at = ? WHERE run_id = ? AND status = ?",
+                     (datetime.now(timezone.utc).isoformat(), run_id, GOAL_DRAFT))
+    return {"ok": True, "reason": None, "run_id": run_id, "task_ids": [ids[k] for k in sorted(ids)],
+            "assigned": assigned, "awaiting_approval": waiting}
+
+
+def discard_goal(run_id: str, db_path: Optional[str] = None) -> dict:
+    """Owner-only: drop a draft. Only a draft can be discarded; nothing
+    else about the registry changes."""
+    with _connect(db_path, immediate=True) as conn:
+        cur = conn.execute("UPDATE task_runs SET status = ?, updated_at = ? WHERE run_id = ? AND status = ?",
+                           (GOAL_DISCARDED, datetime.now(timezone.utc).isoformat(), run_id, GOAL_DRAFT))
+        if cur.rowcount == 1:
+            return {"ok": True, "reason": None}
+        row = conn.execute("SELECT status FROM task_runs WHERE run_id = ?", (run_id,)).fetchone()
+    return {"ok": False, "reason": "not_found" if row is None else "not_draft"}
+
+
+def get_goal_drafts(limit: int = 20, db_path: Optional[str] = None) -> list[dict]:
+    """Draft runs waiting for the owner, newest first."""
+    with _connect(db_path) as conn:
+        rows = conn.execute("SELECT * FROM task_runs WHERE status = ? ORDER BY created_at DESC LIMIT ?",
+                            (GOAL_DRAFT, max(0, int(limit)))).fetchall()
+    return [dict(r) for r in rows]
+
+
 # ---------- Tasks ----------
 
 def create_task(

@@ -37,6 +37,9 @@ class TestMatches(unittest.TestCase):
         ("close the books for this month", "ceo_closeout_checklist"),
         ("put this run on the kanban board", "ceo_board_start"),
         ("how's the CFO doing lately", "ceo_performance_check"),
+        ("turn our Q1 goal into tasks for the team", "ceo_goal_draft"),
+        ("break this into tasks: launch the wholesale price list by March", "ceo_goal_draft"),
+        ("draft the tasks for opening the second store", "ceo_goal_draft"),
     ]
 
     def test_each_phrase_reaches_its_tool(self):

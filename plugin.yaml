@@ -30,6 +30,7 @@ provides_tools:
   - ceo_run_status
   - ceo_board_plan
   - ceo_board_start
+  - ceo_goal_draft
 provides_hooks:
   - post_tool_call
   - pre_tool_call

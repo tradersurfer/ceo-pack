@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **v0.7 phase 2: goal intake.** One goal in, a checked task list out.
+  - New tool `ceo_goal_draft` and slash command `/goal`, or plain talk ("turn our Q1 goal into tasks"). The head seat drafts the breakdown: 1 to 20 tasks, each with one seat, a title, an optional description and due date, `depends_on` (earlier items only), and Type 1 when asked for, when risk flags are given, or when the words carry risk cues. The draft is stored on a `draft` run (text redacted) and creates no tasks. In seat-profile mode only the head seat's profile can draft.
+  - The owner confirms exactly what was drafted: `/goal-confirm <run_id>` shows the numbered breakdown and a confirm code (a hash of the goal and the stored breakdown); `/goal-confirm <run_id> <code>` creates the tasks and dependencies in one transaction. Ordinary tasks are assigned to their seat's owner (the seat's profile, or this agent), ready for `/ceo-board`; Type 1 tasks stay proposed for `/task-approve`. `/goal-discard <run_id>` drops a draft.
+  - Dashboard and Desktop page: "Goals waiting for you" on the Approvals tab with "Confirm exactly these tasks" and "Discard". `GET /approvals` adds `goal_drafts` and `goal_draft_count`; new routes `POST /runs/{id}/confirm` and `POST /runs/{id}/discard`.
+  - The model never sees the code and has no confirm tool: `pre_tool_call` now blocks any `ceo_*` name with `confirm` as well as `approve`. `ceo_task_create` and `POST /tasks` refuse draft and discarded runs. `ceo_run_status` shows a draft's items.
+  - Tests: `tests/test_v070_goal.py`; plain-talk phrases for goal intake.
+
 ## 0.7.0: the CEO board on Hermes Kanban
 
 Everything below shipped on main after 0.6.2. It includes the 0.6.3 follow-ups (dashboard avatars, chat turns), so 0.7.0 replaces a separate 0.6.3 release.

@@ -40,6 +40,10 @@ class TestMatches(unittest.TestCase):
         ("turn our Q1 goal into tasks for the team", "ceo_goal_draft"),
         ("break this into tasks: launch the wholesale price list by March", "ceo_goal_draft"),
         ("draft the tasks for opening the second store", "ceo_goal_draft"),
+        ("give me the daily brief", "ceo_daily_check"),
+        ("morning briefing please", "ceo_daily_check"),
+        ("what is my brief for today", "ceo_daily_check"),
+        ("what's late this week", "ceo_daily_check"),
     ]
 
     def test_each_phrase_reaches_its_tool(self):

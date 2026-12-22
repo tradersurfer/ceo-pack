@@ -244,6 +244,24 @@ with per-run `task_count` and `status_counts` (computed from
 | `stuck[]` | `tasks.get_stuck_tasks()` (sanitized). |
 | `recent_history[]` | `tasks.get_recent_history(50)` — history events with task title + seat. |
 
+### `GET /brief/daily` — the owner's daily brief (v0.7)
+Query param: `date` (optional, `YYYY-MM-DD`; default today on this machine). A bad date → 400. Read-only; built by `tasks.daily_brief`, the same data as `/daily-brief` and `ceo_daily_check`.
+
+| Field | Source |
+|---|---|
+| `date`, `generated_at`, `source` | The day read, when, and `"registry"`. |
+| `counts` | `shipped`, `running`, `stuck`, `blocked`, `overdue`, `due_today`, `waiting_approval`, `goal_drafts`, `to_verify`, `decided`. Full counts, even when a list is cut. |
+| `top3[]` | Up to 3 `{kind, task_id, seat, seat_label, text}`, most urgent first: `stuck`, `overdue`, `approval`, `goal_draft`, `due_today`, `blocked`, `verify`. |
+| `shipped[]` | Tasks that moved to completed or verified on that day (`shipped_as`). |
+| `running[]`, `stuck[]`, `blocked[]` | Running now; stuck is the same rule as `/activity` (`tasks.get_stuck_tasks`); blocked is blocked with retries left. |
+| `overdue[]`, `due_today[]` | Open tasks due before / on that day (same overdue rule as the task board). |
+| `waiting_approval[]`, `to_verify[]` | Type 1 tasks still `proposed`; `completed` tasks not yet verified. |
+| `goal_drafts[]` | Goal drafts waiting for the owner to confirm: `{run_id, goal, head_seat, items}` (`items` is a count). Owner view only. A top-3 entry for a draft has `kind: "goal_draft"`, `task_id: null` and `run_id`. |
+| `decided[]` | The owner's approve / reject calls on Type 1 tasks that day. |
+| `text` | The same brief in plain words (`tasks.render_daily_brief`). |
+
+Each list holds at most 25 entries `{task_id, title, seat, seat_label, status, due_date, run_id, approval_required}`; `seat_label` is the roster name ("myFinance (CFO)", or the owner's alias). Titles are stored redacted, so the brief can't show a secret the board didn't keep. History times are UTC and are counted on this machine's local day.
+
 ### `GET /approvals` — approval center
 | Field | Source |
 |---|---|

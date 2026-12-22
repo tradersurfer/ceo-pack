@@ -469,6 +469,26 @@ def activity():
     }
 
 
+@router.get("/brief/daily")
+def daily_brief(date: Optional[str] = None):
+    """v0.7 phase 2: the owner's daily brief, read from the registry only
+    (the same data /daily-brief and ceo_daily_check show)."""
+    _require_db()
+    day = None
+    if date is not None:
+        if not isinstance(date, str) or not date.strip():
+            raise HTTPException(status_code=400, detail="date must be YYYY-MM-DD.")
+        day = date.strip()
+    try:
+        brief = _tasks.daily_brief(day)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="date must be YYYY-MM-DD.")
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+    brief["text"] = _tasks.render_daily_brief(brief)
+    return brief
+
+
 @router.get("/approvals")
 def approvals():
     _require_db()

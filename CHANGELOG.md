@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **v0.7 phase 2: the daily CEO brief.** A morning read of the board, from the registry only (no model call, no writes).
+  - `tasks.daily_brief` puts the owner's top 3 first: stuck, late, Type 1 waiting for approval, due today, blocked, done-but-not-verified. Then it lists what shipped that day (completed or verified), what's running, stuck, blocked, late, due today, waiting for approval or for verification, and the owner's Type 1 decisions that day. "Today" is the machine's local date, the same day the board's overdue flag uses.
+  - Chat: new owner command `/daily-brief [YYYY-MM-DD]` prints it with no model call. `ceo_daily_check` now returns the live brief (`brief`, `brief_text`) next to its checklist, limited to the caller's seats in seat-profile mode. If the board can't be read it says so and gives no numbers. Plain talk: "give me the daily brief", "morning briefing", "what's late".
+  - Dashboard and Desktop: a **Today** card at the top of the Activity tab; each top-3 line opens its task. New read-only route `GET /brief/daily?date=`.
+  - Scheduling stays with Hermes: the owner can ask the agent to run it each morning with Hermes' scheduled jobs. CEO Pack never creates a schedule.
+  - With goal intake: goal drafts waiting for the owner count in the brief and can be one of the top 3 (that line opens the Approvals tab). Seat profiles don't see drafts.
+  - Tests: `tests/test_v070_daily_brief.py` (22); plain-talk phrases.
 - **v0.7 phase 2: goal intake.** One goal in, a checked task list out.
   - New tool `ceo_goal_draft` and slash command `/goal`, or plain talk ("turn our Q1 goal into tasks"). The head seat drafts the breakdown: 1 to 20 tasks, each with one seat, a title, an optional description and due date, `depends_on` (earlier items only), and Type 1 when asked for, when risk flags are given, or when the words carry risk cues. The draft is stored on a `draft` run (text redacted) and creates no tasks. In seat-profile mode only the head seat's profile can draft.
   - The owner confirms exactly what was drafted: `/goal-confirm <run_id>` shows the numbered breakdown and a confirm code (a hash of the goal and the stored breakdown); `/goal-confirm <run_id> <code>` creates the tasks and dependencies in one transaction. Ordinary tasks are assigned to their seat's owner (the seat's profile, or this agent), ready for `/ceo-board`; Type 1 tasks stay proposed for `/task-approve`. `/goal-discard <run_id>` drops a draft.

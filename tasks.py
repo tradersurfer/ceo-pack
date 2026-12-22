@@ -1547,6 +1547,204 @@ def get_stuck_tasks(db_path: Optional[str] = None) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+# ---------- Daily CEO brief (v0.7 phase 2) ----------
+# A read of the registry, nothing else: what shipped, what is moving, what
+# is stuck or late, and what waits on the owner. No model call, no writes,
+# so it is safe to run on a schedule. "Today" is this machine's local date,
+# the same day the dashboard's overdue flag uses.
+
+_BRIEF_OPEN = ("proposed", "approved", "assigned", "running", "blocked")
+_BRIEF_LIST_MAX = 25
+
+
+def _seat_words(seat: Optional[str]) -> str:
+    """'myFinance (CFO)', or the owner's alias, as the roster shows it."""
+    try:
+        try:
+            from . import orchestration as o
+        except ImportError:
+            import orchestration as o
+        return o.display_seat(seat) or str(seat)
+    except Exception:
+        return str(seat)
+
+
+def _brief_task(t: dict) -> dict:
+    return {"task_id": t.get("id"), "title": t.get("title"), "seat": t.get("seat"),
+            "seat_label": _seat_words(t.get("seat")),
+            "status": t.get("status"), "due_date": t.get("due_date"),
+            "run_id": t.get("run_id"), "approval_required": bool(t.get("approval_required"))}
+
+
+def _local_day(iso: Optional[str]) -> Optional[str]:
+    if not iso:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(iso))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone().date().isoformat()
+
+
+def daily_brief(day: Optional[str] = None, seats: Optional[frozenset] = None,
+                db_path: Optional[str] = None) -> dict:
+    """The owner's brief for *day* (ISO date, default today), built only
+    from the registry and limited to *seats* (``None``, i.e. ``ALL_SEATS``, = everything).
+
+    Raises ValueError for a malformed *day*.
+    """
+    from datetime import date as _date, timedelta as _td
+    today = _date.fromisoformat(day) if day else _date.today()
+    day_s = today.isoformat()
+    seat_sql, seat_params = _seat_clause(seats)
+    # History is stored in UTC; widen the window a day each side and pick
+    # the owner's local day in Python.
+    lo = (today - _td(days=1)).isoformat()
+    hi = (today + _td(days=2)).isoformat()
+    with _connect(db_path) as conn:
+        open_rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM tasks t WHERE t.status IN (%s)%s ORDER BY t.due_date IS NULL, t.due_date, t.created_at"
+            % (",".join("?" * len(_BRIEF_OPEN)), seat_sql),
+            _BRIEF_OPEN + seat_params).fetchall()]
+        to_verify = [dict(r) for r in conn.execute(
+            "SELECT * FROM tasks t WHERE t.status = 'completed'%s ORDER BY t.completed_at" % seat_sql,
+            seat_params).fetchall()]
+        events = [dict(r) for r in conn.execute(
+            """SELECT h.task_id, h.to_status, h.actor, h.at, t.title, t.seat, t.status, t.due_date,
+                      t.run_id, t.approval_required, t.id
+               FROM task_history h JOIN tasks t ON t.id = h.task_id
+               WHERE h.at >= ? AND h.at < ? AND h.to_status IN ('completed', 'verified', 'approved', 'rejected')%s
+               ORDER BY h.at, h.id""" % seat_sql,
+            (lo, hi) + seat_params).fetchall()]
+        stuck = [dict(r) for r in conn.execute(
+            """SELECT * FROM tasks t WHERE t.status IN ('blocked', 'failed')
+               AND (t.retry_count >= t.max_retries OR t.max_retries = 0)%s ORDER BY t.updated_at""" % seat_sql,
+            seat_params).fetchall()]
+
+    def _due(t):
+        try:
+            return _date.fromisoformat(str(t.get("due_date"))) if t.get("due_date") else None
+        except ValueError:
+            return None
+
+    overdue = [t for t in open_rows if _due(t) and _due(t) < today]
+    due_today = [t for t in open_rows if _due(t) == today]
+    running = [t for t in open_rows if t["status"] == "running"]
+    stuck_ids = {t["id"] for t in stuck}
+    blocked = [t for t in open_rows if t["status"] == "blocked" and t["id"] not in stuck_ids]
+    approvals = [t for t in open_rows if t["status"] == "proposed" and t.get("approval_required")]
+    # Goal drafts wait on the owner too. A draft belongs to no seat yet, so a
+    # seat-scoped caller doesn't see them (only the head seat drafts).
+    drafts = []
+    if seats is ALL_SEATS:
+        for run in get_goal_drafts(limit=_BRIEF_LIST_MAX, db_path=db_path):
+            plan = goal_draft(run) or {}
+            drafts.append({"run_id": run.get("run_id"), "goal": run.get("goal"),
+                           "head_seat": run.get("head_seat"), "items": len(plan.get("items") or [])})
+    todays = [e for e in events if _local_day(e.get("at")) == day_s]
+    shipped, seen = [], set()
+    for e in todays:
+        if e["to_status"] in ("completed", "verified") and e["task_id"] not in seen:
+            seen.add(e["task_id"])
+            shipped.append(e)
+    decided = [{"task_id": e["task_id"], "title": e["title"], "seat": e["seat"],
+                "decision": e["to_status"], "at": e["at"]}
+               for e in todays if e["to_status"] in ("approved", "rejected")
+               and e.get("approval_required") and str(e.get("actor") or "").startswith("owner")]
+
+    # Top 3: what needs the owner or is going wrong, most urgent first.
+    top: list = []
+    def _add(kind, t, words):
+        if len(top) < 3 and all(x["task_id"] != t.get("id") for x in top):
+            who = _seat_words(t.get("seat"))
+            top.append({"kind": kind, "task_id": t.get("id"), "seat": t.get("seat"), "seat_label": who,
+                        "text": words % {"title": t.get("title"), "who": who, "status": t.get("status"),
+                                         "due": t.get("due_date")}})
+    for t in stuck:
+        _add("stuck", t, 'Unstick "%(title)s" · %(who)s, %(status)s.')
+    for t in overdue:
+        _add("overdue", t, 'Late: "%(title)s" · %(who)s, due %(due)s.')
+    for t in approvals:
+        _add("approval", t, 'Approve or reject "%(title)s" · %(who)s. It waits for your yes.')
+    for d in drafts:
+        if len(top) < 3:
+            top.append({"kind": "goal_draft", "task_id": None, "run_id": d["run_id"], "seat": d["head_seat"],
+                        "seat_label": _seat_words(d["head_seat"]),
+                        "text": 'Check the goal draft "%s" (%d task%s): confirm or discard it.'
+                                % (d["goal"], d["items"], "" if d["items"] == 1 else "s")})
+    for t in due_today:
+        _add("due_today", t, 'Due today: "%(title)s" · %(who)s.')
+    for t in blocked:
+        _add("blocked", t, 'Blocked: "%(title)s" · %(who)s is waiting on something.')
+    for t in to_verify:
+        _add("verify", t, 'Check and verify "%(title)s" · %(who)s says it\'s done.')
+
+    cap = _BRIEF_LIST_MAX
+    return {
+        "date": day_s,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "counts": {"shipped": len(shipped), "running": len(running), "stuck": len(stuck),
+                   "blocked": len(blocked), "overdue": len(overdue), "due_today": len(due_today),
+                   "waiting_approval": len(approvals), "goal_drafts": len(drafts), "to_verify": len(to_verify), "decided": len(decided)},
+        "top3": top,
+        "shipped": [{**_brief_task(e), "status": e["status"], "shipped_as": e["to_status"]} for e in shipped[:cap]],
+        "running": [_brief_task(t) for t in running[:cap]],
+        "stuck": [_brief_task(t) for t in stuck[:cap]],
+        "blocked": [_brief_task(t) for t in blocked[:cap]],
+        "overdue": [_brief_task(t) for t in overdue[:cap]],
+        "due_today": [_brief_task(t) for t in due_today[:cap]],
+        "waiting_approval": [_brief_task(t) for t in approvals[:cap]],
+        "goal_drafts": drafts,
+        "to_verify": [_brief_task(t) for t in to_verify[:cap]],
+        "decided": decided[:cap],
+        "source": "registry",
+    }
+
+
+def render_daily_brief(b: dict) -> str:
+    """Plain-words text of a brief, for chat and scheduled sends."""
+    c = b["counts"]
+    lines = ["Daily brief for %s" % b["date"], ""]
+    if b["top3"]:
+        lines.append("Top %d for you:" % len(b["top3"]))
+        lines += ["%d. %s" % (i + 1, x["text"]) for i, x in enumerate(b["top3"])]
+    else:
+        lines.append("Nothing needs you right now.")
+    lines.append("")
+    def _sec(label, rows, extra=None):
+        if not rows:
+            return
+        lines.append("%s (%d):" % (label, len(rows)))
+        for r in rows[:10]:
+            bit = (" · " + extra(r)) if extra and extra(r) else ""
+            lines.append("- %s · %s%s" % (r.get("title"), r.get("seat_label") or r.get("seat"), bit))
+        if len(rows) > 10:
+            lines.append("- …and %d more" % (len(rows) - 10))
+    _sec("Shipped today", b["shipped"], lambda r: "verified" if r.get("shipped_as") == "verified" else "done, not verified yet")
+    _sec("Stuck", b["stuck"], lambda r: r.get("status"))
+    _sec("Blocked", b["blocked"])
+    _sec("Late", b["overdue"], lambda r: "due " + str(r.get("due_date")))
+    _sec("Due today", b["due_today"])
+    _sec("Waiting for your approval", b["waiting_approval"])
+    if b.get("goal_drafts"):
+        lines.append("Goals waiting for you to confirm (%d):" % len(b["goal_drafts"]))
+        for d in b["goal_drafts"][:10]:
+            lines.append("- %s · %d task%s · /goal-confirm %s" % (d["goal"], d["items"], "" if d["items"] == 1 else "s", d["run_id"]))
+    _sec("Done, waiting for you to verify", b["to_verify"])
+    _sec("Running now", b["running"])
+    if b["decided"]:
+        lines.append("You decided today: %d approved, %d rejected." % (
+            sum(1 for d in b["decided"] if d["decision"] == "approved"),
+            sum(1 for d in b["decided"] if d["decision"] == "rejected")))
+    if not any(c.values()):
+        lines.append("The board is empty for this day.")
+    lines.append("")
+    lines.append("From the CEO board only: counts are reads, not guesses. Approve with /task-approve, verify with /task-verify.")
+    return "\n".join(l for l in lines).rstrip()
+
+
 # ---------- Type 1 approval gate (Stage 1: warn/observe only) ----------
 # Warn mode is NOT enforcement: the hook observes every tool call and logs
 # what it WOULD have stopped; nothing is blocked and tokens are never

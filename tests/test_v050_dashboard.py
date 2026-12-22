@@ -495,7 +495,7 @@ class TestErrorsVisible(DashboardBase):
     def test_routes_cover_the_contract(self):
         paths = {path for _methods, path in _routes()}
         for expected in ("/", "/summary", "/roster", "/tasks", "/tasks/{task_id}",
-                         "/runs", "/runs/{run_id}", "/activity", "/approvals"):
+                         "/runs", "/runs/{run_id}", "/activity", "/approvals", "/brief/daily"):
             self.assertIn(expected, paths, expected)
 
 

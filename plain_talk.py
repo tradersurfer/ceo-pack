@@ -46,7 +46,9 @@ _RULES: List[Tuple[str, str, Tuple[str, ...]]] = [
     )),
     ("ceo_daily_check", "today's business check (shipped, stuck, waiting on approval)", (
         r"\b(?:daily|morning|end[- ]of[- ](?:the[- ])?day|eod|today'?s)\b.{0,12}\b(?:checks?|check[- ]in|review|rundown|recap)\b",
-        r"\bwhat(?:'s| is| got| was)\b.{0,12}\b(?:stuck|shipped|blocked)\b",
+        r"\bwhat(?:'s| is| got| was)\b.{0,12}\b(?:stuck|shipped|blocked|late|overdue|due today)\b",
+        r"\b(?:daily|morning|today'?s|end[- ]of[- ]day|eod)\b.{0,8}\bbrief(?:ing)?\b",
+        r"\bbrief(?:ing)?\b.{0,10}\b(?:for|of) today\b",
         r"\bhow did (?:we|the team|the business) do today\b",
         r"\bceo check\b",
     )),

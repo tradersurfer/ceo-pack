@@ -1657,3 +1657,23 @@
   word-break: break-word;
   background: color-mix(in srgb, var(--ceo-fg) 6%, transparent);
 }
+
+/* --- v0.7 phase 2: today's brief on the Activity tab ------------------
+ * Each top-3 line is a button that opens the task; it reads as a line of
+ * text, not a big button. */
+.ceo-pack .ceo-today { margin-bottom: 12px; }
+.ceo-pack .ceo-btn.ceo-link {
+  background: none;
+  border: none;
+  min-height: 0;
+  padding: 2px 0 !important;
+  text-align: left;
+  font: inherit;
+  font-size: 14px !important;
+  letter-spacing: normal;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: normal;
+}

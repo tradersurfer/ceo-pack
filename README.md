@@ -9,11 +9,11 @@ Your AI C-suite inside Hermes. Say what your business needs in plain words — t
 </p>
 
 <p align="center">
-  <strong>v0.7.0 · Hermes 1.0+ (Olympus) · Dashboard + chat bin + Desktop page · 24 tools</strong>
+  <strong>v0.7.1 · Hermes 1.0+ (Olympus) · Dashboard + chat bin + Desktop page · 24 tools</strong>
 </p>
 
 <p align="center">
-  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.7.0-orange" alt="Version 0.7.0" /></a>
+  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.7.1-orange" alt="Version 0.7.1" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license" /></a>
   <a href="https://github.com/NousResearch/hermes-agent"><img src="https://img.shields.io/badge/built%20for-Hermes%20Agent-yellow" alt="Built for Hermes Agent" /></a>
   <a href="https://github.com/tradersurfer/ceo-pack"><img src="https://img.shields.io/badge/tier-community-blue" alt="Community tier" /></a>
@@ -36,7 +36,7 @@ CEO Pack is not a chat wrapper. It is an orchestration layer for Hermes: you tal
 
 The full list of changes per version lives in the [changelog](./CHANGELOG.md).
 
-## What's new in v0.7.0: your CEO board on Hermes Kanban
+## What's new in v0.7: your CEO board on Hermes Kanban
 
 **Just talk.** Typed or by voice, plain words reach the right CEO Pack tool. "Plan our January launch", "who should own the pricing change?", "what's stuck today?", "we decided to raise prices 5%" and "close out Q3" all work with no slash command, and you never have to say "CEO Pack". Approvals still happen only with `/task-approve` or in the dashboard.
 
@@ -50,12 +50,12 @@ CEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent wor
 - **The same rules hold.** Only *assigned* tasks go on the board, so a Type 1 task waits for your approval first. A finished card makes a task *completed*, never *verified*: you still verify.
 - You need Hermes' kanban tools turned on where you chat (`hermes tools enable kanban --platform <platform>`) and the gateway running (it hosts the dispatcher).
 
-**Goal intake: one goal in, a checked task list out.** Say "turn our Q1 goal into tasks" (or type `/goal`). The head seat drafts the breakdown: one task per job, each with one seat, an optional due date, the order between them, and which ones are Type 1. Nothing exists yet.
+**New in v0.7.1 — goal intake: one goal in, a checked task list out.** Say "turn our Q1 goal into tasks" (or type `/goal`). The head seat drafts the breakdown: one task per job, each with one seat, an optional due date, the order between them, and which ones are Type 1. Nothing exists yet.
 
 - **You check it before it's real.** `/goal-confirm <run_id>` shows the numbered draft and a confirm code; `/goal-confirm <run_id> <code>` creates exactly those tasks. The dashboard's Approvals tab shows the same draft under "Goals waiting for you" with "Confirm exactly these tasks" and "Discard". The agent never sees the code and has no confirm tool.
 - **The rules don't change.** Ordinary tasks are assigned to their seat on confirm, ready for `/ceo-board`. Type 1 tasks wait for `/task-approve` as always. `/goal-discard <run_id>` drops a draft.
 
-**The daily brief: your morning read of the board.** Say "give me the daily brief" or "what's late?", or type `/daily-brief` (no model call, so it answers instantly). It reads the CEO board only and leads with your top 3: anything stuck or late, Type 1 work waiting for your yes, goal drafts waiting for you to confirm, what's due today, and finished work waiting for you to verify. Below that: what shipped today, what's running, what's blocked, and the Type 1 calls you made today.
+**New in v0.7.1 — the daily brief: your morning read of the board.** Say "give me the daily brief" or "what's late?", or type `/daily-brief` (no model call, so it answers instantly). It reads the CEO board only and leads with your top 3: anything stuck or late, Type 1 work waiting for your yes, goal drafts waiting for you to confirm, what's due today, and finished work waiting for you to verify. Below that: what shipped today, what's running, what's blocked, and the Type 1 calls you made today.
 
 - The dashboard's Activity tab opens with the same brief under **Today**; tap a line to open the task.
 - `ceo_daily_check` now returns the live brief with its checklist, so the agent leads with real counts and never makes up a number. In seat-profile mode a seat's agent sees only its own seat's work.

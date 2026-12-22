@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.7.1: goal intake and the daily CEO brief
+
+v0.7 phase 2. No changes to the gate, tickets or approvals beyond the confirm guard below.
+
 - **v0.7 phase 2: the daily CEO brief.** A morning read of the board, from the registry only (no model call, no writes).
   - `tasks.daily_brief` puts the owner's top 3 first: stuck, late, Type 1 waiting for approval, due today, blocked, done-but-not-verified. Then it lists what shipped that day (completed or verified), what's running, stuck, blocked, late, due today, waiting for approval or for verification, and the owner's Type 1 decisions that day. "Today" is the machine's local date, the same day the board's overdue flag uses.
   - Chat: new owner command `/daily-brief [YYYY-MM-DD]` prints it with no model call. `ceo_daily_check` now returns the live brief (`brief`, `brief_text`) next to its checklist, limited to the caller's seats in seat-profile mode. If the board can't be read it says so and gives no numbers. Plain talk: "give me the daily brief", "morning briefing", "what's late".

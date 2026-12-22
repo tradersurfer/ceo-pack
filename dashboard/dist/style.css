@@ -1642,3 +1642,18 @@
 /* The live list scrolls inside its own box, so it stays short and readable
    above the chat bar. */
 .ceo-live-panel { max-height: 360px; overflow-y: auto; }
+
+/* --- v0.7 owner review (Dec 22) ---------------------------------------
+ * Plain words for every action, and a chat bar that really closes. The
+ * hidden rule has to beat .ceo-chatbar's own display: flex. */
+.ceo-pack .ceo-chatbar.ceo-chatbin-hidden { display: none; }
+.ceo-yes-action-text { font-size: 13px; line-height: 1.4; word-break: break-word; }
+.ceo-action-words {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 1.45;
+  word-break: break-word;
+  background: color-mix(in srgb, var(--ceo-fg) 6%, transparent);
+}

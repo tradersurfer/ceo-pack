@@ -213,6 +213,7 @@ EXPECTED_FIELDS = {
     "ceo_task_assign": ["task_id", "owner", "task_status"],
     "ceo_run_status": ["run_id", "run_status"],
     "ceo_board_plan": ["run_id", "cards"],
+    "ceo_board_start": ["run_id", "started"],
 }
 
 # These return validation / verification metadata, not a completed business action.

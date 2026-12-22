@@ -18,9 +18,9 @@ class TestLook(unittest.TestCase):
 
     def test_yes_cards_only_approve_a_fully_shown_action(self):
         self.assertIn("function YesCard", JS)
-        self.assertIn("var YES_ACTION_MAX = 140;", JS)
+        self.assertIn("var YES_ACTION_MAX = 160;", JS)
         # A truncated or preview-less action is never approved from the card.
-        self.assertIn("if (!parsed || parsed.truncated) return { text: t.action_tool, full: false };", JS)
+        self.assertIn("if (!parsed || parsed.truncated) return { text: actionVerbPhrase(t.action_tool) + \" (details on the Approvals tab)\", full: false };", JS)
         self.assertIn("act.full\n          ? h(Button, {", JS)
         self.assertIn('"Review the full action"', JS)
 
@@ -55,6 +55,33 @@ class TestInitials(unittest.TestCase):
         self.assertEqual(api._seat_node({"seat": "CFO", "display_name": "Maya"})["initials"], "M")
         self.assertEqual(api._seat_node({"seat": "CFO", "display_name": "my finance"})["initials"], "MF")
 
+
+
+
+class TestOwnerReviewDec22(unittest.TestCase):
+    """Dec 22 review: the chat really closes, and nothing user-facing reads as code."""
+    def test_chat_hide_beats_the_bar_display(self):
+        self.assertIn(".ceo-pack .ceo-chatbar.ceo-chatbin-hidden { display: none; }", CSS)
+        self.assertIn("onClose: function () { setChatOpen(false); }", JS)
+        self.assertIn("onClick: function () { setChatOpen(!chatOpen); }", JS)
+
+    def test_approval_cards_use_plain_words(self):
+        for gone in ('"Tool: "', "JSON.stringify(parsed.arguments", "Confirm code:", "Approving mints a one-time ticket",
+                     "plugin SDK 1.1.0", "allow_gateway_injection", '"Exact action"'):
+            self.assertNotIn(gone, JS)
+        self.assertIn("You're approving exactly this:", JS)
+        self.assertIn("function plainAction(tool, args)", JS)
+        self.assertIn("toolLabel(m.name", JS)
+
+    def test_plain_action_reads_like_a_sentence(self):
+        from test_v062_security import _load_hooks
+        hooks = _load_hooks("ceo_pack_plainwords")
+        self.assertEqual(hooks.plain_action("price_list_update", {"change": "+5%", "tier": "wholesale"}),
+                         "Update the price list: change +5%; tier wholesale.")
+        self.assertEqual(hooks.plain_action("stripe_pay", {"amount": 120, "to": "[redacted]"}),
+                         "Pay through stripe: amount 120; to (hidden).")
+        self.assertEqual(hooks.plain_action("terminal", {"command": "ls"}), "Run this on the computer: command ls.")
+        self.assertEqual(hooks.plain_action("send_email", {}), "Send email.")
 
 if __name__ == "__main__":
     unittest.main()

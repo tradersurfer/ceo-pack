@@ -541,9 +541,9 @@ class TestOwnerApprovesWhatTheySee(_RegistryCase):
         t = self._poc_task()
         first = self.hooks._task_approve_command(t)
         self.assertIn("amount=250000", first)
-        self.assertIn("title written by the agent", first)
+        self.assertIn("the agent wrote this title", first)
         self.assertEqual(tasks_mod.get_task(t)["status"], "proposed")
-        self.assertIn("does not match", self.hooks._task_approve_command(t + " deadbeef"))
+        self.assertIn("doesn't match", self.hooks._task_approve_command(t + " deadbeef"))
         self.assertEqual(tasks_mod.get_task(t)["status"], "proposed")
         code = tasks_mod.confirm_code(tasks_mod.get_task(t)["action_args_hash"])
         self.assertIn("Approved", self.hooks._task_approve_command("%s %s" % (t, code.upper())))
@@ -582,7 +582,7 @@ class TestOwnerApprovesWhatTheySee(_RegistryCase):
         pv = json.loads(tasks_mod.get_task(t)["action_preview"])
         self.assertTrue(pv["truncated"])
         self.assertIn("amount=250000", pv["arguments"]["command"])
-        self.assertIn("WARNING", self.hooks._task_approve_command(t))
+        self.assertIn("Warning: part of this is too long", self.hooks._task_approve_command(t))
 
     def test_audit_previews_off_by_default_redacted_when_on(self):
         args = {"command": "echo sk_live_DO_NOT_STORE_7f3a"}

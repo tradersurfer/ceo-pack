@@ -327,3 +327,93 @@ def on_kanban_task_blocked(task_id=None, reason=None, **kwargs) -> None:
         _on_lifecycle("blocked", task_id, reason)
     except Exception:
         logger.debug("CEO Pack: kanban blocked hook failed", exc_info=True)
+
+
+# ---------- Start the cards ourselves (v0.7) ----------
+# Without this, the cards only exist if the model goes on to call
+# kanban_create once per card. start_on_board calls Hermes' own kanban_create
+# tool through Hermes' public tool registry (tools.registry), so Hermes' own
+# handler writes the board, with all its checks. CEO Pack still never opens
+# Hermes' database or imports its private modules.
+
+def _hermes_dispatch():
+    """Hermes' public tool dispatcher when kanban_create is registered, else None."""
+    try:
+        from tools.registry import registry  # public plugin API (plugin_api.json)
+    except Exception:
+        return None
+    try:
+        if registry.get_entry("kanban_create") is None:
+            return None
+    except Exception:
+        return None
+    return lambda args: registry.dispatch("kanban_create", args)
+
+
+def start_on_board(run_id: str, board: Optional[str] = None, scope=None, db_path: Optional[str] = None,
+                   dispatch=None) -> dict:
+    """Create the run's cards on Hermes Kanban and link them.
+
+    ``dispatch(args) -> result`` calls Hermes' kanban_create; by default it is
+    Hermes' own registry. When Kanban is not available the plan comes back
+    unchanged with ``started: False`` and a plain reason."""
+    plan = board_plan(run_id, board=board, scope=scope, db_path=db_path)
+    if plan.get("status") == "error":
+        return plan
+    if not plan.get("cards"):
+        plan.update({"started": False, "created": [], "brief_card": None,
+                     "said": "Nothing new to put on the board. Only work the owner already approved and assigned goes on it."})
+        return plan
+    if dispatch is None:
+        dispatch = _hermes_dispatch()
+    if dispatch is None:
+        plan.update({"started": False, "created": [], "brief_card": None,
+                     "said": ("Hermes' Kanban board isn't turned on here, so nothing was put on it. "
+                              + plan["if_kanban_is_missing"])})
+        return plan
+
+    def _make(spec: dict) -> tuple:
+        args = {k: spec[k] for k in ("title", "body", "assignee", "idempotency_key") if spec.get(k)}
+        if spec.get("board"):
+            args["board"] = spec["board"]
+        if isinstance(spec.get("parents"), list):
+            args["parents"] = spec["parents"]
+        try:
+            result = dispatch(args)
+        except Exception as exc:  # Hermes returns errors as results; this is a last guard
+            return None, str(exc) or "kanban_create failed"
+        card_id = observe_kanban_create(args, result, db_path=db_path)
+        if card_id:
+            return card_id, None
+        parsed = _parse(result)
+        err = parsed.get("error") if isinstance(parsed, dict) else None
+        return None, (str(err) if err else "kanban_create did not return a card id")
+
+    created, failed = [], []
+    for card in plan["cards"]:
+        card_id, err = _make(card)
+        if card_id:
+            created.append({"card_id": card_id, "for_task": card["for_task"], "seat": card["seat"],
+                            "title": card["title"], "assignee": card["assignee"]})
+        else:
+            failed.append({"for_task": card["for_task"], "seat": card["seat"], "title": card["title"], "error": err})
+    brief_card = None
+    if plan.get("brief") and created and not failed:
+        brief = dict(plan["brief"])
+        brief["parents"] = [c["card_id"] for c in created]
+        brief_card, err = _make(brief)
+        if not brief_card:
+            failed.append({"for_task": None, "seat": "CEO", "title": brief["title"], "error": err})
+    n = len(created)
+    if failed and not created:
+        said = "Nothing went on the board: Hermes refused the cards (%s)." % failed[0]["error"]
+    elif failed:
+        said = ("Put %d card%s on Hermes' Kanban board, but %d didn't go on. The brief card waits until every seat "
+                "card is on the board." % (n, "" if n == 1 else "s", len(failed)))
+    else:
+        said = ("Put %d card%s on Hermes' Kanban board, one per seat, plus a brief card that waits for all of them. "
+                "Hermes runs each card as that seat's agent, and myCEO Pack follows along. Only the owner marks work "
+                "verified." % (n, "" if n == 1 else "s"))
+    plan.update({"started": bool(created), "created": created, "failed": failed, "brief_card": brief_card,
+                 "said": said, "steps": []})
+    return plan

@@ -1379,18 +1379,85 @@ function createCeoChatWire(deps) {
   // v0.7: "Needs your yes" beside the team. The exact action is shown in
   // full; an action too long to show in a line, or one recorded before
   // previews existed, is approved on the Approvals tab instead.
-  var YES_ACTION_MAX = 140;
+  var YES_ACTION_MAX = 160;
+  // v0.7: the owner reads every action in plain words, never a tool name or
+  // JSON. Every value still shows exactly as recorded, so nothing about what
+  // gets approved is hidden by the wording.
+  var ACTION_VERBS = ["update", "create", "add", "delete", "remove", "send", "pay", "post", "publish", "cancel",
+    "change", "set", "issue", "refund", "transfer", "book", "buy", "order", "sign", "submit", "share", "email",
+    "charge", "approve", "close", "open", "start", "stop", "run", "schedule", "invite", "upload", "move", "edit"];
+  var HIDDEN_VALUE = "[redacted]";
+  var COMMAND_TOOLS = ["terminal", "shell", "bash", "run command", "execute command", "execute code", "code execution",
+    "run code", "python"];
+  function plainWords(name) {
+    return String(name || "").replace(/^mcp__[^_]+__/, "").replace(/[_\-.]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2")
+      .replace(/\s+/g, " ").trim().toLowerCase();
+  }
+  function actionVerbPhrase(tool) {
+    var words = plainWords(tool).split(" ").filter(Boolean);
+    if (!words.length) return "Do something";
+    if (COMMAND_TOOLS.indexOf(words.join(" ")) !== -1) return "Run this on the computer";
+    var lastVerb = ACTION_VERBS.indexOf(words[words.length - 1]) !== -1;
+    var firstVerb = ACTION_VERBS.indexOf(words[0]) !== -1;
+    var phrase;
+    var MONEY_VERBS = ["pay", "charge", "refund", "transfer"];
+    if (!firstVerb && lastVerb && words.length > 1) {
+      var verb = words[words.length - 1], rest = words.slice(0, -1).join(" ");
+      phrase = verb + (MONEY_VERBS.indexOf(verb) !== -1 ? " through " : " the ") + rest;
+    }
+    else if (firstVerb) phrase = words.join(" ");
+    else phrase = "use " + words.join(" ");
+    return phrase.charAt(0).toUpperCase() + phrase.slice(1);
+  }
+  function plainValue(v) {
+    if (v === HIDDEN_VALUE) return "(hidden)";
+    if (v === true) return "yes";
+    if (v === false) return "no";
+    if (v === null || v === undefined || v === "") return "(blank)";
+    if (Array.isArray(v)) return v.map(plainValue).join(", ");
+    if (typeof v === "object") {
+      return Object.keys(v).map(function (k) { return plainWords(k) + " " + plainValue(v[k]); }).join(", ");
+    }
+    return String(v);
+  }
+  function plainAction(tool, args) {
+    var keys = Object.keys(args || {});
+    var head = actionVerbPhrase(tool);
+    if (!keys.length) return head + ".";
+    return head + ": " + keys.map(function (k) { return plainWords(k) + " " + plainValue(args[k]); }).join("; ") + ".";
+  }
+  // Chat shows what an agent is doing in plain words, not its tool names.
+  var TOOL_WORDS = {
+    ceo_brief: "writing a brief", ceo_assign: "handing work to a seat", ceo_decision_log: "noting a decision",
+    ceo_route: "picking the right seat", ceo_orchestrate: "planning the work", ceo_choose_model: "choosing a model",
+    ceo_tool_call: "checking an action", ceo_verify: "checking the work", ceo_closeout_checklist: "building a closeout checklist",
+    q4_closeout_checklist: "building a year-end checklist", ceo_daily_check: "running the daily check",
+    ceo_performance_check: "checking how the team is doing", ceo_status_check: "checking status", ceo_roster: "looking at the team",
+    ceo_task_create: "making a task", ceo_task_status: "checking a task", ceo_task_list: "listing tasks",
+    ceo_task_assign: "assigning a task", ceo_task_complete: "marking a task done", ceo_run_create: "starting a plan",
+    ceo_run_status: "checking a plan", ceo_board_plan: "previewing the Kanban cards", ceo_board_start: "putting work on the Kanban board",
+    kanban_create: "adding a Kanban card", web_search: "searching the web", web_extract: "reading a web page",
+    read_file: "reading a file", write_file: "writing a file", search_files: "searching files", terminal: "running a command",
+    vision_analyze: "looking at an image", delegate_task: "asking a helper", image_generate: "making an image",
+  };
+  function toolLabel(name, done) {
+    var phrase = TOOL_WORDS[name] || ("using " + (plainWords(name) || "a tool"));
+    phrase = phrase.charAt(0).toUpperCase() + phrase.slice(1);
+    return done ? phrase : phrase + "…";
+  }
+  function hasHiddenValue(v) {
+    if (v === HIDDEN_VALUE) return true;
+    if (v && typeof v === "object") return Object.keys(v).some(function (k) { return hasHiddenValue(v[k]); });
+    return false;
+  }
+  function parsedAction(t) {
+    try { return t.action_preview ? JSON.parse(t.action_preview) : null; } catch (e) { return null; }
+  }
   function yesAction(t) {
     if (!t.action_tool) return { text: null, full: true };
-    var parsed = null;
-    try { parsed = t.action_preview ? JSON.parse(t.action_preview) : null; } catch (e) { parsed = null; }
-    if (!parsed || parsed.truncated) return { text: t.action_tool, full: false };
-    var args = parsed.arguments || {};
-    var bits = Object.keys(args).map(function (k) {
-      var v = args[k];
-      return k + "=" + (typeof v === "string" ? v : JSON.stringify(v));
-    });
-    var text = t.action_tool + (bits.length ? " " + bits.join(" ") : "");
+    var parsed = parsedAction(t);
+    if (!parsed || parsed.truncated) return { text: actionVerbPhrase(t.action_tool) + " (details on the Approvals tab)", full: false };
+    var text = plainAction(t.action_tool, parsed.arguments || {});
     return { text: text, full: text.length <= YES_ACTION_MAX };
   }
 
@@ -1438,9 +1505,9 @@ function createCeoChatWire(deps) {
       h("div", { className: "ceo-yes-title", title: "Written by the agent; check the action below" }, t.title || "(untitled task)"),
       act.text
         ? h("div", { className: "ceo-yes-action" },
-            h("span", { className: "ceo-yes-action-label" }, "Exact action"),
-            h("code", null, act.full ? act.text : act.text + " …"))
-        : h("p", { className: "ceo-note" }, "No action recorded: approving lets it be assigned."),
+            h("span", { className: "ceo-yes-action-label" }, "What you're approving"),
+            h("span", { className: "ceo-yes-action-text" }, act.text))
+        : h("p", { className: "ceo-note" }, "No exact action is named. Approving lets it be handed to a seat."),
       h("div", { className: "ceo-approval-actions" },
         act.full
           ? h(Button, {
@@ -1508,20 +1575,23 @@ function createCeoChatWire(deps) {
   function ActionPreview(props) {
     var t = props.task;
     if (!t.action_tool) return null;
-    var parsed = null;
-    try { parsed = t.action_preview ? JSON.parse(t.action_preview) : null; } catch (e) { parsed = null; }
+    var parsed = parsedAction(t);
+    var args = parsed ? (parsed.arguments || {}) : null;
     return h("div", { className: "ceo-action-preview" },
-      h("p", { className: "ceo-note" },
-        h("strong", null, "You are approving this exact action. "),
-        "The title above is written by the agent; check the action, not the title."),
-      h("p", null, h("strong", null, "Tool: "), t.action_tool),
+      h("p", { className: "ceo-note" }, h("strong", null, "You're approving exactly this:")),
       parsed
-        ? h("pre", { className: "ceo-preview-args" }, JSON.stringify(parsed.arguments, null, 2))
-        : h("p", { className: "ceo-note" }, "Recorded before previews existed: its arguments cannot be shown. Reject it and ask for a new one."),
+        ? h("p", { className: "ceo-action-words" }, plainAction(t.action_tool, args))
+        : h("p", { className: "ceo-note" }, actionVerbPhrase(t.action_tool) + ". The details were saved before myCEO Pack could show them, so reject this and ask the agent again."),
+      h("p", { className: "ceo-note" }, "The agent wrote the title above. Go by this line, not the title."),
       parsed && parsed.truncated
-        ? h("p", { className: "ceo-warn" }, "Part of this action is too long to show and is hidden. Do not approve unless you trust where it came from.")
+        ? h("p", { className: "ceo-warn" }, "Warning: part of this is too long to show. Only approve it if you trust where it came from.")
         : null,
-      h("p", { className: "ceo-note" }, "Secret-looking values show as [redacted]. Confirm code: " + (t.confirm_code || "—")));
+      args && hasHiddenValue(args)
+        ? h("p", { className: "ceo-note" }, "Anything that looks like a password, key or card number shows as (hidden).")
+        : null,
+      t.confirm_code
+        ? h("p", { className: "ceo-note" }, "Approving by typing or voice in chat? Say this code with it: " + t.confirm_code)
+        : null);
   }
 
   function ApprovalRow(props) {
@@ -1531,8 +1601,8 @@ function createCeoChatWire(deps) {
     var key = t.task_id;
     var assignable = t.status === "proposed" || t.status === "approved";
     var gateNote = t.action_tool
-      ? "Approving mints a one-time ticket for " + t.action_tool + " (30 min, single use). Warn mode only — nothing is enforced yet."
-      : "This task names no action, so approving it mints no ticket — approval only. Warn mode only — nothing is enforced yet.";
+      ? "If you approve, the agent can do this once, in the next 30 minutes. For now myCEO Pack warns but doesn't block anything."
+      : "This task doesn't name one exact action, so approving it records your OK and nothing more. For now myCEO Pack warns but doesn't block anything.";
     return h("div", { className: "ceo-approval-card" },
       h("div", { className: "ceo-task-meta" },
         h("span", { className: "ceo-pending-badge" }, "Pending"),
@@ -1663,7 +1733,7 @@ function createCeoChatWire(deps) {
     if (m.role === "tool") {
       return h("div", { key: m.id, className: "ceo-chat-tool" },
         h("span", { className: "ceo-chat-tool-status" }, m.status === "done" ? "✓" : "…"),
-        h("span", null, m.name),
+        h("span", null, toolLabel(m.name, m.status === "done")),
         m.duration != null ? h("span", { className: "ceo-chat-tool-dur" }, m.duration + "s") : null);
     }
     return h("div", { key: m.id, className: "ceo-chat-notice" + (m.kind === "error" ? " ceo-chat-notice-error" : "") },
@@ -1708,7 +1778,7 @@ function createCeoChatWire(deps) {
       if (chatStore.client) return undefined;
       if (!chatSdkOk()) {
         chatStore.conn = "failed";
-        chatStore.banner = { text: "Update Hermes to use chat here — this dashboard needs the plugin SDK 1.1.0 or newer.", retry: false };
+        chatStore.banner = { text: "Chat here needs a newer Hermes. Update Hermes, then open this page again.", retry: false };
         chatNotify();
         return undefined;
       }
@@ -2119,10 +2189,10 @@ function createCeoChatWire(deps) {
               "Then restart that agent's gateway, or Hermes Desktop, so it loads."),
             replies
               ? h("details", { className: "ceo-team-optional" },
-                  h("summary", null, "Optional: let each agent's /ceo commands reply in chat"),
+                  h("summary", null, "Optional: let each agent answer in chat on its own"),
                   h("p", { className: "ceo-note" },
-                    "This turns on Hermes' allow_gateway_injection for myCEO Pack in each agent, so a /ceo command can start the agent's reply itself. " +
-                    "It also lets myCEO Pack add messages to those chats. Leave it off if you'd rather type the follow-up yourself."),
+                    "This lets myCEO Pack start an agent's reply in chat when you ask it for something, and add notes to that chat. " +
+                    "Leave it off if you'd rather send the next message yourself. Copy the line below into a terminal on that computer."),
                   h("pre", { className: "ceo-chat-code ceo-install-cmd" }, replies),
                   h("button", { type: "button", className: "ceo-btn", onClick: copyReplies }, "Copy this line"))
               : null)

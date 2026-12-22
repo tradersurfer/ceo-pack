@@ -44,7 +44,7 @@ The full list of changes per version lives in the [changelog](./CHANGELOG.md).
 
 CEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent work board) runs it.
 
-- **`/ceo-board` (tool `ceo_board_plan`)** turns a run's assigned tasks into Hermes Kanban cards: one per seat task, assigned to that seat's Hermes profile (or your main agent in one-agent mode), plus a **CEO brief** card that waits until every seat is done. The agent creates them with Hermes' own `kanban_create`; CEO Pack never writes Hermes' board itself.
+- **`/ceo-board` (tool `ceo_board_start`)**, or just "put this on the board", turns a run's assigned tasks into Hermes Kanban cards: one per seat task, assigned to that seat's Hermes profile (or your main agent in one-agent mode), plus a **CEO brief** card that waits until every seat is done. It calls Hermes' own `kanban_create` through Hermes' public tool registry, so Hermes' handler writes the board; CEO Pack never opens Hermes' database. `ceo_board_plan` previews the cards without creating them.
 - **Hermes' dispatcher does the running.** Each card runs as its seat's agent, in parallel, and the brief starts the moment the last one finishes.
 - **CEO Pack follows along.** When a card starts, finishes or gets stuck, its task moves to running, completed or blocked on the CEO board, with the card's summary in the history. Task cards show a "Kanban · working / needs input / done" chip.
 - **The same rules hold.** Only *assigned* tasks go on the board, so a Type 1 task waits for your approval first. A finished card makes a task *completed*, never *verified*: you still verify.
@@ -191,7 +191,7 @@ Each seat runs on a model route or a Hermes profile route, configured with `/ceo
 | Orchestrate | `ceo_orchestrate`, `ceo_brief`, `ceo_route`, `ceo_assign`, `ceo_tool_call`, `ceo_verify`, `ceo_decision_log`, `ceo_choose_model`, `ceo_roster` |
 | Closeout & checks | `q4_closeout_checklist`, `ceo_closeout_checklist`, `ceo_daily_check`, `ceo_performance_check`, `ceo_status_check` |
 | Tasks & runs (v0.5.0) | `ceo_task_create`, `ceo_task_status`, `ceo_task_list`, `ceo_task_assign`, `ceo_task_complete`, `ceo_run_create`, `ceo_run_status` |
-| Hermes Kanban (v0.7) | `ceo_board_plan` |
+| Hermes Kanban (v0.7) | `ceo_board_start`, `ceo_board_plan` |
 
 Slash commands: `/ceo`, `/q4`, `/orchestrate`, plus `/brief`, `/assign`, `/verify`, `/log`, `/decision`, `/route`, `/models`, `/weekly-pulse`, `/closeout`, `/q1`, `/q2`, `/q3`, `/monthly-closeout`, `/daily-checks`, `/eod-checks`, `/performance-checks`, `/status-check`, `/roster`, `/task-create`, `/task-status`, `/task-list`, `/task-approve`, `/task-assign`, `/task-complete`, `/run-create`, `/run-status`, `/ceo-board`, and `/ceo delegation`.
 

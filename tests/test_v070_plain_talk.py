@@ -35,7 +35,7 @@ class TestMatches(unittest.TestCase):
         ("let's close out the year", "q4_closeout_checklist"),
         ("Q3 closeout checklist please", "ceo_closeout_checklist"),
         ("close the books for this month", "ceo_closeout_checklist"),
-        ("put this run on the kanban board", "ceo_board_plan"),
+        ("put this run on the kanban board", "ceo_board_start"),
         ("how's the CFO doing lately", "ceo_performance_check"),
     ]
 

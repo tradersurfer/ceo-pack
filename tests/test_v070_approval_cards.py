@@ -48,7 +48,7 @@ class TestApprovalCards(_RegistryCase):
         self.assertEqual(tasks_mod.get_task(t)["status"], "approved")
         self.assertIn(t, self.asked[0][1])
         self.assertIn("amount=250000", self.asked[1][0])
-        self.assertIn("title written by the agent", self.asked[1][0])
+        self.assertIn("the agent wrote this title", self.asked[1][0])
 
     def test_cancel_leaves_it_proposed(self):
         t = self._task()
@@ -62,7 +62,7 @@ class TestApprovalCards(_RegistryCase):
     def test_no_card_still_needs_the_typed_code(self):
         t = self._task()
         first = self.hooks._task_approve_command(t)
-        self.assertIn("Approve exactly this action: /task-approve", first)
+        self.assertIn("To approve exactly this, type: /task-approve", first)
         self.assertEqual(tasks_mod.get_task(t)["status"], "proposed")
         listing = self.hooks._task_approve_command("")
         self.assertIn("Usage", listing)
@@ -71,7 +71,7 @@ class TestApprovalCards(_RegistryCase):
     def test_wrong_typed_code_is_not_rescued_by_a_card(self):
         t = self._task()
         self._answers("approve")
-        self.assertIn("does not match", self.hooks._task_approve_command(t + " deadbeef"))
+        self.assertIn("doesn't match", self.hooks._task_approve_command(t + " deadbeef"))
         self.assertEqual(tasks_mod.get_task(t)["status"], "proposed")
         self.assertEqual(self.asked, [])
 

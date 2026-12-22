@@ -106,7 +106,7 @@ _TASK_STRIP = {"result", "result_json", "error", "error_json", "metadata"}
 # by the plugin yet. Say so plainly instead of inventing a decision history.
 DECISIONS_NOTE = (
     "This list is the task board's own record of what you approved or rejected. "
-    "Notes the agents log in chat (ceo_decision_log) aren't saved here yet."
+    "Decisions the agents note in chat aren't saved here yet."
 )
 
 

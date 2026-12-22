@@ -31,7 +31,7 @@ _WHO = r"(?:" + _SEATS + r"|" + _DEPTS + r")"
 # (tool, what the owner is asking for, patterns). Order matters: the first
 # rules are the most specific, so they win when two would match.
 _RULES: List[Tuple[str, str, Tuple[str, ...]]] = [
-    ("ceo_board_plan", "put a run's work on the Hermes Kanban board", (
+    ("ceo_board_start", "put a run's work on the Hermes Kanban board", (
         r"\b(?:put|move|send)\b.{0,30}\b(?:on|onto|to)\b.{0,12}\b(?:kanban|the board)\b",
         r"\bkanban\b.{0,20}\b(?:cards?|board)\b",
     )),

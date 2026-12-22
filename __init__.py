@@ -77,19 +77,98 @@ def _on_pre_tool_call(tool_name=None, args=None, **kwargs):
     return None
 
 
+# v0.7: the owner reads every action in plain words, never a tool name or
+# JSON. Values still show exactly as recorded (secrets already hidden).
+_ACTION_VERBS = {"update", "create", "add", "delete", "remove", "send", "pay", "post", "publish", "cancel",
+                 "change", "set", "issue", "refund", "transfer", "book", "buy", "order", "sign", "submit", "share",
+                 "email", "charge", "approve", "close", "open", "start", "stop", "run", "schedule", "invite",
+                 "upload", "move", "edit"}
+_MONEY_VERBS = {"pay", "charge", "refund", "transfer"}
+_HIDDEN = "[redacted]"
+
+
+def _plain_words(name):
+    import re as _re
+    text = _re.sub(r"^mcp__[^_]+__", "", str(name or ""))
+    text = _re.sub(r"([a-z])([A-Z])", r"\1 \2", text)
+    return " ".join(_re.sub(r"[_\-.]+", " ", text).split()).lower()
+
+
+_COMMAND_TOOLS = {"terminal", "shell", "bash", "run command", "execute command", "execute code", "code execution",
+                  "run code", "python"}
+
+
+def _action_verb_phrase(tool):
+    words = _plain_words(tool).split()
+    if not words:
+        return "Do something"
+    if " ".join(words) in _COMMAND_TOOLS:
+        return "Run this on the computer"
+    if words[0] in _ACTION_VERBS:
+        phrase = " ".join(words)
+    elif len(words) > 1 and words[-1] in _ACTION_VERBS:
+        verb, rest = words[-1], " ".join(words[:-1])
+        phrase = verb + (" through " if verb in _MONEY_VERBS else " the ") + rest
+    else:
+        phrase = "use " + " ".join(words)
+    return phrase[0].upper() + phrase[1:]
+
+
+def _plain_value(v):
+    if v == _HIDDEN:
+        return "(hidden)"
+    if v is True:
+        return "yes"
+    if v is False:
+        return "no"
+    if v is None or v == "":
+        return "(blank)"
+    if isinstance(v, list):
+        return ", ".join(_plain_value(x) for x in v)
+    if isinstance(v, dict):
+        return ", ".join("%s %s" % (_plain_words(k), _plain_value(x)) for k, x in v.items())
+    return str(v)
+
+
+def plain_action(tool, args):
+    """'price_list_update', {'change': '+5%', 'tier': 'wholesale'} ->
+    'Update the price list: change +5%; tier wholesale.'"""
+    head = _action_verb_phrase(tool)
+    if not isinstance(args, dict) or not args:
+        return head + "."
+    return head + ": " + "; ".join("%s %s" % (_plain_words(k), _plain_value(v)) for k, v in args.items()) + "."
+
+
+def _has_hidden(v):
+    if v == _HIDDEN:
+        return True
+    if isinstance(v, dict):
+        return any(_has_hidden(x) for x in v.values())
+    if isinstance(v, list):
+        return any(_has_hidden(x) for x in v)
+    return False
+
+
 def _render_preview(preview_json):
-    """Owner-facing text for a stored action preview (review #16)."""
+    """Owner-facing text for a stored action preview (review #16), in plain words."""
     try:
         p = json.loads(preview_json)
     except (TypeError, ValueError):
         return None
-    lines = ["Exact action: %s" % p.get("tool"),
-             json.dumps(p.get("arguments"), indent=2, ensure_ascii=False, sort_keys=True)]
+    if not isinstance(p, dict):
+        return None
+    args = p.get("arguments")
+    lines = ["You're approving exactly this:", plain_action(p.get("tool"), args)]
     if p.get("truncated"):
-        lines.append("WARNING: part of this action is too long to show and is hidden above. "
-                     "Do not approve unless you trust where it came from.")
-    lines.append("Secret-looking values show as [redacted].")
+        lines.append("Warning: part of this is too long to show. Only approve it if you trust where it came from.")
+    if _has_hidden(args):
+        lines.append("Anything that looks like a password, key or card number shows as (hidden).")
     return "\n".join(lines)
+
+
+def _unshown_action(tool):
+    return ("You're approving exactly this:\n%s. The details were saved before myCEO Pack could show them, "
+            "so reject this and ask the agent again." % _action_verb_phrase(tool))
 
 
 def _task_approve_command(raw_args):
@@ -132,9 +211,8 @@ def _task_approve_command(raw_args):
     if code and given_code is None:
         # The owner confirms the exact action on a choice card instead of typing the code back.
         # The card comes from the chat surface the owner typed the command on; the model can't answer it.
-        shown = _render_preview(task.get("action_preview")) or (
-            "Exact action: %s (recorded before previews existed; its arguments cannot be shown)." % task.get("action_tool"))
-        answer = _ask("Task (title written by the agent): %s\n\n%s\n\nApprove exactly this action?"
+        shown = _render_preview(task.get("action_preview")) or _unshown_action(task.get("action_tool"))
+        answer = _ask("Task (the agent wrote this title): %s\n\n%s\n\nApprove exactly this?"
                       % (task.get("title"), shown),
                       [{"value": "approve", "label": "Approve exactly this"}, {"value": "cancel", "label": "Cancel"}])
         if answer == "cancel":
@@ -142,18 +220,18 @@ def _task_approve_command(raw_args):
         if answer == "approve":
             given_code = code
     if code and given_code != code:
-        shown = _render_preview(task.get("action_preview")) or (
-            "Exact action: %s (recorded before previews existed; its arguments cannot be shown)." % task.get("action_tool"))
-        head = "That code does not match this action.\n\n" if given_code else ""
-        return (f"{head}Task (title written by the agent): {task.get('title')}\n\n{shown}\n\n"
-                f"Approve exactly this action: /task-approve {task_id} {code}")
+        shown = _render_preview(task.get("action_preview")) or _unshown_action(task.get("action_tool"))
+        head = "That code doesn't match this action.\n\n" if given_code else ""
+        return (f"{head}Task (the agent wrote this title): {task.get('title')}\n\n{shown}\n\n"
+                f"To approve exactly this, type: /task-approve {task_id} {code}")
     if tasks.approve_task(task_id, "owner", note="Type 1 approval granted (slash command)", minted_via="slash"):
         stored = tasks.get_task(task_id) or {}
         tool, digest = stored.get("action_tool"), stored.get("action_args_hash")
         if tool and digest and tasks.get_live_token(task_id, tool, digest):
-            ticket = f" One-time ticket minted for {tool} (30 min, single use; warn mode — nothing is enforced yet)."
+            ticket = (" The agent can do this once, in the next 30 minutes. For now myCEO Pack warns but "
+                      "doesn't block anything.")
         else:
-            ticket = " No action was recorded, so no ticket was minted."
+            ticket = " It didn't name one exact action, so this records your OK and nothing more."
         return f"Approved: {task.get('title')}. It can now be assigned.{ticket}"
     return "Could not approve (the task may have just moved). Check its status."
 
@@ -759,6 +837,10 @@ def register(ctx):
         name="ceo_board_plan", toolset="ceo-pack",
         schema=schemas.CEO_BOARD_PLAN, handler=_when_on(tools.ceo_board_plan),
     )
+    ctx.register_tool(
+        name="ceo_board_start", toolset="ceo-pack",
+        schema=schemas.CEO_BOARD_START, handler=_when_on(tools.ceo_board_start),
+    )
 
     ctx.register_hook("post_tool_call", _on_post_tool_call)
     ctx.register_hook("pre_tool_call", _on_pre_tool_call)
@@ -874,9 +956,9 @@ def register(ctx):
          "first read the user's words below and work out the goal for the run in one plain sentence"),
         ("run-status", "ceo_run_status", "Get run status and progress",
          "first read the user's words below and work out which run, by its id or goal"),
-        ("ceo-board", "ceo_board_plan", "Put a run on Hermes Kanban",
-         "first read the user's words below and work out which run, by its id or goal; then create every card it returns "
-         "with kanban_create, and the brief card last, with the seat card ids as its parents"),
+        ("ceo-board", "ceo_board_start", "Put a run on Hermes Kanban",
+         "first read the user's words below and work out which run, by its id or goal; the tool creates the cards itself. "
+         "If it says Kanban is off, tell the owner how to turn it on and do not create cards another way"),
     ]
     for _name, _tool, _desc, _instruction in _task_commands:
         ctx.register_command(

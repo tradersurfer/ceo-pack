@@ -107,7 +107,7 @@ class TestRegistration(unittest.TestCase):
         declared = self.manifest["provides_tools"]
         registered = sorted(self.ctx.tools)
         self.assertEqual(registered, sorted(declared))
-        self.assertEqual(len(registered), 22)   # +ceo_board_plan (0.7)
+        self.assertEqual(len(registered), 23)   # +ceo_board_plan, ceo_board_start (0.7)
         self.assertNotIn("ceo_task_approve", registered)   # approval is owner-only
         self.assertEqual(self.manifest["version"], "0.7.0")
 

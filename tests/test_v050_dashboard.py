@@ -359,7 +359,7 @@ class TestApprovals(DashboardBase):
     def test_decisions_note_is_honest(self):
         resp = _call(api.approvals)
         self.assertIn("aren't saved here yet", resp["decisions_note"])
-        self.assertIn("ceo_decision_log", resp["decisions_note"])
+        self.assertNotIn("ceo_", resp["decisions_note"])   # plain words, no tool names
 
 
 class TestRosterMatchesReality(DashboardBase):

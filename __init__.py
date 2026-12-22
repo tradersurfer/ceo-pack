@@ -37,6 +37,20 @@ _SKILLS = [
     "ceo-pack-usage",
 ]
 
+# v0.7: what Hermes shows next to each skill in <available_skills>. Before
+# 0.7 the skills were registered with no description, so the model had no
+# cue to open them unless the owner named CEO Pack. Each line says when to
+# use the skill in the owner's own kind of words.
+_SKILL_DESCRIPTIONS = {
+    "ceo-brief": "Use when the owner wants a goal written up, a quick executive brief, or a decision memo for a business task, in plain words or by voice.",
+    "ceo-decision-log": "Use when the owner says they decided, agreed or chose something for the business, or asks to log or record a decision.",
+    "ceo-assign": "Use when the owner asks who should own a job, or wants work given to a department (myFinance, myOps, myTech, myMarketing, myLegal, mySales, Chief of Staff) or a seat (CFO, COO, CTO, CMO, CLO, CRO), with a due date.",
+    "q4-closeout": "Use when the owner talks about closing out the year, year-end books, Q4, or year-end filings for the business.",
+    "orchestration": "Use when the owner wants to plan, organize or run a business goal (a launch, campaign, hire, pricing change, the week) across several jobs.",
+    "model-selection": "Use when the owner asks which AI model to use for a business job, or wants to save money on models.",
+    "ceo-pack-usage": "Use when the owner talks about running their business: plans, owners, tasks, checks, decisions, closeouts. They don't need to say CEO Pack or type a command.",
+}
+
 _GATE_OBSERVER = None  # gate._on_pre_tool_call, bound in register()
 
 
@@ -63,19 +77,98 @@ def _on_pre_tool_call(tool_name=None, args=None, **kwargs):
     return None
 
 
+# v0.7: the owner reads every action in plain words, never a tool name or
+# JSON. Values still show exactly as recorded (secrets already hidden).
+_ACTION_VERBS = {"update", "create", "add", "delete", "remove", "send", "pay", "post", "publish", "cancel",
+                 "change", "set", "issue", "refund", "transfer", "book", "buy", "order", "sign", "submit", "share",
+                 "email", "charge", "approve", "close", "open", "start", "stop", "run", "schedule", "invite",
+                 "upload", "move", "edit"}
+_MONEY_VERBS = {"pay", "charge", "refund", "transfer"}
+_HIDDEN = "[redacted]"
+
+
+def _plain_words(name):
+    import re as _re
+    text = _re.sub(r"^mcp__[^_]+__", "", str(name or ""))
+    text = _re.sub(r"([a-z])([A-Z])", r"\1 \2", text)
+    return " ".join(_re.sub(r"[_\-.]+", " ", text).split()).lower()
+
+
+_COMMAND_TOOLS = {"terminal", "shell", "bash", "run command", "execute command", "execute code", "code execution",
+                  "run code", "python"}
+
+
+def _action_verb_phrase(tool):
+    words = _plain_words(tool).split()
+    if not words:
+        return "Do something"
+    if " ".join(words) in _COMMAND_TOOLS:
+        return "Run this on the computer"
+    if words[0] in _ACTION_VERBS:
+        phrase = " ".join(words)
+    elif len(words) > 1 and words[-1] in _ACTION_VERBS:
+        verb, rest = words[-1], " ".join(words[:-1])
+        phrase = verb + (" through " if verb in _MONEY_VERBS else " the ") + rest
+    else:
+        phrase = "use " + " ".join(words)
+    return phrase[0].upper() + phrase[1:]
+
+
+def _plain_value(v):
+    if v == _HIDDEN:
+        return "(hidden)"
+    if v is True:
+        return "yes"
+    if v is False:
+        return "no"
+    if v is None or v == "":
+        return "(blank)"
+    if isinstance(v, list):
+        return ", ".join(_plain_value(x) for x in v)
+    if isinstance(v, dict):
+        return ", ".join("%s %s" % (_plain_words(k), _plain_value(x)) for k, x in v.items())
+    return str(v)
+
+
+def plain_action(tool, args):
+    """'price_list_update', {'change': '+5%', 'tier': 'wholesale'} ->
+    'Update the price list: change +5%; tier wholesale.'"""
+    head = _action_verb_phrase(tool)
+    if not isinstance(args, dict) or not args:
+        return head + "."
+    return head + ": " + "; ".join("%s %s" % (_plain_words(k), _plain_value(v)) for k, v in args.items()) + "."
+
+
+def _has_hidden(v):
+    if v == _HIDDEN:
+        return True
+    if isinstance(v, dict):
+        return any(_has_hidden(x) for x in v.values())
+    if isinstance(v, list):
+        return any(_has_hidden(x) for x in v)
+    return False
+
+
 def _render_preview(preview_json):
-    """Owner-facing text for a stored action preview (review #16)."""
+    """Owner-facing text for a stored action preview (review #16), in plain words."""
     try:
         p = json.loads(preview_json)
     except (TypeError, ValueError):
         return None
-    lines = ["Exact action: %s" % p.get("tool"),
-             json.dumps(p.get("arguments"), indent=2, ensure_ascii=False, sort_keys=True)]
+    if not isinstance(p, dict):
+        return None
+    args = p.get("arguments")
+    lines = ["You're approving exactly this:", plain_action(p.get("tool"), args)]
     if p.get("truncated"):
-        lines.append("WARNING: part of this action is too long to show and is hidden above. "
-                     "Do not approve unless you trust where it came from.")
-    lines.append("Secret-looking values show as [redacted].")
+        lines.append("Warning: part of this is too long to show. Only approve it if you trust where it came from.")
+    if _has_hidden(args):
+        lines.append("Anything that looks like a password, key or card number shows as (hidden).")
     return "\n".join(lines)
+
+
+def _unshown_action(tool):
+    return ("You're approving exactly this:\n%s. The details were saved before myCEO Pack could show them, "
+            "so reject this and ask the agent again." % _action_verb_phrase(tool))
 
 
 def _task_approve_command(raw_args):
@@ -88,12 +181,25 @@ def _task_approve_command(raw_args):
     parts = (raw_args or "").strip().split()
     task_id = parts[0] if parts else ""
     given_code = parts[1].lower() if len(parts) > 1 else None
-    if not task_id:
-        return "Usage: /task-approve <task_id>  (owner only; moves a Type 1 task from proposed to approved)"
     try:
         from . import tasks
     except ImportError:
         import tasks
+    usage = "Usage: /task-approve <task_id>  (owner only; moves a Type 1 task from proposed to approved)"
+    if not task_id:
+        # Hermes Olympus: the chat asks the owner which task, as a choice card
+        # (buttons on Telegram/Discord/Slack, a picker in the CLI, TUI and Desktop).
+        waiting = [t for t in tasks.list_tasks(limit=50, status="proposed") if t.get("approval_required")]
+        if not waiting:
+            return "Nothing is waiting for your approval.\n\n" + usage
+        picked = _ask("Which task do you want to approve?", [
+            {"value": t["id"], "label": str(t.get("title") or t["id"])[:80],
+             "description": "%s · %s" % (t.get("seat") or "unassigned", t["id"])}
+            for t in waiting[:10]] + [{"value": "__cancel__", "label": "Cancel"}])
+        if not picked or picked == "__cancel__":
+            lines = ["- %s: %s" % (t["id"], t.get("title") or "") for t in waiting[:10]]
+            return usage + "\n\nWaiting for approval:\n" + "\n".join(lines) if not picked else "Nothing approved."
+        task_id = picked
     task = tasks.get_task(task_id)
     if not task:
         return f"No task with id {task_id}."
@@ -102,19 +208,30 @@ def _task_approve_command(raw_args):
     if task.get("status") != "proposed":
         return f"That task is '{task.get('status')}', not 'proposed'. Only proposed tasks can be approved."
     code = tasks.confirm_code(task.get("action_args_hash")) if task.get("action_tool") else None
+    if code and given_code is None:
+        # The owner confirms the exact action on a choice card instead of typing the code back.
+        # The card comes from the chat surface the owner typed the command on; the model can't answer it.
+        shown = _render_preview(task.get("action_preview")) or _unshown_action(task.get("action_tool"))
+        answer = _ask("Task (the agent wrote this title): %s\n\n%s\n\nApprove exactly this?"
+                      % (task.get("title"), shown),
+                      [{"value": "approve", "label": "Approve exactly this"}, {"value": "cancel", "label": "Cancel"}])
+        if answer == "cancel":
+            return "Not approved. The task stays proposed."
+        if answer == "approve":
+            given_code = code
     if code and given_code != code:
-        shown = _render_preview(task.get("action_preview")) or (
-            "Exact action: %s (recorded before previews existed; its arguments cannot be shown)." % task.get("action_tool"))
-        head = "That code does not match this action.\n\n" if given_code else ""
-        return (f"{head}Task (title written by the agent): {task.get('title')}\n\n{shown}\n\n"
-                f"Approve exactly this action: /task-approve {task_id} {code}")
+        shown = _render_preview(task.get("action_preview")) or _unshown_action(task.get("action_tool"))
+        head = "That code doesn't match this action.\n\n" if given_code else ""
+        return (f"{head}Task (the agent wrote this title): {task.get('title')}\n\n{shown}\n\n"
+                f"To approve exactly this, type: /task-approve {task_id} {code}")
     if tasks.approve_task(task_id, "owner", note="Type 1 approval granted (slash command)", minted_via="slash"):
         stored = tasks.get_task(task_id) or {}
         tool, digest = stored.get("action_tool"), stored.get("action_args_hash")
         if tool and digest and tasks.get_live_token(task_id, tool, digest):
-            ticket = f" One-time ticket minted for {tool} (30 min, single use; warn mode — nothing is enforced yet)."
+            ticket = (" The agent can do this once, in the next 30 minutes. For now myCEO Pack warns but "
+                      "doesn't block anything.")
         else:
-            ticket = " No action was recorded, so no ticket was minted."
+            ticket = " It didn't name one exact action, so this records your OK and nothing more."
         return f"Approved: {task.get('title')}. It can now be assigned.{ticket}"
     return "Could not approve (the task may have just moved). Check its status."
 
@@ -370,7 +487,7 @@ def _as_turn(build, label):
         prompt = build(raw_args or "")
         queued = _queue_turn(prompt, session_key)
         if queued:
-            return f"CEO Pack: {label}. Working on it."
+            return f"myCEO Pack: {label}. Working on it."
         if queued is False:
             return prompt + _INJECT_HINT
         return prompt
@@ -525,6 +642,24 @@ def _set_org_on(on, actor="owner (/ceo)"):
         _org().set_on(on, actor=actor)
     except Exception:
         logger.debug("CEO Pack: org on/off not saved", exc_info=True)
+
+
+def _on_pre_llm_call(user_message=None, **kwargs):
+    """v0.7 plain talk: one note per turn when ordinary words (typed or
+    spoken) read like a CEO Pack job, so nobody has to type a slash command
+    or say "CEO Pack". Returns None (adds nothing) when CEO Pack is off, the
+    turn is a slash command, or no rule matches. Never blocks, never raises.
+    """
+    try:
+        try:
+            from . import plain_talk
+        except ImportError:
+            import plain_talk
+        note = plain_talk.build_context(user_message, is_on=_org_is_on())
+        return {"context": note} if note else None
+    except Exception:
+        logger.debug("CEO Pack: plain-talk hint skipped", exc_info=True)
+        return None
 
 
 def _org_is_on():
@@ -773,12 +908,18 @@ def register(ctx):
         schema=schemas.CEO_BOARD_PLAN, handler=_when_on(tools.ceo_board_plan),
     )
     ctx.register_tool(
+        name="ceo_board_start", toolset="ceo-pack",
+        schema=schemas.CEO_BOARD_START, handler=_when_on(tools.ceo_board_start),
+    )
+    ctx.register_tool(
         name="ceo_goal_draft", toolset="ceo-pack",
         schema=schemas.CEO_GOAL_DRAFT, handler=_when_on(tools.ceo_goal_draft),
     )
 
     ctx.register_hook("post_tool_call", _on_post_tool_call)
     ctx.register_hook("pre_tool_call", _on_pre_tool_call)
+    # v0.7: plain talk and voice. Ordinary words reach the right tool.
+    ctx.register_hook("pre_llm_call", _on_pre_llm_call)
     # v0.7 phase 1: follow cards CEO Pack handed to Hermes Kanban.
     try:
         from . import kanban_bridge as _kb
@@ -806,11 +947,16 @@ def register(ctx):
     for name in _SKILLS:
         skill_md = skills_dir / name / "SKILL.md"
         if skill_md.exists():
-            ctx.register_skill(name, skill_md)
+            description = _SKILL_DESCRIPTIONS.get(name, "")
+            try:
+                ctx.register_skill(name, skill_md, description=description)
+            except TypeError:
+                # Older hosts take (name, path) only.
+                ctx.register_skill(name, skill_md)
 
     # --- Core commands ---
-    ctx.register_command("ceo", _ceo_command, description="CEO Pack brief and assignment help")
-    ctx.register_command("q4", _as_turn(_q4_command, "Q4 closeout"), description="CEO Pack year-end closeout checklist")
+    ctx.register_command("ceo", _ceo_command, description="myCEO Pack brief and assignment help")
+    ctx.register_command("q4", _as_turn(_q4_command, "Q4 closeout"), description="myCEO Pack year-end closeout checklist")
     ctx.register_command(
         "orchestrate",
         _as_turn(lambda raw: _tool_prompt(
@@ -818,7 +964,7 @@ def register(ctx):
             "first read the user's words below and work out the goal in one plain sentence",
             raw,
         ), "Orchestration plan"),
-        description="CEO Pack orchestration plan for a goal",
+        description="myCEO Pack orchestration plan for a goal",
     )    # --- v0.4.0: shortcuts to existing ceo_* tools ---
     # Each entry carries its own analyze-first instruction: the agent works
     # out the tool's inputs from the user's words instead of getting a bare
@@ -887,9 +1033,9 @@ def register(ctx):
         ("goal", "ceo_goal_draft", "Draft a goal into seat tasks for the owner to confirm",
          "first read the user's words below and work out the goal in one plain sentence; then break it into one task per "
          "job, each owned by one seat, with any order between them as depends_on, and show the owner the draft"),
-        ("ceo-board", "ceo_board_plan", "Put a run on Hermes Kanban",
-         "first read the user's words below and work out which run, by its id or goal; then create every card it returns "
-         "with kanban_create, and the brief card last, with the seat card ids as its parents"),
+        ("ceo-board", "ceo_board_start", "Put a run on Hermes Kanban",
+         "first read the user's words below and work out which run, by its id or goal; the tool creates the cards itself. "
+         "If it says Kanban is off, tell the owner how to turn it on and do not create cards another way"),
     ]
     for _name, _tool, _desc, _instruction in _task_commands:
         ctx.register_command(
@@ -901,7 +1047,7 @@ def register(ctx):
     # (no tool prompt) and there is no model-callable approval tool.
     ctx.register_command(
         "task-approve", _task_approve_command,
-        description="Approve a Type 1 task (owner only): /task-approve <task_id>",
+        description="Approve a Type 1 task (owner only): /task-approve to pick one, or /task-approve <task_id>",
     )
     ctx.register_command(
         "goal-confirm", _goal_confirm_command,
@@ -940,7 +1086,7 @@ def register(ctx):
             help="CEO delegation modes: default, ceo_pack (unified seat routes)",
             setup_fn=delegation_cli.setup_parser,
             handler_fn=delegation_cli.handle,
-            description="Pick how CEO Pack routes subagents (Default or CEO Pack unified) "
+            description="Pick how myCEO Pack routes subagents (Default or myCEO Pack unified) "
                         "and edit per-seat routes. Changes apply to new sessions.",
         )
     except Exception:

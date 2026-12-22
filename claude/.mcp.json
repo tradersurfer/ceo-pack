@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ceo-pack": {
+      "type": "http",
+      "url": "https://ceo-pack-mcp.vercel.app/mcp"
+    }
+  }
+}

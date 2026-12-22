@@ -1133,8 +1133,9 @@
 .ceo-pack textarea {
   font-size: 12px;
 }
-.ceo-pack button[class*="inline-flex"],
-.ceo-pack .ceo-panel button[data-slot="button"] {
+/* Our own class (see Button in index.js), never the host's markup: Hermes
+   Olympus redesigned its buttons, and the plugin check flags app selectors. */
+.ceo-pack .ceo-btn {
   height: auto !important;
   min-height: 28px;
   padding: 4px 10px !important;
@@ -1458,3 +1459,201 @@
 .ceo-kanban-blocked { border-color: #e0a100; }
 .ceo-kanban-done { opacity: .8; }
 .ceo-dot-update { background: #e0a100; box-shadow: 0 0 6px rgba(224,161,0,.7); border-color: #e0a100; }
+
+/* =====================================================================
+ * v0.7 myCEO Pack look for Hermes Olympus (the Figma mockup the owner
+ * picked, Dec 19). Fonts follow Olympus (display, body, signal) with
+ * fallbacks; every color is still a host theme var.
+ * ===================================================================== */
+.ceo-pack {
+  --ceo-font-display: var(--portal-font-display, "Oswald", var(--font-sans, system-ui, sans-serif));
+  --ceo-font-signal: var(--portal-font-signal, var(--font-mono, ui-monospace, SFMono-Regular, monospace));
+}
+.ceo-brand-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; min-width: 0; }
+.ceo-brand {
+  font-family: var(--ceo-font-display);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  color: var(--ceo-fg);
+}
+.ceo-brand-my { color: var(--color-warning, #d4a017); font-weight: 500; margin-right: 1px; }
+
+.ceo-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 900px) { .ceo-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .ceo-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.ceo-stat-value { font-family: var(--ceo-font-display); font-weight: 600; }
+.ceo-stat-plain { border-top-color: var(--ceo-fg); }
+.ceo-stat-plain .ceo-stat-icon { color: var(--ceo-fg); }
+
+.ceo-pack h3,
+.ceo-panel h3 { font-family: var(--ceo-font-display); font-weight: 600; letter-spacing: 0.01em; font-size: 15px; }
+.ceo-org-name { font-family: var(--ceo-font-display); font-weight: 600; font-size: 15px; }
+.ceo-org-seat { font-family: var(--ceo-font-signal); font-size: 10.5px; letter-spacing: 0.04em; }
+.ceo-kicker {
+  font-family: var(--ceo-font-signal);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-muted-foreground, #9a9a9a);
+}
+
+/* Team tab: the org chart on the left, what needs the owner on the right. */
+.ceo-org-layout { grid-template-columns: minmax(0, 1fr) 360px; }
+.ceo-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ceo-yes { display: flex; flex-direction: column; gap: 10px; }
+.ceo-yes-heading { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.ceo-yes-heading h3 { margin: 0; }
+.ceo-yes-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-warning, #d4a017);
+  border-radius: 12px;
+  background: var(--color-card, transparent);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--color-warning, #d4a017) 10%, transparent);
+}
+.ceo-yes-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.ceo-yes-kicker {
+  font-family: var(--ceo-font-signal);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-warning, #d4a017);
+}
+.ceo-yes-from { font-family: var(--ceo-font-signal); font-size: 10px; color: var(--color-muted-foreground, #9a9a9a); }
+.ceo-yes-title { font-weight: 600; font-size: 14px; }
+.ceo-yes-action {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ceo-fg) 5%, transparent);
+}
+.ceo-yes-action-label { font-family: var(--ceo-font-signal); font-size: 10px; color: var(--color-muted-foreground, #9a9a9a); }
+.ceo-yes-action code { font-family: var(--ceo-font-signal); font-size: 11.5px; word-break: break-all; white-space: pre-wrap; }
+.ceo-yes-card .ceo-approval-actions { margin: 2px 0 0; }
+
+.ceo-talk-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--ceo-teal);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ceo-teal) 10%, transparent);
+  font-size: 12.5px;
+}
+.ceo-talk-kicker {
+  font-family: var(--ceo-font-signal);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ceo-teal);
+}
+
+/* Board: status columns, the same lanes as Hermes Kanban. */
+.ceo-columns {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  align-items: start;
+  margin: 8px 0;
+}
+@media (max-width: 1000px) { .ceo-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .ceo-columns { grid-template-columns: minmax(0, 1fr); } }
+.ceo-column {
+  min-width: 0;
+  min-height: 80px;
+  padding: 8px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ceo-fg) 4%, transparent);
+}
+.ceo-column-head { display: flex; align-items: baseline; gap: 8px; padding: 2px 4px 4px; }
+.ceo-column-title { font-family: var(--ceo-font-display); font-weight: 500; font-size: 14px; }
+.ceo-column-count { font-family: var(--ceo-font-signal); font-size: 11px; color: var(--color-muted-foreground, #9a9a9a); }
+.ceo-column-empty { display: block; padding: 8px 4px; font-size: 12px; color: var(--color-muted-foreground, #9a9a9a); }
+.ceo-column .ceo-task-card { margin: 6px 0 0; }
+.ceo-column-proposed { border-top: 2px solid var(--color-muted-foreground, #9a9a9a); }
+.ceo-column-approved { border-top: 2px solid var(--color-warning, #d4a017); }
+.ceo-column-running { border-top: 2px solid var(--color-success, #2ecc71); }
+.ceo-column-stuck { border-top: 2px solid var(--color-destructive, #c0392b); }
+.ceo-column-done { border-top: 2px solid var(--ceo-teal); }
+
+/* Chat bar: speak instead of typing. */
+.ceo-mic {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ceo-teal);
+  cursor: pointer;
+}
+.ceo-mic:hover { background: color-mix(in srgb, var(--ceo-teal) 12%, transparent); }
+.ceo-mic-on { color: var(--color-destructive, #c0392b); animation: ceo-pulse 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .ceo-mic-on { animation: none; } }
+
+/* v0.7 preview fixes (Dec 19): phone layout, hiding approval cards, quick add. */
+@media (max-width: 900px) { .ceo-org-layout { grid-template-columns: minmax(0, 1fr); } }
+.ceo-yes-head .ceo-yes-hide {
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-muted-foreground, #9a9a9a);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.ceo-yes-head .ceo-yes-hide:hover { background: color-mix(in srgb, var(--ceo-fg) 8%, transparent); color: var(--ceo-fg); }
+.ceo-yes-card { touch-action: pan-y; transition: transform 0.18s ease, opacity 0.18s ease; }
+.ceo-yes-card-swiping { transition: none; }
+.ceo-yes-folded { padding: 8px 0; }
+.ceo-board-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 10px; }
+.ceo-board-head .ceo-note { margin: 0; }
+.ceo-pack .ceo-new-task {
+  border-color: var(--color-warning, #d4a017) !important;
+  color: var(--color-warning, #d4a017);
+  font-weight: 700;
+}
+.ceo-column-add {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--color-warning, #d4a017);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.ceo-detail-error { margin: 8px 0; }
+@media (prefers-reduced-motion: reduce) { .ceo-yes-card { transition: none; } }
+/* The live list scrolls inside its own box, so it stays short and readable
+   above the chat bar. */
+.ceo-live-panel { max-height: 360px; overflow-y: auto; }
+
+/* --- v0.7 owner review (Dec 22) ---------------------------------------
+ * Plain words for every action, and a chat bar that really closes. The
+ * hidden rule has to beat .ceo-chatbar's own display: flex. */
+.ceo-pack .ceo-chatbar.ceo-chatbin-hidden { display: none; }
+.ceo-yes-action-text { font-size: 13px; line-height: 1.4; word-break: break-word; }
+.ceo-action-words {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 1.45;
+  word-break: break-word;
+  background: color-mix(in srgb, var(--ceo-fg) 6%, transparent);
+}

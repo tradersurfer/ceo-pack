@@ -130,7 +130,7 @@ class TestManifest(DashboardBase):
         self.assertEqual(manifest["name"], "ceo-pack")
         self.assertEqual(manifest["tab"]["path"], "/ceo-pack")
         self.assertEqual(manifest["tab"]["position"], "after:kanban")
-        self.assertEqual(manifest["version"], "0.6.2")
+        self.assertEqual(manifest["version"], "0.7.0")
         self.assertTrue((ROOT / "dashboard" / manifest["entry"]).exists())
         self.assertTrue((ROOT / "dashboard" / manifest["css"]).exists())
         self.assertTrue((ROOT / "dashboard" / manifest["api"]).exists())
@@ -359,7 +359,7 @@ class TestApprovals(DashboardBase):
     def test_decisions_note_is_honest(self):
         resp = _call(api.approvals)
         self.assertIn("aren't saved here yet", resp["decisions_note"])
-        self.assertIn("ceo_decision_log", resp["decisions_note"])
+        self.assertNotIn("ceo_", resp["decisions_note"])   # plain words, no tool names
 
 
 class TestRosterMatchesReality(DashboardBase):

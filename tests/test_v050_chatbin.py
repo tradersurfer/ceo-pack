@@ -146,7 +146,7 @@ class ChatBinStaticGuards(unittest.TestCase):
         note instead of crashing on an older host."""
         src = INDEX_JS.read_text(encoding="utf-8")
         self.assertIn('CHAT_SDK_MIN = "1.1.0"', src)
-        self.assertIn("Update Hermes to use chat here", src)
+        self.assertIn("Chat here needs a newer Hermes", src)
 
     def test_gate_copy_never_calls_warn_enforcement(self):
         """Warn mode is never described as enforcement anywhere in the

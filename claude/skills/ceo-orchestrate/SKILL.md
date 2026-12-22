@@ -56,7 +56,7 @@ Select the seat with the strongest responsibility for the work.
 - **Chief of Staff:** coordination, executive communication, action tracking, and decision records.
 - **CRO:** sales, pipeline, partnerships, customer conversion, and revenue operations.
 
-Use the seat reference sheets in the `ceo-route-assign` skill's `seats/` folder when detailed role responsibilities are needed.
+Use the seat reference sheets bundled with the ceo-route-assign skill when detailed role responsibilities are needed.
 
 ### Routing Rules
 
@@ -91,7 +91,7 @@ Classify actions by risk before execution.
 
 ### Type 1: Owner Approval Required
 
-Nothing external, priced, shipped, legal, financial or irreversible goes ahead without the owner's explicit OK in chat.
+Nothing external, priced, shipped, legal, financial or irreversible goes ahead without the owner's explicit OK.
 
 Examples include:
 

@@ -1,9 +1,11 @@
 # CEO Pack Usage
 
-CEO Pack is your AI C-suite inside Hermes. You talk like a business owner, it turns your words into a plan, gives each job to the right seat, and checks the work before calling it done.
+myCEO Pack (installed as `ceo-pack`, also called CEO Pack) is your AI C-suite inside Hermes. Call it myCEO Pack when you talk to the owner. You talk like a business owner, it turns your words into a plan, gives each job to the right seat, and checks the work before calling it done.
 
 ## How to use it
 
+- Just talk, typed or by voice. "Plan our January launch", "who should own the pricing change?", "what's stuck today?", "we decided to raise prices 5%" all reach the right CEO Pack tool. You don't have to type a slash command or say "CEO Pack".
+- Call the seats by department if that's easier: myCEO, myFinance (CFO), myOps (COO), myTech (CTO), myMarketing (CMO), myLegal (CLO), mySales (CRO). "Ask finance to...", "send this to myOps" and "have the legal team look at it" all work.
 - Say `/ceo` once to turn CEO mode on for the whole chat. It stays on until you say `/ceo off`. You do not need to type `/ceo` on every message.
 - Or type `/ceo` with your question in one go, like `/ceo how do I set up my business with you?` The pack reads your question, works out the goal, and runs the flow.
 - Or open the CEO Pack tab in the dashboard — no command needed, just click and work.
@@ -30,6 +32,7 @@ You do not need seven agents. A seat is a job title. If you made a real Hermes p
 - Re-assigning a task to the same owner changes nothing; giving it to someone else while it already has an owner is refused — the task keeps its current owner. (`ceo_task_assign`)
 - Finishing a task: only a task that is running can be marked complete (`ceo_task_complete`, or the Mark complete button on the board). Completed is not verified — verification is a separate step.
 - Tasks need a run first — start a run from chat, then create tasks in it. A task can carry its own due date — set it at creation or leave it off; an overdue task shows an Overdue badge on the board.
+- A whole goal at once: draft it with `ceo_goal_draft` (one task per job, one seat each, order as `depends_on`). That only makes a draft. Tell the owner to check it and confirm with `/goal-confirm <run_id>` or the Confirm button on the dashboard's Approvals tab. You never get or type the confirm code; a yes in chat confirms nothing.
 - Never invent a price, a fact, or client work. If a number is unknown, say so and ask the owner.
 - Every answer is in plain words a business owner can follow — no jargon, short sentences, what happens next.
 

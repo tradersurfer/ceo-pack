@@ -72,10 +72,10 @@ Capture:
 - Scope of authorization.
 - Review date, if applicable.
 
-For Type 1 actions, record the owner's explicit approval in chat.
+For Type 1 actions, record the owner's explicit approval (from the CEO Pack approval page when the tools are connected, otherwise from the chat).
 
 Nothing external, priced, shipped, legal, financial or irreversible
-goes ahead without the owner's explicit OK in chat.
+goes ahead without the owner's explicit OK.
 
 A prior approval only applies to the action and scope actually approved.
 Do not extend it to materially different actions.
@@ -93,8 +93,8 @@ Record for each action:
 - Approval requirements.
 - Current status.
 
-Use the seat sheets in the `ceo-route-assign` skill's `seats/`
-folder when detailed seat responsibilities are needed.
+Use the seat sheets bundled with the ceo-route-assign skill
+when detailed seat responsibilities are needed.
 
 Do not assign work to a seat without making its responsibility clear.
 

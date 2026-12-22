@@ -196,14 +196,18 @@ def _daybreak_route(seat: str, route: Mapping[str, Any]) -> dict[str, Any]:
     """Add Daybreak request field to route, or raise DelegationRouteError."""
     try:
         from agent.codex_service_tiers import DAYBREAK_PROGRAM, daybreak_offered
-        from agent.session_source import DAYBREAK_SOURCES, session_source_for
+        from agent.session_source import DAYBREAK_SOURCES
         from gateway.session_context import get_session_env
     except ImportError as exc:
         raise DelegationRouteError(
             f"Seat {seat!r} needs Daybreak, which this Hermes does not support ({exc.name}). Update Hermes or pick another route."
         ) from exc
     
-    source = session_source_for(get_session_env("HERMES_SESSION_PLATFORM", "") or None)
+    try:
+        from . import hermes_host
+    except ImportError:
+        import hermes_host
+    source = hermes_host.session_source(get_session_env("HERMES_SESSION_PLATFORM", "") or None)
     if str(get_session_env("HERMES_CRON_SESSION", "") or "").strip().lower() in {"1", "true", "yes", "on"}:
         source = "cron"
     

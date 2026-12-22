@@ -27,7 +27,7 @@ import { host, PALETTE_AREA, ROUTES_AREA, SIDEBAR_NAV_AREA } from '@hermes/plugi
 import * as ReactNS from 'react'
 
 // ---- page styles: dashboard/dist/style.css ----
-const PAGE_CSS = "/*\n * CEO Pack \u2014 Executive Workspace dashboard styles.\n *\n * Visual system (Chat's v0.5.0 redesign spec, Nov 20, 2026): futuristic\n * executive command center \u2014 dark navy surfaces, gold CEO accent, teal\n * operational accent. All colors reference the host theme CSS vars (with\n * fallbacks) so the tab reskins with the active dashboard theme. No\n * hardcoded palette: gold is --color-warning, teal is --ceo-teal (see below),\n * green is --color-success, red is --color-destructive.\n *\n * v2.4 deepening (owner, Nov 20): the web tab already reads dark and\n * futuristic \u2014 this pass adds the glow layer: radial background glows,\n * gold glow on the crown title, gradient active tabs, glowing live dots,\n * soft accent glows on KPI cards and the live panel. Gradients are built\n * from the same theme vars via color-mix, so the look survives a theme\n * change. Presentation only \u2014 no data or behavior changes.\n *\n * Data rules: every number is a live read of the task registry. Nothing\n * is invented \u2014 no trend deltas, no Business Health panel, no fabricated\n * activity. Unknown timestamps render \"unknown\".\n */\n\n/* Teal highlight. Host themes use --color-accent as a subtle hover background\n   (shadcn convention), not a highlight, so it can't carry text or borders:\n   on themes like Hermes Teal it is nearly the card color. --ceo-teal is a real\n   teal nudged toward the theme's text color, so it reads on dark and light. */\n:root {\n  --ceo-teal: color-mix(in srgb, #14b8a6 78%, var(--color-primary, #808080));\n  /* Text color. Hermes themes name it --color-card-foreground / --color-midground and\n     leave --color-foreground unset, so a hardcoded light-grey fallback made every\n     label invisible on light themes (Nous Blue). */\n  --ceo-fg: var(--color-foreground, var(--color-card-foreground, var(--color-midground, #e5e5e5)));\n}\n\n.ceo-pack {\n  width: 100%;\n  max-width: 1280px;\n  margin: 0 auto;\n  padding: 16px 20px 40px;\n  color: var(--ceo-fg);\n  font-size: 14px;\n  line-height: 1.45;\n  background:\n    radial-gradient(1000px 420px at 85% -10%, color-mix(in srgb, var(--ceo-teal) 10%, transparent), transparent 70%),\n    radial-gradient(800px 360px at 5% -10%, color-mix(in srgb, var(--color-warning, #d4a017) 9%, transparent), transparent 70%);\n}\n\n/* --- Summary strip: six KPI cards, numbers only, no deltas --- */\n.ceo-stats {\n  display: grid;\n  grid-template-columns: repeat(6, minmax(0, 1fr));\n  gap: 12px;\n  margin: 12px 0 16px;\n}\n\n@media (max-width: 900px) {\n  .ceo-stats {\n    grid-template-columns: repeat(3, minmax(0, 1fr));\n  }\n}\n\n@media (max-width: 560px) {\n  .ceo-stats {\n    grid-template-columns: repeat(2, minmax(0, 1fr));\n  }\n}\n\n.ceo-stat {\n  min-width: 0;\n  padding: 12px 14px;\n  border: 1px solid var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  background: var(--color-card, transparent);\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  border-top: 2px solid var(--color-border, #333);\n}\n\n.ceo-stat-gold { border-top-color: var(--color-warning, #d4a017); box-shadow: 0 0 18px color-mix(in srgb, var(--color-warning, #d4a017) 12%, transparent); }\n.ceo-stat-teal { border-top-color: var(--ceo-teal); box-shadow: 0 0 18px color-mix(in srgb, var(--ceo-teal) 12%, transparent); }\n.ceo-stat-green { border-top-color: var(--color-success, #2ecc71); box-shadow: 0 0 18px color-mix(in srgb, var(--color-success, #2ecc71) 12%, transparent); }\n.ceo-stat-amber { border-top-color: var(--color-warning, #d4a017); box-shadow: 0 0 18px color-mix(in srgb, var(--color-warning, #d4a017) 12%, transparent); }\n.ceo-stat-red { border-top-color: var(--color-destructive, #c0392b); box-shadow: 0 0 18px color-mix(in srgb, var(--color-destructive, #c0392b) 12%, transparent); }\n\n.ceo-stat-icon {\n  font-size: 16px;\n  line-height: 1;\n}\n\n.ceo-stat-gold .ceo-stat-icon { color: var(--color-warning, #d4a017); }\n.ceo-stat-teal .ceo-stat-icon { color: var(--ceo-teal); }\n.ceo-stat-green .ceo-stat-icon { color: var(--color-success, #2ecc71); }\n.ceo-stat-amber .ceo-stat-icon { color: var(--color-warning, #d4a017); }\n.ceo-stat-red .ceo-stat-icon { color: var(--color-destructive, #c0392b); }\n\n.ceo-stat-value {\n  font-size: 24px;\n  font-weight: 700;\n  line-height: 1.1;\n}\n\n.ceo-stat-label {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 12px;\n}\n\n/* --- Tabs: segmented, gold active --- */\n.ceo-tabs {\n  display: flex;\n  gap: 8px;\n  margin: 16px 0;\n  flex-wrap: wrap;\n}\n\n.ceo-tab {\n  opacity: 0.75;\n}\n\n.ceo-tab-active {\n  opacity: 1;\n  font-weight: 700;\n  background: linear-gradient(90deg, color-mix(in srgb, var(--color-warning, #d4a017) 28%, transparent), color-mix(in srgb, var(--color-warning, #d4a017) 10%, transparent)) !important;\n  border-color: var(--color-warning, #d4a017) !important;\n}\n\n.ceo-panel h3 {\n  margin: 20px 0 8px;\n  font-size: 15px;\n}\n\n.ceo-note {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 13px;\n  max-width: 760px;\n}\n\n.ceo-loading {\n  color: var(--color-muted-foreground, #9a9a9a);\n  padding: 24px 0;\n}\n\n.ceo-empty {\n  padding: 16px;\n  border: 1px dashed var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  color: var(--color-muted-foreground, #9a9a9a);\n  margin: 8px 0;\n}\n\n.ceo-error {\n  padding: 12px 14px;\n  border: 1px solid var(--color-destructive, #c0392b);\n  border-radius: var(--radius, 8px);\n  background: color-mix(in srgb, var(--color-destructive, #c0392b) 12%, transparent);\n  margin: 8px 0;\n}\n\n.ceo-retry {\n  margin-left: 12px;\n}\n\n:focus-visible {\n  outline: 2px solid var(--color-ring, #666);\n  outline-offset: 2px;\n}\n\n/* --- Org chart --- */\n.ceo-org-layout {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr) 320px;\n  gap: 16px;\n  align-items: start;\n}\n\n@media (max-width: 900px) {\n  .ceo-org-layout {\n    grid-template-columns: minmax(0, 1fr);\n  }\n}\n\n.ceo-org-node-wrap {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n}\n\n.ceo-org-node {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: 2px;\n  min-width: 150px;\n  max-width: 200px;\n  padding: 12px;\n  border: 1px solid var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  background: var(--color-card, transparent);\n  color: inherit;\n  cursor: pointer;\n  text-align: center;\n}\n\n.ceo-org-node:hover,\n.ceo-org-node-selected {\n  border-color: var(--color-warning, #d4a017);\n}\n\n.ceo-org-connector {\n  width: 1px;\n  height: 16px;\n  background: var(--color-border, #333);\n}\n\n.ceo-org-children {\n  display: flex;\n  gap: 12px;\n  flex-wrap: wrap;\n  justify-content: center;\n  padding-top: 12px;\n  border-top: 1px solid var(--color-border, #333);\n}\n\n.ceo-org-name {\n  font-weight: 700;\n}\n\n.ceo-org-seat {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 12px;\n}\n\n.ceo-org-binding {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 12px;\n}\n\n.ceo-avatar-img {\n  width: 44px;\n  height: 44px;\n  border-radius: 50%;\n  object-fit: cover;\n}\n\n.ceo-avatar-initials {\n  width: 44px;\n  height: 44px;\n  border-radius: 50%;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  font-weight: 700;\n  font-size: 16px;\n  background: var(--color-border, #333);\n}\n\n.ceo-avatar-img-sm {\n  width: 28px;\n  height: 28px;\n}\n\n.ceo-avatar-initials-sm {\n  width: 28px;\n  height: 28px;\n  font-size: 12px;\n  flex: none;\n}\n\n.ceo-missing {\n  margin-top: 4px;\n}\n\n.ceo-seat-tasks {\n  margin-top: 20px;\n}\n\n/* Live Agent Activity side panel (org tab): real roster activity only \u2014\n   seat name, seat, last-active time, live dot. No invented \"working on\"\n   lines. */\n.ceo-live-panel {\n  border: 1px solid var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  background: var(--color-card, transparent);\n  padding: 12px 14px;\n  box-shadow: 0 0 24px color-mix(in srgb, var(--ceo-teal) 8%, transparent);\n}\n\n.ceo-live-panel h3 {\n  margin: 0 0 10px;\n}\n\n.ceo-live-row {\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  padding: 8px 0;\n  border-bottom: 1px solid var(--color-border, #333);\n}\n\n.ceo-live-row:last-child {\n  border-bottom: none;\n}\n\n.ceo-live-row-main {\n  min-width: 0;\n  flex: 1;\n}\n\n.ceo-live-row-name {\n  font-weight: 600;\n}\n\n.ceo-live-row-meta {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 12px;\n}\n\n/* --- Write actions --- */\n.ceo-approval-card {\n  border: 1px solid var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  background: var(--color-card, transparent);\n  padding: 12px 14px;\n  margin: 8px 0;\n}\n\n.ceo-approval-actions {\n  display: flex;\n  gap: 8px;\n  margin: 8px 0 4px;\n  flex-wrap: wrap;\n  align-items: center;\n}\n\n.ceo-approve {\n  border-color: var(--color-warning, #d4a017) !important;\n  background: linear-gradient(90deg, var(--color-warning, #d4a017), color-mix(in srgb, var(--color-warning, #d4a017) 72%, #000)) !important;\n  color: color-mix(in srgb, var(--color-warning, #d4a017) 18%, #000) !important;\n  font-weight: 700;\n}\n\n.ceo-reject {\n  border-color: var(--color-destructive, #c0392b) !important;\n}\n\n.ceo-detail-assign {\n  margin: 12px 0;\n  display: flex;\n  gap: 8px;\n  align-items: center;\n  flex-wrap: wrap;\n}\n\n.ceo-create-panel {\n  border: 1px solid var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  background: var(--color-card, transparent);\n  padding: 12px 14px;\n  margin: 12px 0;\n}\n\n.ceo-create-panel h3 {\n  margin: 0 0 10px;\n}\n\n.ceo-create-form {\n  display: flex;\n  gap: 8px;\n  align-items: center;\n  flex-wrap: wrap;\n  margin: 0;\n}\n\n.ceo-type1-check {\n  display: inline-flex;\n  gap: 4px;\n  align-items: center;\n  font-size: 14px;\n}\n\n/* --- Live states --- */\n/* A seat whose last registry activity is under 2 minutes old. The dot\n   pulses; the node outline holds while it is live. Changed rows flash\n   once for 5s after a poll sees them move, then settle. */\n.ceo-live-dot {\n  display: inline-block;\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n  background: var(--color-success, #2ecc71);\n  box-shadow: 0 0 10px 2px color-mix(in srgb, var(--color-success, #2ecc71) 55%, transparent);\n  animation: ceo-pulse 1.6s ease-in-out infinite;\n  flex: none;\n}\n\n.ceo-live-label {\n  color: var(--color-success, #2ecc71);\n  font-weight: 700;\n  font-size: 11px;\n  letter-spacing: 0.04em;\n}\n\n@keyframes ceo-pulse {\n  0%, 100% { opacity: 1; }\n  50% { opacity: 0.35; }\n}\n\n.ceo-org-node-live {\n  border-color: var(--color-success, #2ecc71);\n  box-shadow: 0 0 16px color-mix(in srgb, var(--color-success, #2ecc71) 30%, transparent);\n}\n\n.ceo-org-activity {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 12px;\n}\n\n.ceo-task-changed,\n.ceo-org-node-changed,\n.ceo-history-new {\n  animation: ceo-flash 5s ease-out;\n}\n\n@keyframes ceo-flash {\n  0% { outline: 2px solid var(--color-ring, #666); outline-offset: 2px; }\n  100% { outline: 2px solid transparent; outline-offset: 2px; }\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .ceo-live-dot,\n  .ceo-task-changed,\n  .ceo-org-node-changed,\n  .ceo-history-new {\n    animation: none;\n  }\n}\n\n/* --- Task board --- */\n.ceo-filters {\n  display: flex;\n  gap: 8px;\n  align-items: center;\n  flex-wrap: wrap;\n  margin: 12px 0;\n}\n\n.ceo-chips {\n  display: flex;\n  gap: 6px;\n  flex-wrap: wrap;\n}\n\n.ceo-chip {\n  opacity: 0.75;\n}\n\n.ceo-chip-count {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-weight: 400;\n  margin-left: 4px;\n}\n\n.ceo-chip-active {\n  opacity: 1;\n  font-weight: 700;\n  background: color-mix(in srgb, var(--color-warning, #d4a017) 18%, transparent) !important;\n  border-color: var(--color-warning, #d4a017) !important;\n}\n\n.ceo-select,\n.ceo-search {\n  background: var(--color-card, transparent);\n  color: var(--ceo-fg);\n  border: 1px solid var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  padding: 6px 8px;\n  font-size: 14px;\n}\n\n.ceo-task-card {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 2px;\n  width: 100%;\n  text-align: left;\n  padding: 10px 12px;\n  margin: 6px 0;\n  border: 1px solid var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  background: var(--color-card, transparent);\n  color: inherit;\n  cursor: pointer;\n}\n\n.ceo-task-card:hover,\n.ceo-task-card-selected {\n  border-color: var(--color-warning, #d4a017);\n}\n\n.ceo-task-title {\n  font-weight: 600;\n}\n\n.ceo-task-meta {\n  display: flex;\n  gap: 6px;\n  align-items: center;\n  flex-wrap: wrap;\n  font-size: 12px;\n}\n\n.ceo-task-sub {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 12px;\n}\n\n/* Status pills: color never carries status alone \u2014 the label text is\n   always present. */\n.ceo-status {\n  text-transform: capitalize;\n  border-radius: 999px;\n  padding: 1px 8px;\n  font-size: 11px;\n  font-weight: 600;\n  white-space: nowrap;\n}\n\n.ceo-status-proposed {\n  border: 1px solid var(--color-border, #333);\n  color: var(--color-muted-foreground, #9a9a9a);\n}\n\n.ceo-status-approved {\n  border: 1px solid var(--color-warning, #d4a017);\n  color: var(--color-warning, #d4a017);\n  background: color-mix(in srgb, var(--color-warning, #d4a017) 12%, transparent);\n}\n\n.ceo-status-assigned {\n  border: 1px solid var(--ceo-teal);\n  color: var(--ceo-teal);\n}\n\n.ceo-status-running {\n  border: 1px solid var(--color-success, #2ecc71);\n  color: var(--color-success, #2ecc71);\n  font-weight: 700;\n}\n\n.ceo-status-blocked {\n  border: 1px solid var(--color-warning, #d4a017);\n  color: var(--color-warning, #d4a017);\n}\n\n.ceo-status-failed {\n  border: 1px solid var(--color-destructive, #c0392b);\n  color: var(--color-destructive, #c0392b);\n}\n\n.ceo-status-completed {\n  border: 1px solid var(--color-success, #2ecc71);\n  color: var(--color-success, #2ecc71);\n  opacity: 0.75;\n}\n\n.ceo-status-verified {\n  border: 1px solid var(--color-success, #2ecc71);\n  color: var(--color-success, #2ecc71);\n  background: color-mix(in srgb, var(--color-success, #2ecc71) 12%, transparent);\n  font-weight: 700;\n}\n\n.ceo-status-rejected {\n  border: 1px solid var(--color-border, #333);\n  color: var(--color-muted-foreground, #9a9a9a);\n}\n\n.ceo-overdue {\n  border-color: var(--color-destructive, #c0392b) !important;\n}\n\n.ceo-type1 {\n  border: 1px solid var(--color-warning, #d4a017) !important;\n  color: var(--color-warning, #d4a017);\n  border-radius: 999px;\n  padding: 1px 8px;\n  font-size: 11px;\n  font-weight: 700;\n  white-space: nowrap;\n}\n\n.ceo-pending-badge {\n  border: 1px solid var(--color-warning, #d4a017);\n  color: var(--color-warning, #d4a017);\n  background: color-mix(in srgb, var(--color-warning, #d4a017) 12%, transparent);\n  border-radius: 999px;\n  padding: 1px 8px;\n  font-size: 11px;\n  font-weight: 700;\n  white-space: nowrap;\n}\n\n/* --- Activity panels --- */\n.ceo-activity-panels {\n  display: grid;\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 12px;\n  margin: 12px 0;\n}\n\n@media (max-width: 700px) {\n  .ceo-activity-panels {\n    grid-template-columns: minmax(0, 1fr);\n  }\n}\n\n.ceo-activity-panel {\n  border: 1px solid var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  background: var(--color-card, transparent);\n  padding: 12px 14px;\n}\n\n.ceo-activity-panel h3 {\n  margin: 0 0 8px;\n}\n\n/* --- Task detail --- */\n.ceo-detail {\n  margin: 12px 0;\n}\n\n.ceo-close {\n  margin-left: auto;\n}\n\n.ceo-detail-grid {\n  display: grid;\n  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));\n  gap: 6px 16px;\n  margin-bottom: 12px;\n}\n\n.ceo-detail-deps {\n  margin-bottom: 12px;\n}\n\n.ceo-detail-desc {\n  margin-bottom: 12px;\n}\n\n.ceo-detail h4 {\n  margin: 12px 0 6px;\n}\n\n.ceo-history {\n  list-style: none;\n  padding: 0 0 0 16px;\n  margin: 0;\n  border-left: 1px solid var(--color-border, #333);\n}\n\n.ceo-history li {\n  position: relative;\n  padding: 6px 0;\n  border-bottom: 1px solid var(--color-border, #333);\n}\n\n.ceo-history li::before {\n  content: \"\";\n  position: absolute;\n  left: -20px;\n  top: 13px;\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n  background: var(--ceo-teal);\n}\n\n.ceo-history-meta {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 12px;\n}\n\n.ceo-history-note {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 12px;\n}\n\n/* --- Chat bin (v1, web only) --- */\n/* Docked side panel beside the tab content on all 4 tabs. Below ~1100px it\n * becomes an overlay drawer so the board keeps its width. The panel stays\n * mounted when collapsed (display:none) so the socket and conversations\n * live for the tab's lifetime. Colors are theme vars only, like the rest\n * of the tab \u2014 no fixed palette on the web side. */\n.ceo-main-row {\n  display: flex;\n  gap: 16px;\n  align-items: flex-start;\n}\n\n.ceo-main-row > .ceo-panel {\n  flex: 1 1 auto;\n  min-width: 0;\n}\n\n.ceo-chatbin {\n  flex: 0 0 360px;\n  width: 360px;\n  position: sticky;\n  top: 12px;\n  max-height: calc(100vh - 24px);\n  display: flex;\n  flex-direction: column;\n  background: var(--color-card, #1a1a1a);\n  border: 1px solid var(--color-border, #333);\n  border-radius: 8px;\n  overflow: hidden;\n}\n\n.ceo-chatbin-hidden {\n  display: none;\n}\n\n.ceo-chat-header {\n  display: flex;\n  gap: 8px;\n  align-items: center;\n  padding: 10px 12px;\n  border-bottom: 1px solid var(--color-border, #333);\n}\n\n.ceo-chat-seat {\n  flex: 1 1 auto;\n  min-width: 0;\n}\n\n.ceo-chat-dot {\n  width: 10px;\n  height: 10px;\n  border-radius: 50%;\n  flex: 0 0 auto;\n}\n\n.ceo-chat-dot-green { background: var(--color-success, #2ecc71); box-shadow: 0 0 10px 2px color-mix(in srgb, var(--color-success, #2ecc71) 55%, transparent); }\n.ceo-chat-dot-amber { background: var(--color-warning, #d4a017); }\n.ceo-chat-dot-grey { background: var(--color-muted-foreground, #9a9a9a); }\n\n.ceo-chat-gate {\n  font-size: 11px;\n  font-weight: 700;\n  padding: 2px 6px;\n  border-radius: 4px;\n  border: 1px solid var(--color-border, #333);\n  white-space: nowrap;\n  flex: 0 0 auto;\n}\n\n.ceo-chat-gate-on { color: var(--color-success, #2ecc71); border-color: var(--color-success, #2ecc71); }\n.ceo-chat-gate-off { color: var(--color-warning, #d4a017); border-color: var(--color-warning, #d4a017); }\n.ceo-chat-gate-unknown { color: var(--color-muted-foreground, #9a9a9a); }\n\n.ceo-chat-sub {\n  display: flex;\n  gap: 10px;\n  padding: 8px 12px 0;\n  font-size: 12px;\n  color: var(--color-muted-foreground, #9a9a9a);\n}\n\n.ceo-chat-model {\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n\n.ceo-chat-title {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.ceo-chatbin > .ceo-note {\n  padding: 0 12px;\n}\n\n.ceo-chat-banner {\n  margin: 8px 12px 0;\n  padding: 8px 10px;\n  border: 1px solid var(--color-destructive, #c0392b);\n  border-radius: 6px;\n  font-size: 13px;\n  display: flex;\n  gap: 10px;\n  align-items: center;\n  justify-content: space-between;\n}\n\n.ceo-chat-recent {\n  padding: 8px 12px 0;\n}\n\n.ceo-chat-recent-toggle {\n  background: none;\n  border: none;\n  color: var(--ceo-fg);\n  font-size: 13px;\n  font-weight: 600;\n  cursor: pointer;\n  padding: 0;\n}\n\n.ceo-chat-recent-row {\n  display: block;\n  width: 100%;\n  text-align: left;\n  background: none;\n  border: none;\n  border-bottom: 1px solid var(--color-border, #333);\n  color: var(--ceo-fg);\n  cursor: pointer;\n  padding: 6px 0;\n}\n\n.ceo-chat-recent-row:hover,\n.ceo-chat-recent-active {\n  background: color-mix(in srgb, var(--ceo-teal) 10%, transparent);\n}\n\n.ceo-chat-recent-title {\n  display: block;\n  font-size: 13px;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.ceo-chat-recent-meta {\n  display: block;\n  font-size: 11px;\n  color: var(--color-muted-foreground, #9a9a9a);\n}\n\n.ceo-chat-body {\n  flex: 1 1 auto;\n  overflow-y: auto;\n  padding: 12px;\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  min-height: 120px;\n}\n\n.ceo-chat-more {\n  text-align: center;\n}\n\n.ceo-chat-empty {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 13px;\n}\n\n.ceo-chat-msg {\n  max-width: 92%;\n  padding: 8px 10px;\n  border-radius: 8px;\n  font-size: 13px;\n}\n\n.ceo-chat-user {\n  align-self: flex-end;\n  background: color-mix(in srgb, var(--ceo-teal) 22%, transparent);\n}\n\n.ceo-chat-assistant {\n  align-self: flex-start;\n  /* Works on light and dark themes alike (a fixed dark fallback made\n     light-theme replies dark-on-dark). */\n  background: color-mix(in srgb, var(--ceo-fg) 8%, transparent);\n}\n\n.ceo-chat-text {\n  white-space: pre-wrap;\n  word-break: break-word;\n}\n\n.ceo-chat-code {\n  background: color-mix(in srgb, var(--ceo-fg) 10%, transparent);\n  color: var(--ceo-fg);\n  padding: 8px;\n  border-radius: 6px;\n  overflow-x: auto;\n  font-size: 12px;\n  margin: 6px 0;\n  white-space: pre;\n}\n\n.ceo-chat-thinking {\n  color: var(--color-muted-foreground, #9a9a9a);\n}\n\n.ceo-chat-tool {\n  align-self: flex-start;\n  display: flex;\n  gap: 6px;\n  align-items: center;\n  font-size: 12px;\n  color: var(--color-muted-foreground, #9a9a9a);\n  border: 1px solid var(--color-border, #333);\n  border-radius: 6px;\n  padding: 4px 8px;\n  max-width: 92%;\n}\n\n.ceo-chat-tool-dur {\n  font-size: 11px;\n}\n\n.ceo-chat-notice {\n  align-self: flex-start;\n  font-size: 12px;\n  color: var(--color-muted-foreground, #9a9a9a);\n  display: flex;\n  gap: 8px;\n  align-items: center;\n  flex-wrap: wrap;\n}\n\n.ceo-chat-notice-error {\n  color: var(--color-destructive, #c0392b);\n}\n\n.ceo-chat-notice a {\n  color: var(--ceo-teal);\n}\n\n.ceo-chat-composer {\n  display: flex;\n  gap: 8px;\n  padding: 10px 12px;\n  border-top: 1px solid var(--color-border, #333);\n  align-items: flex-end;\n}\n\n.ceo-chat-input {\n  flex: 1 1 auto;\n  min-width: 0;\n  resize: vertical;\n  background: var(--color-background, transparent);\n  color: var(--ceo-fg);\n  border: 1px solid var(--color-border, #333);\n  border-radius: 6px;\n  padding: 8px;\n  font: inherit;\n  font-size: 13px;\n}\n\n.ceo-chat-input:disabled {\n  opacity: 0.6;\n}\n\n@media (max-width: 1100px) {\n  .ceo-main-row {\n    flex-direction: column;\n  }\n\n  .ceo-chatbin {\n    position: fixed;\n    right: 0;\n    /* Start below the host app's fixed 56px mobile top bar (h-14), so the\n     * header row and its close button are not covered by it. */\n    top: 3.5rem;\n    bottom: 0;\n    width: min(420px, 92vw);\n    max-height: none;\n    z-index: 60;\n    border-radius: 0;\n    box-shadow: 0 0 40px rgba(0, 0, 0, 0.5);\n  }\n\n  .ceo-chatbin .ceo-chat-header .ceo-close {\n    flex: 0 0 auto;\n  }\n}\n\n/* --- Agent chat bar (v0.6.0) ------------------------------------------\n * The chat bin is now a bottom strip tied to the selected seat. Collapsed\n * it is one row: seat, connection dot, Gate light, input, Send. Expanded,\n * the history area opens above the row at about 4:1 (wide, short), so the\n * org chart stays in view while you talk to a seat. Colors are host theme\n * vars only, like the rest of the tab. */\n.ceo-chatbar {\n  position: sticky;\n  bottom: 12px;\n  z-index: 20;\n  width: min(960px, 100%);\n  margin: 16px auto 0;\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  padding: 8px 10px;\n  background: var(--color-card, #1a1a1a);\n  border: 1px solid var(--color-border, #333);\n  border-radius: 10px;\n  box-shadow: 0 6px 24px color-mix(in srgb, var(--color-foreground, #000) 18%, transparent);\n}\n\n.ceo-chatbar-row {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n\n.ceo-chatbar-row .ceo-chat-seat {\n  flex: 0 0 auto;\n  max-width: 180px;\n}\n\n.ceo-chatbar-row .ceo-chat-input {\n  flex: 1 1 auto;\n  min-width: 0;\n  min-height: 36px;\n  max-height: 120px;\n  resize: vertical;\n}\n\n.ceo-chatbar-toggle,\n.ceo-chatbar-row .ceo-close {\n  flex: 0 0 auto;\n  min-width: 32px;\n}\n\n.ceo-chatbar-panel {\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  aspect-ratio: 4 / 1;\n  min-height: 180px;\n  max-height: 50vh;\n  overflow: hidden;\n  border-bottom: 1px solid var(--color-border, #333);\n  padding-bottom: 8px;\n}\n\n.ceo-chatbar-panel .ceo-chat-body {\n  flex: 1 1 auto;\n  min-height: 0;\n  overflow-y: auto;\n}\n\n.ceo-chatbar .ceo-chat-banner {\n  margin: 0;\n}\n\n@media (max-width: 760px) {\n  .ceo-chatbar { bottom: 0; border-radius: 10px 10px 0 0; }\n  .ceo-chatbar-panel { aspect-ratio: auto; height: 45vh; }\n  .ceo-chatbar-row { flex-wrap: wrap; }\n  .ceo-chatbar-row .ceo-chat-input { flex-basis: 100%; order: 5; }\n}\n\n.ceo-chat-inline-code {\n  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;\n  font-size: 0.92em;\n  padding: 0 4px;\n  border-radius: 4px;\n  background: var(--color-muted, rgba(127, 127, 127, 0.15));\n}\n\n/* Seat agents (v0.6.x): banner + per-seat create action on the org chart. */\n.ceo-setup-banner {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 10px;\n  margin: 0 0 12px;\n  padding: 10px 12px;\n  border: 1px solid var(--color-border, #333);\n  border-radius: 8px;\n  background: var(--color-card, transparent);\n}\n.ceo-setup-errors { flex-basis: 100%; margin: 0; color: var(--color-destructive, #d04a5a); }\n.ceo-org-create {\n  display: block;\n  margin: 6px auto 0;\n  padding: 3px 8px;\n  font-size: 0.78rem;\n  border: 1px dashed var(--color-border, #555);\n  border-radius: 6px;\n  background: transparent;\n  color: var(--color-muted-foreground, inherit);\n  cursor: pointer;\n}\n.ceo-org-create:disabled { opacity: 0.6; cursor: default; }\n\n/* Org setup choice (all-in-one vs one profile per seat) + org-wide switch. */\n.ceo-setup-choice { flex-direction: column; align-items: stretch; }\n.ceo-setup-choice h3 { margin: 0 0 4px; }\n.ceo-setup-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }\n.ceo-setup-option { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--color-border, #333); border-radius: 8px; }\n.ceo-setup-option .ceo-note { margin: 0; flex: 1; }\n.ceo-linklike { background: none; border: 0; padding: 0; color: var(--color-primary, inherit); text-decoration: underline; cursor: pointer; font: inherit; }\n.ceo-org-off { opacity: 0.75; }\n\n/* CEO Pack in each seat profile: ticks + ready-to-paste Hermes commands. */\n.ceo-install-cmd { white-space: pre-wrap; word-break: break-all; margin: 0; }\n\n\n/* =====================================================================\n * v0.6.0 compact pass (owner markups, Nov 30): smaller type and buttons,\n * no title block, one slim top bar (tabs left, tools right), the KPI\n * strip as the focal point, a compact org tree with reporting lines, the\n * team setup folded behind one button, and a chat bar that fades when\n * idle. Every color is still a host theme var.\n * ===================================================================== */\n/* Don't rely on the host's CSS reset: width + padding must never overflow. */\n.ceo-pack, .ceo-pack *, .ceo-pack *::before, .ceo-pack *::after { box-sizing: border-box; }\n.ceo-pack {\n  font-size: 13px;\n  line-height: 1.4;\n  padding: 8px 16px 24px;\n  max-width: 1360px;\n}\n.ceo-pack h3 { font-size: 13px; }\n.ceo-panel h3 { margin: 12px 0 6px; font-size: 13px; }\n.ceo-note { font-size: 12px; margin: 4px 0; }\n\n/* Host buttons inside the page come down a size. */\n.ceo-pack button,\n.ceo-pack select,\n.ceo-pack input,\n.ceo-pack textarea {\n  font-size: 12px;\n}\n.ceo-pack button[class*=\"inline-flex\"],\n.ceo-pack .ceo-panel button[data-slot=\"button\"] {\n  height: auto !important;\n  min-height: 28px;\n  padding: 4px 10px !important;\n  font-size: 11px !important;\n  letter-spacing: 0.06em;\n}\n\n/* --- Top bar: tabs on the left, tools on the right --- */\n.ceo-topbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  flex-wrap: wrap;\n  margin: 0 0 8px;\n}\n.ceo-tabs { display: flex; gap: 2px; margin: 0; padding: 2px; border-radius: 8px;\n  background: color-mix(in srgb, var(--ceo-fg) 5%, transparent); }\n.ceo-tab {\n  opacity: 1;\n  border: 0;\n  background: transparent;\n  color: var(--color-muted-foreground, #9a9a9a);\n  font: inherit;\n  font-size: 12px;\n  font-weight: 600;\n  padding: 5px 12px;\n  border-radius: 6px;\n  cursor: pointer;\n}\n.ceo-tab:hover { color: var(--ceo-fg); }\n/* Active tab: readable in any theme \u2014 normal text color on a raised\n   surface with a gold underline (the old gold-on-gold fill was hard to\n   read). */\n.ceo-tab-active {\n  color: var(--ceo-fg) !important;\n  background: var(--color-card, #1f1f1f) !important;\n  box-shadow: inset 0 -2px 0 var(--color-warning, #d4a017), 0 1px 2px rgba(0,0,0,.2);\n  font-weight: 700;\n}\n.ceo-toolbar { display: flex; align-items: center; gap: 4px; }\n.ceo-tool {\n  display: inline-flex; align-items: center; gap: 6px;\n  height: 28px; padding: 0 10px;\n  border: 1px solid var(--color-border, #333);\n  border-radius: 999px;\n  background: var(--color-card, transparent);\n  color: var(--ceo-fg);\n  font: inherit; font-size: 12px; font-weight: 600;\n  cursor: pointer;\n}\n.ceo-tool:hover { border-color: var(--color-muted-foreground, #777); }\n.ceo-tool:disabled { opacity: .6; cursor: default; }\n.ceo-tool-icon { width: 28px; padding: 0; justify-content: center; }\n.ceo-tool-active { border-color: var(--color-primary, #6b8afd); color: var(--color-primary, #6b8afd); }\n.ceo-tool-off { color: var(--color-muted-foreground, #9a9a9a); }\n.ceo-spin { display: inline-flex; animation: ceo-team-spin 1s linear infinite; }\n\n/* Status dots, shared: red ring = not connected, yellow spinning ring =\n   connecting, green solid glow = connected, yellow ! = needs your OK. */\n.ceo-dot {\n  width: 10px; height: 10px; border-radius: 50%; flex: none;\n  display: inline-flex; align-items: center; justify-content: center;\n  box-sizing: border-box; font-size: 8px; font-weight: 800; line-height: 1;\n}\n.ceo-dot-ok { background: var(--color-success, #2ecc71);\n  box-shadow: 0 0 8px 2px color-mix(in srgb, var(--color-success, #2ecc71) 55%, transparent); }\n.ceo-dot-off { border: 2px solid var(--color-destructive, #d04a5a); background: transparent; }\n.ceo-dot-busy { border: 2px solid var(--color-warning, #d4a017); border-top-color: transparent;\n  animation: ceo-team-spin .9s linear infinite; }\n.ceo-dot-ask { width: 13px; height: 13px; background: var(--color-warning, #d4a017); color: #111; }\n\n/* --- KPI strip: the focal point. Same size as before, up top, clickable. --- */\n.ceo-stats { gap: 8px; margin: 0 0 10px; }\n.ceo-stat {\n  position: relative;\n  padding: 10px 12px;\n  gap: 4px;\n  text-align: left;\n  color: inherit;\n  font: inherit;\n  cursor: pointer;\n  border-top-width: 2px;\n  transition: transform .12s ease, border-color .12s ease;\n}\n.ceo-stat:hover { transform: translateY(-1px); }\n.ceo-stat-top { display: flex; align-items: center; gap: 6px; }\n.ceo-stat-icon { font-size: 13px; }\n.ceo-stat-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }\n.ceo-stat-value { font-size: 26px; font-weight: 800; }\n/* Something to look at: a light sweeps around the card's border. */\n.ceo-stat-hot { border-color: transparent; overflow: hidden; isolation: isolate; }\n.ceo-stat-hot::before {\n  content: \"\"; position: absolute; inset: -60%; z-index: -2;\n  background: conic-gradient(from 0deg, transparent 0 70%, var(--ceo-hot, var(--ceo-teal)) 85%, transparent 100%);\n  animation: ceo-team-spin 3s linear infinite;\n}\n.ceo-stat-hot::after {\n  content: \"\"; position: absolute; inset: 2px; z-index: -1;\n  border-radius: calc(var(--radius, 8px) - 2px);\n  background: var(--color-card, #161616);\n}\n.ceo-stat-hot.ceo-stat-red { --ceo-hot: var(--color-destructive, #d04a5a); }\n.ceo-stat-hot.ceo-stat-amber { --ceo-hot: var(--color-warning, #d4a017); }\n.ceo-stat-hot .ceo-stat-value { color: var(--ceo-hot, var(--ceo-teal)); }\n\n/* --- Org tab --- */\n.ceo-org-layout { grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; margin-top: 6px; }\n.ceo-org-main { min-width: 0; overflow-x: auto; }\n\n/* Reporting lines: a classic CSS tree. Each <li> draws half of the bar\n   above it and the drop to its card; the <ul> draws the stem from the\n   parent. */\n/* The tree grows to its content and the scroller scrolls it. Centering a\n   flex row wider than its box pushes the first cards past the left edge,\n   where no scrollbar can reach them (narrow windows hid CFO and COO). */\n.ceo-tree { width: max-content; min-width: 100%; }\n.ceo-tree ul { position: relative; display: flex; justify-content: safe center; margin: 0; padding: 14px 0 0; }\n.ceo-tree > ul { padding-top: 0; }\n.ceo-tree li { position: relative; list-style: none; display: flex; flex-direction: column; align-items: center; padding: 14px 4px 0; }\n.ceo-tree > ul > li { padding-top: 0; }\n.ceo-tree li::before, .ceo-tree li::after {\n  content: \"\"; position: absolute; top: 0; width: 50%; height: 14px;\n  border-top: 1px solid var(--color-border, #444);\n}\n.ceo-tree li::before { right: 50%; }\n.ceo-tree li::after { left: 50%; border-left: 1px solid var(--color-border, #444); }\n.ceo-tree li:first-child::before, .ceo-tree li:last-child::after { border-top: 0; }\n.ceo-tree li:last-child::before { border-right: 1px solid var(--color-border, #444); border-radius: 0 6px 0 0; }\n.ceo-tree li:first-child::after { border-radius: 6px 0 0 0; }\n.ceo-tree li:only-child::before { display: none; }\n.ceo-tree li:only-child::after { border-radius: 0; border-top: 0; }\n.ceo-tree > ul > li::before, .ceo-tree > ul > li::after { display: none; }\n.ceo-tree ul ul::before {\n  content: \"\"; position: absolute; top: 0; left: 50%; height: 14px;\n  border-left: 1px solid var(--color-border, #444);\n}\n\n.ceo-org-node {\n  position: relative;\n  flex-direction: row;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n  width: 132px;\n  max-width: 132px;\n  padding: 6px 8px;\n  text-align: left;\n  border-radius: 10px;\n}\n.ceo-org-avatar { position: relative; flex: none; display: inline-flex; }\n.ceo-org-avatar-dot { position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; margin: 0;\n  border: 2px solid var(--color-card, #161616); }\n.ceo-org-text { display: flex; flex-direction: column; min-width: 0; }\n.ceo-org-name { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.ceo-org-seat { font-size: 10px; letter-spacing: .04em; }\n.ceo-org-activity { font-size: 10px; margin: 0; color: var(--color-muted-foreground, #9a9a9a); white-space: nowrap; }\n.ceo-org-node-live .ceo-org-activity { color: var(--color-success, #2ecc71); font-weight: 600; }\n.ceo-org-gaps {\n  position: absolute; top: -6px; right: -6px;\n  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;\n  display: inline-flex; align-items: center; justify-content: center;\n  font-size: 10px; font-weight: 700;\n  background: var(--color-warning, #d4a017); color: #111;\n}\n.ceo-org-create { font-size: 11px; margin-top: 3px; }\n.ceo-seat-tasks { margin-top: 12px; }\n.ceo-seat-tasks-head { display: flex; align-items: baseline; gap: 10px; }\n\n.ceo-live-panel { padding: 8px 10px; }\n.ceo-live-panel h3 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--color-muted-foreground, #9a9a9a); }\n.ceo-live-row {\n  width: 100%; padding: 5px 4px; gap: 8px; border: 0; border-bottom: 1px solid var(--color-border, #333);\n  background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 6px;\n}\n.ceo-live-row:hover, .ceo-live-row-selected { background: color-mix(in srgb, var(--ceo-fg) 5%, transparent); }\n.ceo-live-row-main { display: flex; flex-direction: column; }\n.ceo-live-row-name { font-size: 12px; }\n.ceo-live-row-meta { font-size: 11px; }\n.ceo-avatar-img-sm, .ceo-avatar-initials-sm { width: 26px; height: 26px; font-size: 11px; }\n\n/* Mode choice (org chart until picked, and in Settings) */\n.ceo-mode { display: grid; grid-template-columns: auto 1fr 1fr; gap: 8px; align-items: stretch;\n  padding: 10px; margin-bottom: 8px; border: 1px solid var(--color-border, #333); border-radius: 10px; }\n.ceo-mode > strong { align-self: center; }\n.ceo-mode-compact { grid-template-columns: 1fr; padding: 0; border: 0; margin: 4px 0; }\n.ceo-mode-option {\n  display: flex; flex-direction: column; gap: 2px; text-align: left;\n  padding: 8px 10px; border-radius: 8px; cursor: pointer; font: inherit; color: inherit;\n  border: 1px solid var(--color-border, #333); background: transparent;\n}\n.ceo-mode-option span { font-size: 11px; color: var(--color-muted-foreground, #9a9a9a); }\n.ceo-mode-on { border-color: var(--color-primary, #6b8afd);\n  background: color-mix(in srgb, var(--color-primary, #6b8afd) 12%, transparent); }\n@media (max-width: 760px) { .ceo-mode { grid-template-columns: 1fr; } }\n\n/* --- Team connect: one red button until opened --- */\n.ceo-team-bar { margin: 0 0 6px; }\n.ceo-team-cta {\n  display: inline-flex; align-items: center; gap: 10px;\n  padding: 6px 12px; border: 0; border-radius: 8px; cursor: pointer;\n  font: inherit; font-size: 12px; font-weight: 700;\n  background: var(--color-destructive, #c0392b); color: #fff;\n  box-shadow: 0 0 14px color-mix(in srgb, var(--color-destructive, #c0392b) 40%, transparent);\n}\n.ceo-team-cta:hover { filter: brightness(1.08); }\n.ceo-team-cta-count { font-weight: 600; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: rgba(0,0,0,.25); }\n.ceo-team-pill-ok {\n  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; cursor: pointer;\n  font: inherit; font-size: 11px; font-weight: 600; color: inherit;\n  border: 1px solid color-mix(in srgb, var(--color-success, #2ecc71) 50%, transparent); background: transparent;\n}\n.ceo-team-card {\n  position: relative; margin: 0 0 8px; padding: 10px 12px;\n  border: 1px solid var(--color-border, #333); border-radius: 10px;\n  background: var(--color-card, transparent);\n}\n.ceo-team-head { display: flex; flex-direction: column; gap: 2px; padding-right: 28px; margin-bottom: 8px; }\n.ceo-team-head .ceo-note { margin: 0; max-width: none; }\n.ceo-icon-btn { border: 0; background: transparent; color: var(--color-muted-foreground, #9a9a9a); cursor: pointer;\n  width: 24px; height: 24px; border-radius: 50%; font-size: 16px; line-height: 24px; padding: 0; }\n.ceo-icon-btn:hover { background: color-mix(in srgb, var(--ceo-fg) 8%, transparent); }\n.ceo-team-close { position: absolute; top: 6px; right: 6px; }\n.ceo-team-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }\n.ceo-team-pill {\n  display: inline-flex; align-items: center; gap: 6px;\n  padding: 2px 9px 2px 2px; border-radius: 999px;\n  background: color-mix(in srgb, var(--ceo-fg) 8%, transparent);\n  font-size: 12px; font-weight: 600;\n}\n.ceo-team-pill .ceo-avatar-img-sm, .ceo-team-pill .ceo-avatar-initials-sm { width: 22px; height: 22px; font-size: 10px; }\n.ceo-team-pill-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.ceo-team-ask { padding: 8px 10px; border-radius: 8px; margin-bottom: 8px;\n  background: color-mix(in srgb, var(--color-warning, #d4a017) 12%, transparent); }\n.ceo-team-ask p { margin: 0 0 4px; }\n.ceo-team-ask details { font-size: 11px; }\n.ceo-team-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }\n.ceo-team-buttons { display: inline-flex; gap: 6px; }\n.ceo-team-diy { margin-top: 8px; }\n@keyframes ceo-team-spin { to { transform: rotate(360deg); } }\n\n/* Plain buttons the page draws itself */\n.ceo-btn {\n  height: 28px; padding: 0 12px; border-radius: 7px; cursor: pointer;\n  font: inherit; font-size: 12px; font-weight: 600;\n  border: 1px solid var(--color-border, #333); background: transparent; color: inherit;\n}\n.ceo-btn:disabled { opacity: .6; cursor: default; }\n.ceo-btn-primary { border-color: transparent; background: var(--color-primary, #4f6bed); color: var(--color-primary-foreground, #fff); }\n\n/* --- Popovers (settings, web page) --- */\n.ceo-pop-anchor { position: relative; display: inline-flex; }\n.ceo-pop-scrim { position: fixed; inset: 0; z-index: 40; }\n.ceo-pop {\n  position: absolute; top: calc(100% + 6px); right: 0; z-index: 41;\n  width: 300px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;\n  border: 1px solid var(--color-border, #333); border-radius: 10px;\n  background: var(--color-popover, var(--color-card, #1a1a1a));\n  box-shadow: 0 10px 30px rgba(0,0,0,.35);\n}\n.ceo-pop-section { display: flex; align-items: center; justify-content: space-between; gap: 10px;\n  padding-top: 8px; border-top: 1px solid var(--color-border, #333); }\n.ceo-pop-col { flex-direction: column; align-items: stretch; }\n.ceo-pop-label { font-size: 12px; font-weight: 600; }\n.ceo-pop-row { display: flex; gap: 6px; }\n.ceo-pop-input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border-radius: 7px;\n  border: 1px solid var(--color-border, #333); background: transparent; color: inherit; font: inherit; }\n.ceo-switch {\n  display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none;\n  color: var(--color-muted-foreground, #9a9a9a); font: inherit; font-size: 11px; cursor: pointer;\n}\n.ceo-switch-knob {\n  width: 28px; height: 16px; border-radius: 999px; position: relative; flex: none;\n  background: color-mix(in srgb, var(--ceo-fg) 20%, transparent); transition: background .15s;\n}\n.ceo-switch-knob::after {\n  content: \"\"; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%;\n  background: #fff; transition: left .15s;\n}\n.ceo-switch-on { color: var(--ceo-fg); }\n.ceo-switch-on .ceo-switch-knob { background: var(--color-success, #2ecc71); }\n.ceo-switch-on .ceo-switch-knob::after { left: 14px; }\n\n/* --- Chat bar: fades when idle, comes back on hover or focus --- */\n.ceo-chatbar { margin-top: 10px; padding: 6px 8px; gap: 6px; transition: opacity .2s ease; }\n.ceo-chatbar-fade { opacity: .28; }\n.ceo-chatbar-fade:hover, .ceo-chatbar-fade:focus-within { opacity: 1; }\n.ceo-chatbar-row .ceo-chat-input { min-height: 30px; }\n.ceo-chat-table { border-collapse: collapse; margin: 6px 0; font-size: 12px; }\n.ceo-chat-table th, .ceo-chat-table td { border: 1px solid var(--color-border, #333); padding: 3px 8px; text-align: left; vertical-align: top; }\n.ceo-chat-table th { background: color-mix(in srgb, var(--ceo-fg) 6%, transparent); }\n\n/* Cards, board, approvals: a size down */\n.ceo-task-card { padding: 8px 10px; }\n.ceo-task-title { font-size: 13px; }\n.ceo-create-panel { padding: 10px 12px; }\n.ceo-approval-card { padding: 8px 10px; }\n.ceo-empty { padding: 10px 12px; }\n\n@media (prefers-reduced-motion: reduce) {\n  .ceo-stat-hot::before, .ceo-dot-busy, .ceo-spin { animation: none; }\n  .ceo-chatbar { transition: none; }\n}\n\n/* Get connected: terminal picker + the create card's key-sharing checkbox. */\n.ceo-team-os { display: flex; gap: 14px; margin: 2px 0 6px; }\n.ceo-team-os .ceo-linklike { opacity: .7; }\n.ceo-team-os .ceo-team-os-on { opacity: 1; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }\n.ceo-team-check { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0 2px; font-size: 13px; cursor: pointer; }\n.ceo-team-check input { margin-top: 2px; accent-color: var(--ceo-teal); }\n\n/* Review #16: the exact action the owner approves, redacted. */\n.ceo-action-preview { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--color-border, #333); border-radius: 6px; }\n.ceo-action-preview p { margin: 4px 0; }\n.ceo-preview-args { margin: 6px 0; padding: 8px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; background: color-mix(in srgb, var(--ceo-fg) 6%, transparent); border-radius: 4px; }\n.ceo-warn { color: var(--color-destructive, #e5484d); font-weight: 600; font-size: 13px; }\n\n/* v0.7: Hermes Kanban chip on task cards. */\n.ceo-kanban-chip { margin-left: 6px; border: 1px solid var(--ceo-teal); color: var(--ceo-fg); background: transparent; }\n.ceo-kanban-running { border-color: var(--ceo-teal); }\n.ceo-kanban-blocked { border-color: #e0a100; }\n.ceo-kanban-done { opacity: .8; }\n.ceo-dot-update { background: #e0a100; box-shadow: 0 0 6px rgba(224,161,0,.7); border-color: #e0a100; }\n"
+const PAGE_CSS = "/*\n * CEO Pack \u2014 Executive Workspace dashboard styles.\n *\n * Visual system (Chat's v0.5.0 redesign spec, Nov 20, 2026): futuristic\n * executive command center \u2014 dark navy surfaces, gold CEO accent, teal\n * operational accent. All colors reference the host theme CSS vars (with\n * fallbacks) so the tab reskins with the active dashboard theme. No\n * hardcoded palette: gold is --color-warning, teal is --ceo-teal (see below),\n * green is --color-success, red is --color-destructive.\n *\n * v2.4 deepening (owner, Nov 20): the web tab already reads dark and\n * futuristic \u2014 this pass adds the glow layer: radial background glows,\n * gold glow on the crown title, gradient active tabs, glowing live dots,\n * soft accent glows on KPI cards and the live panel. Gradients are built\n * from the same theme vars via color-mix, so the look survives a theme\n * change. Presentation only \u2014 no data or behavior changes.\n *\n * Data rules: every number is a live read of the task registry. Nothing\n * is invented \u2014 no trend deltas, no Business Health panel, no fabricated\n * activity. Unknown timestamps render \"unknown\".\n */\n\n/* Teal highlight. Host themes use --color-accent as a subtle hover background\n   (shadcn convention), not a highlight, so it can't carry text or borders:\n   on themes like Hermes Teal it is nearly the card color. --ceo-teal is a real\n   teal nudged toward the theme's text color, so it reads on dark and light. */\n:root {\n  --ceo-teal: color-mix(in srgb, #14b8a6 78%, var(--color-primary, #808080));\n  /* Text color. Hermes themes name it --color-card-foreground / --color-midground and\n     leave --color-foreground unset, so a hardcoded light-grey fallback made every\n     label invisible on light themes (Nous Blue). */\n  --ceo-fg: var(--color-foreground, var(--color-card-foreground, var(--color-midground, #e5e5e5)));\n}\n\n.ceo-pack {\n  width: 100%;\n  max-width: 1280px;\n  margin: 0 auto;\n  padding: 16px 20px 40px;\n  color: var(--ceo-fg);\n  font-size: 14px;\n  line-height: 1.45;\n  background:\n    radial-gradient(1000px 420px at 85% -10%, color-mix(in srgb, var(--ceo-teal) 10%, transparent), transparent 70%),\n    radial-gradient(800px 360px at 5% -10%, color-mix(in srgb, var(--color-warning, #d4a017) 9%, transparent), transparent 70%);\n}\n\n/* --- Summary strip: six KPI cards, numbers only, no deltas --- */\n.ceo-stats {\n  display: grid;\n  grid-template-columns: repeat(6, minmax(0, 1fr));\n  gap: 12px;\n  margin: 12px 0 16px;\n}\n\n@media (max-width: 900px) {\n  .ceo-stats {\n    grid-template-columns: repeat(3, minmax(0, 1fr));\n  }\n}\n\n@media (max-width: 560px) {\n  .ceo-stats {\n    grid-template-columns: repeat(2, minmax(0, 1fr));\n  }\n}\n\n.ceo-stat {\n  min-width: 0;\n  padding: 12px 14px;\n  border: 1px solid var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  background: var(--color-card, transparent);\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  border-top: 2px solid var(--color-border, #333);\n}\n\n.ceo-stat-gold { border-top-color: var(--color-warning, #d4a017); box-shadow: 0 0 18px color-mix(in srgb, var(--color-warning, #d4a017) 12%, transparent); }\n.ceo-stat-teal { border-top-color: var(--ceo-teal); box-shadow: 0 0 18px color-mix(in srgb, var(--ceo-teal) 12%, transparent); }\n.ceo-stat-green { border-top-color: var(--color-success, #2ecc71); box-shadow: 0 0 18px color-mix(in srgb, var(--color-success, #2ecc71) 12%, transparent); }\n.ceo-stat-amber { border-top-color: var(--color-warning, #d4a017); box-shadow: 0 0 18px color-mix(in srgb, var(--color-warning, #d4a017) 12%, transparent); }\n.ceo-stat-red { border-top-color: var(--color-destructive, #c0392b); box-shadow: 0 0 18px color-mix(in srgb, var(--color-destructive, #c0392b) 12%, transparent); }\n\n.ceo-stat-icon {\n  font-size: 16px;\n  line-height: 1;\n}\n\n.ceo-stat-gold .ceo-stat-icon { color: var(--color-warning, #d4a017); }\n.ceo-stat-teal .ceo-stat-icon { color: var(--ceo-teal); }\n.ceo-stat-green .ceo-stat-icon { color: var(--color-success, #2ecc71); }\n.ceo-stat-amber .ceo-stat-icon { color: var(--color-warning, #d4a017); }\n.ceo-stat-red .ceo-stat-icon { color: var(--color-destructive, #c0392b); }\n\n.ceo-stat-value {\n  font-size: 24px;\n  font-weight: 700;\n  line-height: 1.1;\n}\n\n.ceo-stat-label {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 12px;\n}\n\n/* --- Tabs: segmented, gold active --- */\n.ceo-tabs {\n  display: flex;\n  gap: 8px;\n  margin: 16px 0;\n  flex-wrap: wrap;\n}\n\n.ceo-tab {\n  opacity: 0.75;\n}\n\n.ceo-tab-active {\n  opacity: 1;\n  font-weight: 700;\n  background: linear-gradient(90deg, color-mix(in srgb, var(--color-warning, #d4a017) 28%, transparent), color-mix(in srgb, var(--color-warning, #d4a017) 10%, transparent)) !important;\n  border-color: var(--color-warning, #d4a017) !important;\n}\n\n.ceo-panel h3 {\n  margin: 20px 0 8px;\n  font-size: 15px;\n}\n\n.ceo-note {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 13px;\n  max-width: 760px;\n}\n\n.ceo-loading {\n  color: var(--color-muted-foreground, #9a9a9a);\n  padding: 24px 0;\n}\n\n.ceo-empty {\n  padding: 16px;\n  border: 1px dashed var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  color: var(--color-muted-foreground, #9a9a9a);\n  margin: 8px 0;\n}\n\n.ceo-error {\n  padding: 12px 14px;\n  border: 1px solid var(--color-destructive, #c0392b);\n  border-radius: var(--radius, 8px);\n  background: color-mix(in srgb, var(--color-destructive, #c0392b) 12%, transparent);\n  margin: 8px 0;\n}\n\n.ceo-retry {\n  margin-left: 12px;\n}\n\n:focus-visible {\n  outline: 2px solid var(--color-ring, #666);\n  outline-offset: 2px;\n}\n\n/* --- Org chart --- */\n.ceo-org-layout {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr) 320px;\n  gap: 16px;\n  align-items: start;\n}\n\n@media (max-width: 900px) {\n  .ceo-org-layout {\n    grid-template-columns: minmax(0, 1fr);\n  }\n}\n\n.ceo-org-node-wrap {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n}\n\n.ceo-org-node {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: 2px;\n  min-width: 150px;\n  max-width: 200px;\n  padding: 12px;\n  border: 1px solid var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  background: var(--color-card, transparent);\n  color: inherit;\n  cursor: pointer;\n  text-align: center;\n}\n\n.ceo-org-node:hover,\n.ceo-org-node-selected {\n  border-color: var(--color-warning, #d4a017);\n}\n\n.ceo-org-connector {\n  width: 1px;\n  height: 16px;\n  background: var(--color-border, #333);\n}\n\n.ceo-org-children {\n  display: flex;\n  gap: 12px;\n  flex-wrap: wrap;\n  justify-content: center;\n  padding-top: 12px;\n  border-top: 1px solid var(--color-border, #333);\n}\n\n.ceo-org-name {\n  font-weight: 700;\n}\n\n.ceo-org-seat {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 12px;\n}\n\n.ceo-org-binding {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 12px;\n}\n\n.ceo-avatar-img {\n  width: 44px;\n  height: 44px;\n  border-radius: 50%;\n  object-fit: cover;\n}\n\n.ceo-avatar-initials {\n  width: 44px;\n  height: 44px;\n  border-radius: 50%;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  font-weight: 700;\n  font-size: 16px;\n  background: var(--color-border, #333);\n}\n\n.ceo-avatar-img-sm {\n  width: 28px;\n  height: 28px;\n}\n\n.ceo-avatar-initials-sm {\n  width: 28px;\n  height: 28px;\n  font-size: 12px;\n  flex: none;\n}\n\n.ceo-missing {\n  margin-top: 4px;\n}\n\n.ceo-seat-tasks {\n  margin-top: 20px;\n}\n\n/* Live Agent Activity side panel (org tab): real roster activity only \u2014\n   seat name, seat, last-active time, live dot. No invented \"working on\"\n   lines. */\n.ceo-live-panel {\n  border: 1px solid var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  background: var(--color-card, transparent);\n  padding: 12px 14px;\n  box-shadow: 0 0 24px color-mix(in srgb, var(--ceo-teal) 8%, transparent);\n}\n\n.ceo-live-panel h3 {\n  margin: 0 0 10px;\n}\n\n.ceo-live-row {\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  padding: 8px 0;\n  border-bottom: 1px solid var(--color-border, #333);\n}\n\n.ceo-live-row:last-child {\n  border-bottom: none;\n}\n\n.ceo-live-row-main {\n  min-width: 0;\n  flex: 1;\n}\n\n.ceo-live-row-name {\n  font-weight: 600;\n}\n\n.ceo-live-row-meta {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 12px;\n}\n\n/* --- Write actions --- */\n.ceo-approval-card {\n  border: 1px solid var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  background: var(--color-card, transparent);\n  padding: 12px 14px;\n  margin: 8px 0;\n}\n\n.ceo-approval-actions {\n  display: flex;\n  gap: 8px;\n  margin: 8px 0 4px;\n  flex-wrap: wrap;\n  align-items: center;\n}\n\n.ceo-approve {\n  border-color: var(--color-warning, #d4a017) !important;\n  background: linear-gradient(90deg, var(--color-warning, #d4a017), color-mix(in srgb, var(--color-warning, #d4a017) 72%, #000)) !important;\n  color: color-mix(in srgb, var(--color-warning, #d4a017) 18%, #000) !important;\n  font-weight: 700;\n}\n\n.ceo-reject {\n  border-color: var(--color-destructive, #c0392b) !important;\n}\n\n.ceo-detail-assign {\n  margin: 12px 0;\n  display: flex;\n  gap: 8px;\n  align-items: center;\n  flex-wrap: wrap;\n}\n\n.ceo-create-panel {\n  border: 1px solid var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  background: var(--color-card, transparent);\n  padding: 12px 14px;\n  margin: 12px 0;\n}\n\n.ceo-create-panel h3 {\n  margin: 0 0 10px;\n}\n\n.ceo-create-form {\n  display: flex;\n  gap: 8px;\n  align-items: center;\n  flex-wrap: wrap;\n  margin: 0;\n}\n\n.ceo-type1-check {\n  display: inline-flex;\n  gap: 4px;\n  align-items: center;\n  font-size: 14px;\n}\n\n/* --- Live states --- */\n/* A seat whose last registry activity is under 2 minutes old. The dot\n   pulses; the node outline holds while it is live. Changed rows flash\n   once for 5s after a poll sees them move, then settle. */\n.ceo-live-dot {\n  display: inline-block;\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n  background: var(--color-success, #2ecc71);\n  box-shadow: 0 0 10px 2px color-mix(in srgb, var(--color-success, #2ecc71) 55%, transparent);\n  animation: ceo-pulse 1.6s ease-in-out infinite;\n  flex: none;\n}\n\n.ceo-live-label {\n  color: var(--color-success, #2ecc71);\n  font-weight: 700;\n  font-size: 11px;\n  letter-spacing: 0.04em;\n}\n\n@keyframes ceo-pulse {\n  0%, 100% { opacity: 1; }\n  50% { opacity: 0.35; }\n}\n\n.ceo-org-node-live {\n  border-color: var(--color-success, #2ecc71);\n  box-shadow: 0 0 16px color-mix(in srgb, var(--color-success, #2ecc71) 30%, transparent);\n}\n\n.ceo-org-activity {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 12px;\n}\n\n.ceo-task-changed,\n.ceo-org-node-changed,\n.ceo-history-new {\n  animation: ceo-flash 5s ease-out;\n}\n\n@keyframes ceo-flash {\n  0% { outline: 2px solid var(--color-ring, #666); outline-offset: 2px; }\n  100% { outline: 2px solid transparent; outline-offset: 2px; }\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .ceo-live-dot,\n  .ceo-task-changed,\n  .ceo-org-node-changed,\n  .ceo-history-new {\n    animation: none;\n  }\n}\n\n/* --- Task board --- */\n.ceo-filters {\n  display: flex;\n  gap: 8px;\n  align-items: center;\n  flex-wrap: wrap;\n  margin: 12px 0;\n}\n\n.ceo-chips {\n  display: flex;\n  gap: 6px;\n  flex-wrap: wrap;\n}\n\n.ceo-chip {\n  opacity: 0.75;\n}\n\n.ceo-chip-count {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-weight: 400;\n  margin-left: 4px;\n}\n\n.ceo-chip-active {\n  opacity: 1;\n  font-weight: 700;\n  background: color-mix(in srgb, var(--color-warning, #d4a017) 18%, transparent) !important;\n  border-color: var(--color-warning, #d4a017) !important;\n}\n\n.ceo-select,\n.ceo-search {\n  background: var(--color-card, transparent);\n  color: var(--ceo-fg);\n  border: 1px solid var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  padding: 6px 8px;\n  font-size: 14px;\n}\n\n.ceo-task-card {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 2px;\n  width: 100%;\n  text-align: left;\n  padding: 10px 12px;\n  margin: 6px 0;\n  border: 1px solid var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  background: var(--color-card, transparent);\n  color: inherit;\n  cursor: pointer;\n}\n\n.ceo-task-card:hover,\n.ceo-task-card-selected {\n  border-color: var(--color-warning, #d4a017);\n}\n\n.ceo-task-title {\n  font-weight: 600;\n}\n\n.ceo-task-meta {\n  display: flex;\n  gap: 6px;\n  align-items: center;\n  flex-wrap: wrap;\n  font-size: 12px;\n}\n\n.ceo-task-sub {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 12px;\n}\n\n/* Status pills: color never carries status alone \u2014 the label text is\n   always present. */\n.ceo-status {\n  text-transform: capitalize;\n  border-radius: 999px;\n  padding: 1px 8px;\n  font-size: 11px;\n  font-weight: 600;\n  white-space: nowrap;\n}\n\n.ceo-status-proposed {\n  border: 1px solid var(--color-border, #333);\n  color: var(--color-muted-foreground, #9a9a9a);\n}\n\n.ceo-status-approved {\n  border: 1px solid var(--color-warning, #d4a017);\n  color: var(--color-warning, #d4a017);\n  background: color-mix(in srgb, var(--color-warning, #d4a017) 12%, transparent);\n}\n\n.ceo-status-assigned {\n  border: 1px solid var(--ceo-teal);\n  color: var(--ceo-teal);\n}\n\n.ceo-status-running {\n  border: 1px solid var(--color-success, #2ecc71);\n  color: var(--color-success, #2ecc71);\n  font-weight: 700;\n}\n\n.ceo-status-blocked {\n  border: 1px solid var(--color-warning, #d4a017);\n  color: var(--color-warning, #d4a017);\n}\n\n.ceo-status-failed {\n  border: 1px solid var(--color-destructive, #c0392b);\n  color: var(--color-destructive, #c0392b);\n}\n\n.ceo-status-completed {\n  border: 1px solid var(--color-success, #2ecc71);\n  color: var(--color-success, #2ecc71);\n  opacity: 0.75;\n}\n\n.ceo-status-verified {\n  border: 1px solid var(--color-success, #2ecc71);\n  color: var(--color-success, #2ecc71);\n  background: color-mix(in srgb, var(--color-success, #2ecc71) 12%, transparent);\n  font-weight: 700;\n}\n\n.ceo-status-rejected {\n  border: 1px solid var(--color-border, #333);\n  color: var(--color-muted-foreground, #9a9a9a);\n}\n\n.ceo-overdue {\n  border-color: var(--color-destructive, #c0392b) !important;\n}\n\n.ceo-type1 {\n  border: 1px solid var(--color-warning, #d4a017) !important;\n  color: var(--color-warning, #d4a017);\n  border-radius: 999px;\n  padding: 1px 8px;\n  font-size: 11px;\n  font-weight: 700;\n  white-space: nowrap;\n}\n\n.ceo-pending-badge {\n  border: 1px solid var(--color-warning, #d4a017);\n  color: var(--color-warning, #d4a017);\n  background: color-mix(in srgb, var(--color-warning, #d4a017) 12%, transparent);\n  border-radius: 999px;\n  padding: 1px 8px;\n  font-size: 11px;\n  font-weight: 700;\n  white-space: nowrap;\n}\n\n/* --- Activity panels --- */\n.ceo-activity-panels {\n  display: grid;\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 12px;\n  margin: 12px 0;\n}\n\n@media (max-width: 700px) {\n  .ceo-activity-panels {\n    grid-template-columns: minmax(0, 1fr);\n  }\n}\n\n.ceo-activity-panel {\n  border: 1px solid var(--color-border, #333);\n  border-radius: var(--radius, 8px);\n  background: var(--color-card, transparent);\n  padding: 12px 14px;\n}\n\n.ceo-activity-panel h3 {\n  margin: 0 0 8px;\n}\n\n/* --- Task detail --- */\n.ceo-detail {\n  margin: 12px 0;\n}\n\n.ceo-close {\n  margin-left: auto;\n}\n\n.ceo-detail-grid {\n  display: grid;\n  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));\n  gap: 6px 16px;\n  margin-bottom: 12px;\n}\n\n.ceo-detail-deps {\n  margin-bottom: 12px;\n}\n\n.ceo-detail-desc {\n  margin-bottom: 12px;\n}\n\n.ceo-detail h4 {\n  margin: 12px 0 6px;\n}\n\n.ceo-history {\n  list-style: none;\n  padding: 0 0 0 16px;\n  margin: 0;\n  border-left: 1px solid var(--color-border, #333);\n}\n\n.ceo-history li {\n  position: relative;\n  padding: 6px 0;\n  border-bottom: 1px solid var(--color-border, #333);\n}\n\n.ceo-history li::before {\n  content: \"\";\n  position: absolute;\n  left: -20px;\n  top: 13px;\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n  background: var(--ceo-teal);\n}\n\n.ceo-history-meta {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 12px;\n}\n\n.ceo-history-note {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 12px;\n}\n\n/* --- Chat bin (v1, web only) --- */\n/* Docked side panel beside the tab content on all 4 tabs. Below ~1100px it\n * becomes an overlay drawer so the board keeps its width. The panel stays\n * mounted when collapsed (display:none) so the socket and conversations\n * live for the tab's lifetime. Colors are theme vars only, like the rest\n * of the tab \u2014 no fixed palette on the web side. */\n.ceo-main-row {\n  display: flex;\n  gap: 16px;\n  align-items: flex-start;\n}\n\n.ceo-main-row > .ceo-panel {\n  flex: 1 1 auto;\n  min-width: 0;\n}\n\n.ceo-chatbin {\n  flex: 0 0 360px;\n  width: 360px;\n  position: sticky;\n  top: 12px;\n  max-height: calc(100vh - 24px);\n  display: flex;\n  flex-direction: column;\n  background: var(--color-card, #1a1a1a);\n  border: 1px solid var(--color-border, #333);\n  border-radius: 8px;\n  overflow: hidden;\n}\n\n.ceo-chatbin-hidden {\n  display: none;\n}\n\n.ceo-chat-header {\n  display: flex;\n  gap: 8px;\n  align-items: center;\n  padding: 10px 12px;\n  border-bottom: 1px solid var(--color-border, #333);\n}\n\n.ceo-chat-seat {\n  flex: 1 1 auto;\n  min-width: 0;\n}\n\n.ceo-chat-dot {\n  width: 10px;\n  height: 10px;\n  border-radius: 50%;\n  flex: 0 0 auto;\n}\n\n.ceo-chat-dot-green { background: var(--color-success, #2ecc71); box-shadow: 0 0 10px 2px color-mix(in srgb, var(--color-success, #2ecc71) 55%, transparent); }\n.ceo-chat-dot-amber { background: var(--color-warning, #d4a017); }\n.ceo-chat-dot-grey { background: var(--color-muted-foreground, #9a9a9a); }\n\n.ceo-chat-gate {\n  font-size: 11px;\n  font-weight: 700;\n  padding: 2px 6px;\n  border-radius: 4px;\n  border: 1px solid var(--color-border, #333);\n  white-space: nowrap;\n  flex: 0 0 auto;\n}\n\n.ceo-chat-gate-on { color: var(--color-success, #2ecc71); border-color: var(--color-success, #2ecc71); }\n.ceo-chat-gate-off { color: var(--color-warning, #d4a017); border-color: var(--color-warning, #d4a017); }\n.ceo-chat-gate-unknown { color: var(--color-muted-foreground, #9a9a9a); }\n\n.ceo-chat-sub {\n  display: flex;\n  gap: 10px;\n  padding: 8px 12px 0;\n  font-size: 12px;\n  color: var(--color-muted-foreground, #9a9a9a);\n}\n\n.ceo-chat-model {\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n\n.ceo-chat-title {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.ceo-chatbin > .ceo-note {\n  padding: 0 12px;\n}\n\n.ceo-chat-banner {\n  margin: 8px 12px 0;\n  padding: 8px 10px;\n  border: 1px solid var(--color-destructive, #c0392b);\n  border-radius: 6px;\n  font-size: 13px;\n  display: flex;\n  gap: 10px;\n  align-items: center;\n  justify-content: space-between;\n}\n\n.ceo-chat-recent {\n  padding: 8px 12px 0;\n}\n\n.ceo-chat-recent-toggle {\n  background: none;\n  border: none;\n  color: var(--ceo-fg);\n  font-size: 13px;\n  font-weight: 600;\n  cursor: pointer;\n  padding: 0;\n}\n\n.ceo-chat-recent-row {\n  display: block;\n  width: 100%;\n  text-align: left;\n  background: none;\n  border: none;\n  border-bottom: 1px solid var(--color-border, #333);\n  color: var(--ceo-fg);\n  cursor: pointer;\n  padding: 6px 0;\n}\n\n.ceo-chat-recent-row:hover,\n.ceo-chat-recent-active {\n  background: color-mix(in srgb, var(--ceo-teal) 10%, transparent);\n}\n\n.ceo-chat-recent-title {\n  display: block;\n  font-size: 13px;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.ceo-chat-recent-meta {\n  display: block;\n  font-size: 11px;\n  color: var(--color-muted-foreground, #9a9a9a);\n}\n\n.ceo-chat-body {\n  flex: 1 1 auto;\n  overflow-y: auto;\n  padding: 12px;\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  min-height: 120px;\n}\n\n.ceo-chat-more {\n  text-align: center;\n}\n\n.ceo-chat-empty {\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 13px;\n}\n\n.ceo-chat-msg {\n  max-width: 92%;\n  padding: 8px 10px;\n  border-radius: 8px;\n  font-size: 13px;\n}\n\n.ceo-chat-user {\n  align-self: flex-end;\n  background: color-mix(in srgb, var(--ceo-teal) 22%, transparent);\n}\n\n.ceo-chat-assistant {\n  align-self: flex-start;\n  /* Works on light and dark themes alike (a fixed dark fallback made\n     light-theme replies dark-on-dark). */\n  background: color-mix(in srgb, var(--ceo-fg) 8%, transparent);\n}\n\n.ceo-chat-text {\n  white-space: pre-wrap;\n  word-break: break-word;\n}\n\n.ceo-chat-code {\n  background: color-mix(in srgb, var(--ceo-fg) 10%, transparent);\n  color: var(--ceo-fg);\n  padding: 8px;\n  border-radius: 6px;\n  overflow-x: auto;\n  font-size: 12px;\n  margin: 6px 0;\n  white-space: pre;\n}\n\n.ceo-chat-thinking {\n  color: var(--color-muted-foreground, #9a9a9a);\n}\n\n.ceo-chat-tool {\n  align-self: flex-start;\n  display: flex;\n  gap: 6px;\n  align-items: center;\n  font-size: 12px;\n  color: var(--color-muted-foreground, #9a9a9a);\n  border: 1px solid var(--color-border, #333);\n  border-radius: 6px;\n  padding: 4px 8px;\n  max-width: 92%;\n}\n\n.ceo-chat-tool-dur {\n  font-size: 11px;\n}\n\n.ceo-chat-notice {\n  align-self: flex-start;\n  font-size: 12px;\n  color: var(--color-muted-foreground, #9a9a9a);\n  display: flex;\n  gap: 8px;\n  align-items: center;\n  flex-wrap: wrap;\n}\n\n.ceo-chat-notice-error {\n  color: var(--color-destructive, #c0392b);\n}\n\n.ceo-chat-notice a {\n  color: var(--ceo-teal);\n}\n\n.ceo-chat-composer {\n  display: flex;\n  gap: 8px;\n  padding: 10px 12px;\n  border-top: 1px solid var(--color-border, #333);\n  align-items: flex-end;\n}\n\n.ceo-chat-input {\n  flex: 1 1 auto;\n  min-width: 0;\n  resize: vertical;\n  background: var(--color-background, transparent);\n  color: var(--ceo-fg);\n  border: 1px solid var(--color-border, #333);\n  border-radius: 6px;\n  padding: 8px;\n  font: inherit;\n  font-size: 13px;\n}\n\n.ceo-chat-input:disabled {\n  opacity: 0.6;\n}\n\n@media (max-width: 1100px) {\n  .ceo-main-row {\n    flex-direction: column;\n  }\n\n  .ceo-chatbin {\n    position: fixed;\n    right: 0;\n    /* Start below the host app's fixed 56px mobile top bar (h-14), so the\n     * header row and its close button are not covered by it. */\n    top: 3.5rem;\n    bottom: 0;\n    width: min(420px, 92vw);\n    max-height: none;\n    z-index: 60;\n    border-radius: 0;\n    box-shadow: 0 0 40px rgba(0, 0, 0, 0.5);\n  }\n\n  .ceo-chatbin .ceo-chat-header .ceo-close {\n    flex: 0 0 auto;\n  }\n}\n\n/* --- Agent chat bar (v0.6.0) ------------------------------------------\n * The chat bin is now a bottom strip tied to the selected seat. Collapsed\n * it is one row: seat, connection dot, Gate light, input, Send. Expanded,\n * the history area opens above the row at about 4:1 (wide, short), so the\n * org chart stays in view while you talk to a seat. Colors are host theme\n * vars only, like the rest of the tab. */\n.ceo-chatbar {\n  position: sticky;\n  bottom: 12px;\n  z-index: 20;\n  width: min(960px, 100%);\n  margin: 16px auto 0;\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  padding: 8px 10px;\n  background: var(--color-card, #1a1a1a);\n  border: 1px solid var(--color-border, #333);\n  border-radius: 10px;\n  box-shadow: 0 6px 24px color-mix(in srgb, var(--color-foreground, #000) 18%, transparent);\n}\n\n.ceo-chatbar-row {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n\n.ceo-chatbar-row .ceo-chat-seat {\n  flex: 0 0 auto;\n  max-width: 180px;\n}\n\n.ceo-chatbar-row .ceo-chat-input {\n  flex: 1 1 auto;\n  min-width: 0;\n  min-height: 36px;\n  max-height: 120px;\n  resize: vertical;\n}\n\n.ceo-chatbar-toggle,\n.ceo-chatbar-row .ceo-close {\n  flex: 0 0 auto;\n  min-width: 32px;\n}\n\n.ceo-chatbar-panel {\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  aspect-ratio: 4 / 1;\n  min-height: 180px;\n  max-height: 50vh;\n  overflow: hidden;\n  border-bottom: 1px solid var(--color-border, #333);\n  padding-bottom: 8px;\n}\n\n.ceo-chatbar-panel .ceo-chat-body {\n  flex: 1 1 auto;\n  min-height: 0;\n  overflow-y: auto;\n}\n\n.ceo-chatbar .ceo-chat-banner {\n  margin: 0;\n}\n\n@media (max-width: 760px) {\n  .ceo-chatbar { bottom: 0; border-radius: 10px 10px 0 0; }\n  .ceo-chatbar-panel { aspect-ratio: auto; height: 45vh; }\n  .ceo-chatbar-row { flex-wrap: wrap; }\n  .ceo-chatbar-row .ceo-chat-input { flex-basis: 100%; order: 5; }\n}\n\n.ceo-chat-inline-code {\n  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;\n  font-size: 0.92em;\n  padding: 0 4px;\n  border-radius: 4px;\n  background: var(--color-muted, rgba(127, 127, 127, 0.15));\n}\n\n/* Seat agents (v0.6.x): banner + per-seat create action on the org chart. */\n.ceo-setup-banner {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 10px;\n  margin: 0 0 12px;\n  padding: 10px 12px;\n  border: 1px solid var(--color-border, #333);\n  border-radius: 8px;\n  background: var(--color-card, transparent);\n}\n.ceo-setup-errors { flex-basis: 100%; margin: 0; color: var(--color-destructive, #d04a5a); }\n.ceo-org-create {\n  display: block;\n  margin: 6px auto 0;\n  padding: 3px 8px;\n  font-size: 0.78rem;\n  border: 1px dashed var(--color-border, #555);\n  border-radius: 6px;\n  background: transparent;\n  color: var(--color-muted-foreground, inherit);\n  cursor: pointer;\n}\n.ceo-org-create:disabled { opacity: 0.6; cursor: default; }\n\n/* Org setup choice (all-in-one vs one profile per seat) + org-wide switch. */\n.ceo-setup-choice { flex-direction: column; align-items: stretch; }\n.ceo-setup-choice h3 { margin: 0 0 4px; }\n.ceo-setup-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }\n.ceo-setup-option { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--color-border, #333); border-radius: 8px; }\n.ceo-setup-option .ceo-note { margin: 0; flex: 1; }\n.ceo-linklike { background: none; border: 0; padding: 0; color: var(--color-primary, inherit); text-decoration: underline; cursor: pointer; font: inherit; }\n.ceo-org-off { opacity: 0.75; }\n\n/* CEO Pack in each seat profile: ticks + ready-to-paste Hermes commands. */\n.ceo-install-cmd { white-space: pre-wrap; word-break: break-all; margin: 0; }\n\n\n/* =====================================================================\n * v0.6.0 compact pass (owner markups, Nov 30): smaller type and buttons,\n * no title block, one slim top bar (tabs left, tools right), the KPI\n * strip as the focal point, a compact org tree with reporting lines, the\n * team setup folded behind one button, and a chat bar that fades when\n * idle. Every color is still a host theme var.\n * ===================================================================== */\n/* Don't rely on the host's CSS reset: width + padding must never overflow. */\n.ceo-pack, .ceo-pack *, .ceo-pack *::before, .ceo-pack *::after { box-sizing: border-box; }\n.ceo-pack {\n  font-size: 13px;\n  line-height: 1.4;\n  padding: 8px 16px 24px;\n  max-width: 1360px;\n}\n.ceo-pack h3 { font-size: 13px; }\n.ceo-panel h3 { margin: 12px 0 6px; font-size: 13px; }\n.ceo-note { font-size: 12px; margin: 4px 0; }\n\n/* Host buttons inside the page come down a size. */\n.ceo-pack button,\n.ceo-pack select,\n.ceo-pack input,\n.ceo-pack textarea {\n  font-size: 12px;\n}\n/* Our own class (see Button in index.js), never the host's markup: Hermes\n   Olympus redesigned its buttons, and the plugin check flags app selectors. */\n.ceo-pack .ceo-btn {\n  height: auto !important;\n  min-height: 28px;\n  padding: 4px 10px !important;\n  font-size: 11px !important;\n  letter-spacing: 0.06em;\n}\n\n/* --- Top bar: tabs on the left, tools on the right --- */\n.ceo-topbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  flex-wrap: wrap;\n  margin: 0 0 8px;\n}\n.ceo-tabs { display: flex; gap: 2px; margin: 0; padding: 2px; border-radius: 8px;\n  background: color-mix(in srgb, var(--ceo-fg) 5%, transparent); }\n.ceo-tab {\n  opacity: 1;\n  border: 0;\n  background: transparent;\n  color: var(--color-muted-foreground, #9a9a9a);\n  font: inherit;\n  font-size: 12px;\n  font-weight: 600;\n  padding: 5px 12px;\n  border-radius: 6px;\n  cursor: pointer;\n}\n.ceo-tab:hover { color: var(--ceo-fg); }\n/* Active tab: readable in any theme \u2014 normal text color on a raised\n   surface with a gold underline (the old gold-on-gold fill was hard to\n   read). */\n.ceo-tab-active {\n  color: var(--ceo-fg) !important;\n  background: var(--color-card, #1f1f1f) !important;\n  box-shadow: inset 0 -2px 0 var(--color-warning, #d4a017), 0 1px 2px rgba(0,0,0,.2);\n  font-weight: 700;\n}\n.ceo-toolbar { display: flex; align-items: center; gap: 4px; }\n.ceo-tool {\n  display: inline-flex; align-items: center; gap: 6px;\n  height: 28px; padding: 0 10px;\n  border: 1px solid var(--color-border, #333);\n  border-radius: 999px;\n  background: var(--color-card, transparent);\n  color: var(--ceo-fg);\n  font: inherit; font-size: 12px; font-weight: 600;\n  cursor: pointer;\n}\n.ceo-tool:hover { border-color: var(--color-muted-foreground, #777); }\n.ceo-tool:disabled { opacity: .6; cursor: default; }\n.ceo-tool-icon { width: 28px; padding: 0; justify-content: center; }\n.ceo-tool-active { border-color: var(--color-primary, #6b8afd); color: var(--color-primary, #6b8afd); }\n.ceo-tool-off { color: var(--color-muted-foreground, #9a9a9a); }\n.ceo-spin { display: inline-flex; animation: ceo-team-spin 1s linear infinite; }\n\n/* Status dots, shared: red ring = not connected, yellow spinning ring =\n   connecting, green solid glow = connected, yellow ! = needs your OK. */\n.ceo-dot {\n  width: 10px; height: 10px; border-radius: 50%; flex: none;\n  display: inline-flex; align-items: center; justify-content: center;\n  box-sizing: border-box; font-size: 8px; font-weight: 800; line-height: 1;\n}\n.ceo-dot-ok { background: var(--color-success, #2ecc71);\n  box-shadow: 0 0 8px 2px color-mix(in srgb, var(--color-success, #2ecc71) 55%, transparent); }\n.ceo-dot-off { border: 2px solid var(--color-destructive, #d04a5a); background: transparent; }\n.ceo-dot-busy { border: 2px solid var(--color-warning, #d4a017); border-top-color: transparent;\n  animation: ceo-team-spin .9s linear infinite; }\n.ceo-dot-ask { width: 13px; height: 13px; background: var(--color-warning, #d4a017); color: #111; }\n\n/* --- KPI strip: the focal point. Same size as before, up top, clickable. --- */\n.ceo-stats { gap: 8px; margin: 0 0 10px; }\n.ceo-stat {\n  position: relative;\n  padding: 10px 12px;\n  gap: 4px;\n  text-align: left;\n  color: inherit;\n  font: inherit;\n  cursor: pointer;\n  border-top-width: 2px;\n  transition: transform .12s ease, border-color .12s ease;\n}\n.ceo-stat:hover { transform: translateY(-1px); }\n.ceo-stat-top { display: flex; align-items: center; gap: 6px; }\n.ceo-stat-icon { font-size: 13px; }\n.ceo-stat-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }\n.ceo-stat-value { font-size: 26px; font-weight: 800; }\n/* Something to look at: a light sweeps around the card's border. */\n.ceo-stat-hot { border-color: transparent; overflow: hidden; isolation: isolate; }\n.ceo-stat-hot::before {\n  content: \"\"; position: absolute; inset: -60%; z-index: -2;\n  background: conic-gradient(from 0deg, transparent 0 70%, var(--ceo-hot, var(--ceo-teal)) 85%, transparent 100%);\n  animation: ceo-team-spin 3s linear infinite;\n}\n.ceo-stat-hot::after {\n  content: \"\"; position: absolute; inset: 2px; z-index: -1;\n  border-radius: calc(var(--radius, 8px) - 2px);\n  background: var(--color-card, #161616);\n}\n.ceo-stat-hot.ceo-stat-red { --ceo-hot: var(--color-destructive, #d04a5a); }\n.ceo-stat-hot.ceo-stat-amber { --ceo-hot: var(--color-warning, #d4a017); }\n.ceo-stat-hot .ceo-stat-value { color: var(--ceo-hot, var(--ceo-teal)); }\n\n/* --- Org tab --- */\n.ceo-org-layout { grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; margin-top: 6px; }\n.ceo-org-main { min-width: 0; overflow-x: auto; }\n\n/* Reporting lines: a classic CSS tree. Each <li> draws half of the bar\n   above it and the drop to its card; the <ul> draws the stem from the\n   parent. */\n/* The tree grows to its content and the scroller scrolls it. Centering a\n   flex row wider than its box pushes the first cards past the left edge,\n   where no scrollbar can reach them (narrow windows hid CFO and COO). */\n.ceo-tree { width: max-content; min-width: 100%; }\n.ceo-tree ul { position: relative; display: flex; justify-content: safe center; margin: 0; padding: 14px 0 0; }\n.ceo-tree > ul { padding-top: 0; }\n.ceo-tree li { position: relative; list-style: none; display: flex; flex-direction: column; align-items: center; padding: 14px 4px 0; }\n.ceo-tree > ul > li { padding-top: 0; }\n.ceo-tree li::before, .ceo-tree li::after {\n  content: \"\"; position: absolute; top: 0; width: 50%; height: 14px;\n  border-top: 1px solid var(--color-border, #444);\n}\n.ceo-tree li::before { right: 50%; }\n.ceo-tree li::after { left: 50%; border-left: 1px solid var(--color-border, #444); }\n.ceo-tree li:first-child::before, .ceo-tree li:last-child::after { border-top: 0; }\n.ceo-tree li:last-child::before { border-right: 1px solid var(--color-border, #444); border-radius: 0 6px 0 0; }\n.ceo-tree li:first-child::after { border-radius: 6px 0 0 0; }\n.ceo-tree li:only-child::before { display: none; }\n.ceo-tree li:only-child::after { border-radius: 0; border-top: 0; }\n.ceo-tree > ul > li::before, .ceo-tree > ul > li::after { display: none; }\n.ceo-tree ul ul::before {\n  content: \"\"; position: absolute; top: 0; left: 50%; height: 14px;\n  border-left: 1px solid var(--color-border, #444);\n}\n\n.ceo-org-node {\n  position: relative;\n  flex-direction: row;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n  width: 132px;\n  max-width: 132px;\n  padding: 6px 8px;\n  text-align: left;\n  border-radius: 10px;\n}\n.ceo-org-avatar { position: relative; flex: none; display: inline-flex; }\n.ceo-org-avatar-dot { position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; margin: 0;\n  border: 2px solid var(--color-card, #161616); }\n.ceo-org-text { display: flex; flex-direction: column; min-width: 0; }\n.ceo-org-name { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.ceo-org-seat { font-size: 10px; letter-spacing: .04em; }\n.ceo-org-activity { font-size: 10px; margin: 0; color: var(--color-muted-foreground, #9a9a9a); white-space: nowrap; }\n.ceo-org-node-live .ceo-org-activity { color: var(--color-success, #2ecc71); font-weight: 600; }\n.ceo-org-gaps {\n  position: absolute; top: -6px; right: -6px;\n  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;\n  display: inline-flex; align-items: center; justify-content: center;\n  font-size: 10px; font-weight: 700;\n  background: var(--color-warning, #d4a017); color: #111;\n}\n.ceo-org-create { font-size: 11px; margin-top: 3px; }\n.ceo-seat-tasks { margin-top: 12px; }\n.ceo-seat-tasks-head { display: flex; align-items: baseline; gap: 10px; }\n\n.ceo-live-panel { padding: 8px 10px; }\n.ceo-live-panel h3 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--color-muted-foreground, #9a9a9a); }\n.ceo-live-row {\n  width: 100%; padding: 5px 4px; gap: 8px; border: 0; border-bottom: 1px solid var(--color-border, #333);\n  background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 6px;\n}\n.ceo-live-row:hover, .ceo-live-row-selected { background: color-mix(in srgb, var(--ceo-fg) 5%, transparent); }\n.ceo-live-row-main { display: flex; flex-direction: column; }\n.ceo-live-row-name { font-size: 12px; }\n.ceo-live-row-meta { font-size: 11px; }\n.ceo-avatar-img-sm, .ceo-avatar-initials-sm { width: 26px; height: 26px; font-size: 11px; }\n\n/* Mode choice (org chart until picked, and in Settings) */\n.ceo-mode { display: grid; grid-template-columns: auto 1fr 1fr; gap: 8px; align-items: stretch;\n  padding: 10px; margin-bottom: 8px; border: 1px solid var(--color-border, #333); border-radius: 10px; }\n.ceo-mode > strong { align-self: center; }\n.ceo-mode-compact { grid-template-columns: 1fr; padding: 0; border: 0; margin: 4px 0; }\n.ceo-mode-option {\n  display: flex; flex-direction: column; gap: 2px; text-align: left;\n  padding: 8px 10px; border-radius: 8px; cursor: pointer; font: inherit; color: inherit;\n  border: 1px solid var(--color-border, #333); background: transparent;\n}\n.ceo-mode-option span { font-size: 11px; color: var(--color-muted-foreground, #9a9a9a); }\n.ceo-mode-on { border-color: var(--color-primary, #6b8afd);\n  background: color-mix(in srgb, var(--color-primary, #6b8afd) 12%, transparent); }\n@media (max-width: 760px) { .ceo-mode { grid-template-columns: 1fr; } }\n\n/* --- Team connect: one red button until opened --- */\n.ceo-team-bar { margin: 0 0 6px; }\n.ceo-team-cta {\n  display: inline-flex; align-items: center; gap: 10px;\n  padding: 6px 12px; border: 0; border-radius: 8px; cursor: pointer;\n  font: inherit; font-size: 12px; font-weight: 700;\n  background: var(--color-destructive, #c0392b); color: #fff;\n  box-shadow: 0 0 14px color-mix(in srgb, var(--color-destructive, #c0392b) 40%, transparent);\n}\n.ceo-team-cta:hover { filter: brightness(1.08); }\n.ceo-team-cta-count { font-weight: 600; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: rgba(0,0,0,.25); }\n.ceo-team-pill-ok {\n  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; cursor: pointer;\n  font: inherit; font-size: 11px; font-weight: 600; color: inherit;\n  border: 1px solid color-mix(in srgb, var(--color-success, #2ecc71) 50%, transparent); background: transparent;\n}\n.ceo-team-card {\n  position: relative; margin: 0 0 8px; padding: 10px 12px;\n  border: 1px solid var(--color-border, #333); border-radius: 10px;\n  background: var(--color-card, transparent);\n}\n.ceo-team-head { display: flex; flex-direction: column; gap: 2px; padding-right: 28px; margin-bottom: 8px; }\n.ceo-team-head .ceo-note { margin: 0; max-width: none; }\n.ceo-icon-btn { border: 0; background: transparent; color: var(--color-muted-foreground, #9a9a9a); cursor: pointer;\n  width: 24px; height: 24px; border-radius: 50%; font-size: 16px; line-height: 24px; padding: 0; }\n.ceo-icon-btn:hover { background: color-mix(in srgb, var(--ceo-fg) 8%, transparent); }\n.ceo-team-close { position: absolute; top: 6px; right: 6px; }\n.ceo-team-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }\n.ceo-team-pill {\n  display: inline-flex; align-items: center; gap: 6px;\n  padding: 2px 9px 2px 2px; border-radius: 999px;\n  background: color-mix(in srgb, var(--ceo-fg) 8%, transparent);\n  font-size: 12px; font-weight: 600;\n}\n.ceo-team-pill .ceo-avatar-img-sm, .ceo-team-pill .ceo-avatar-initials-sm { width: 22px; height: 22px; font-size: 10px; }\n.ceo-team-pill-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.ceo-team-ask { padding: 8px 10px; border-radius: 8px; margin-bottom: 8px;\n  background: color-mix(in srgb, var(--color-warning, #d4a017) 12%, transparent); }\n.ceo-team-ask p { margin: 0 0 4px; }\n.ceo-team-ask details { font-size: 11px; }\n.ceo-team-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }\n.ceo-team-buttons { display: inline-flex; gap: 6px; }\n.ceo-team-diy { margin-top: 8px; }\n@keyframes ceo-team-spin { to { transform: rotate(360deg); } }\n\n/* Plain buttons the page draws itself */\n.ceo-btn {\n  height: 28px; padding: 0 12px; border-radius: 7px; cursor: pointer;\n  font: inherit; font-size: 12px; font-weight: 600;\n  border: 1px solid var(--color-border, #333); background: transparent; color: inherit;\n}\n.ceo-btn:disabled { opacity: .6; cursor: default; }\n.ceo-btn-primary { border-color: transparent; background: var(--color-primary, #4f6bed); color: var(--color-primary-foreground, #fff); }\n\n/* --- Popovers (settings, web page) --- */\n.ceo-pop-anchor { position: relative; display: inline-flex; }\n.ceo-pop-scrim { position: fixed; inset: 0; z-index: 40; }\n.ceo-pop {\n  position: absolute; top: calc(100% + 6px); right: 0; z-index: 41;\n  width: 300px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;\n  border: 1px solid var(--color-border, #333); border-radius: 10px;\n  background: var(--color-popover, var(--color-card, #1a1a1a));\n  box-shadow: 0 10px 30px rgba(0,0,0,.35);\n}\n.ceo-pop-section { display: flex; align-items: center; justify-content: space-between; gap: 10px;\n  padding-top: 8px; border-top: 1px solid var(--color-border, #333); }\n.ceo-pop-col { flex-direction: column; align-items: stretch; }\n.ceo-pop-label { font-size: 12px; font-weight: 600; }\n.ceo-pop-row { display: flex; gap: 6px; }\n.ceo-pop-input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border-radius: 7px;\n  border: 1px solid var(--color-border, #333); background: transparent; color: inherit; font: inherit; }\n.ceo-switch {\n  display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none;\n  color: var(--color-muted-foreground, #9a9a9a); font: inherit; font-size: 11px; cursor: pointer;\n}\n.ceo-switch-knob {\n  width: 28px; height: 16px; border-radius: 999px; position: relative; flex: none;\n  background: color-mix(in srgb, var(--ceo-fg) 20%, transparent); transition: background .15s;\n}\n.ceo-switch-knob::after {\n  content: \"\"; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%;\n  background: #fff; transition: left .15s;\n}\n.ceo-switch-on { color: var(--ceo-fg); }\n.ceo-switch-on .ceo-switch-knob { background: var(--color-success, #2ecc71); }\n.ceo-switch-on .ceo-switch-knob::after { left: 14px; }\n\n/* --- Chat bar: fades when idle, comes back on hover or focus --- */\n.ceo-chatbar { margin-top: 10px; padding: 6px 8px; gap: 6px; transition: opacity .2s ease; }\n.ceo-chatbar-fade { opacity: .28; }\n.ceo-chatbar-fade:hover, .ceo-chatbar-fade:focus-within { opacity: 1; }\n.ceo-chatbar-row .ceo-chat-input { min-height: 30px; }\n.ceo-chat-table { border-collapse: collapse; margin: 6px 0; font-size: 12px; }\n.ceo-chat-table th, .ceo-chat-table td { border: 1px solid var(--color-border, #333); padding: 3px 8px; text-align: left; vertical-align: top; }\n.ceo-chat-table th { background: color-mix(in srgb, var(--ceo-fg) 6%, transparent); }\n\n/* Cards, board, approvals: a size down */\n.ceo-task-card { padding: 8px 10px; }\n.ceo-task-title { font-size: 13px; }\n.ceo-create-panel { padding: 10px 12px; }\n.ceo-approval-card { padding: 8px 10px; }\n.ceo-empty { padding: 10px 12px; }\n\n@media (prefers-reduced-motion: reduce) {\n  .ceo-stat-hot::before, .ceo-dot-busy, .ceo-spin { animation: none; }\n  .ceo-chatbar { transition: none; }\n}\n\n/* Get connected: terminal picker + the create card's key-sharing checkbox. */\n.ceo-team-os { display: flex; gap: 14px; margin: 2px 0 6px; }\n.ceo-team-os .ceo-linklike { opacity: .7; }\n.ceo-team-os .ceo-team-os-on { opacity: 1; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }\n.ceo-team-check { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0 2px; font-size: 13px; cursor: pointer; }\n.ceo-team-check input { margin-top: 2px; accent-color: var(--ceo-teal); }\n\n/* Review #16: the exact action the owner approves, redacted. */\n.ceo-action-preview { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--color-border, #333); border-radius: 6px; }\n.ceo-action-preview p { margin: 4px 0; }\n.ceo-preview-args { margin: 6px 0; padding: 8px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; background: color-mix(in srgb, var(--ceo-fg) 6%, transparent); border-radius: 4px; }\n.ceo-warn { color: var(--color-destructive, #e5484d); font-weight: 600; font-size: 13px; }\n\n/* v0.7: Hermes Kanban chip on task cards. */\n.ceo-kanban-chip { margin-left: 6px; border: 1px solid var(--ceo-teal); color: var(--ceo-fg); background: transparent; }\n.ceo-kanban-running { border-color: var(--ceo-teal); }\n.ceo-kanban-blocked { border-color: #e0a100; }\n.ceo-kanban-done { opacity: .8; }\n.ceo-dot-update { background: #e0a100; box-shadow: 0 0 6px rgba(224,161,0,.7); border-color: #e0a100; }\n\n/* =====================================================================\n * v0.7 myCEO Pack look for Hermes Olympus (the Figma mockup the owner\n * picked, Dec 19). Fonts follow Olympus (display, body, signal) with\n * fallbacks; every color is still a host theme var.\n * ===================================================================== */\n.ceo-pack {\n  --ceo-font-display: var(--portal-font-display, \"Oswald\", var(--font-sans, system-ui, sans-serif));\n  --ceo-font-signal: var(--portal-font-signal, var(--font-mono, ui-monospace, SFMono-Regular, monospace));\n}\n.ceo-brand-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; min-width: 0; }\n.ceo-brand {\n  font-family: var(--ceo-font-display);\n  font-size: 20px;\n  font-weight: 600;\n  letter-spacing: 0.01em;\n  white-space: nowrap;\n  color: var(--ceo-fg);\n}\n.ceo-brand-my { color: var(--color-warning, #d4a017); font-weight: 500; margin-right: 1px; }\n\n.ceo-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }\n@media (max-width: 900px) { .ceo-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }\n@media (max-width: 560px) { .ceo-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }\n.ceo-stat-value { font-family: var(--ceo-font-display); font-weight: 600; }\n.ceo-stat-plain { border-top-color: var(--ceo-fg); }\n.ceo-stat-plain .ceo-stat-icon { color: var(--ceo-fg); }\n\n.ceo-pack h3,\n.ceo-panel h3 { font-family: var(--ceo-font-display); font-weight: 600; letter-spacing: 0.01em; font-size: 15px; }\n.ceo-org-name { font-family: var(--ceo-font-display); font-weight: 600; font-size: 15px; }\n.ceo-org-seat { font-family: var(--ceo-font-signal); font-size: 10.5px; letter-spacing: 0.04em; }\n.ceo-kicker {\n  font-family: var(--ceo-font-signal);\n  font-size: 10px;\n  letter-spacing: 0.06em;\n  text-transform: uppercase;\n  color: var(--color-muted-foreground, #9a9a9a);\n}\n\n/* Team tab: the org chart on the left, what needs the owner on the right. */\n.ceo-org-layout { grid-template-columns: minmax(0, 1fr) 360px; }\n.ceo-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }\n.ceo-yes { display: flex; flex-direction: column; gap: 10px; }\n.ceo-yes-heading { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }\n.ceo-yes-heading h3 { margin: 0; }\n.ceo-yes-card {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  padding: 12px 14px;\n  border: 1px solid var(--color-warning, #d4a017);\n  border-radius: 12px;\n  background: var(--color-card, transparent);\n  box-shadow: 0 0 18px color-mix(in srgb, var(--color-warning, #d4a017) 10%, transparent);\n}\n.ceo-yes-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }\n.ceo-yes-kicker {\n  font-family: var(--ceo-font-signal);\n  font-size: 10px;\n  letter-spacing: 0.06em;\n  text-transform: uppercase;\n  color: var(--color-warning, #d4a017);\n}\n.ceo-yes-from { font-family: var(--ceo-font-signal); font-size: 10px; color: var(--color-muted-foreground, #9a9a9a); }\n.ceo-yes-title { font-weight: 600; font-size: 14px; }\n.ceo-yes-action {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  padding: 6px 8px;\n  border-radius: 8px;\n  background: color-mix(in srgb, var(--ceo-fg) 5%, transparent);\n}\n.ceo-yes-action-label { font-family: var(--ceo-font-signal); font-size: 10px; color: var(--color-muted-foreground, #9a9a9a); }\n.ceo-yes-action code { font-family: var(--ceo-font-signal); font-size: 11.5px; word-break: break-all; white-space: pre-wrap; }\n.ceo-yes-card .ceo-approval-actions { margin: 2px 0 0; }\n\n.ceo-talk-tip {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  padding: 10px 12px;\n  border: 1px solid var(--ceo-teal);\n  border-radius: 12px;\n  background: color-mix(in srgb, var(--ceo-teal) 10%, transparent);\n  font-size: 12.5px;\n}\n.ceo-talk-kicker {\n  font-family: var(--ceo-font-signal);\n  font-size: 10px;\n  letter-spacing: 0.06em;\n  text-transform: uppercase;\n  color: var(--ceo-teal);\n}\n\n/* Board: status columns, the same lanes as Hermes Kanban. */\n.ceo-columns {\n  display: grid;\n  grid-template-columns: repeat(5, minmax(0, 1fr));\n  gap: 10px;\n  align-items: start;\n  margin: 8px 0;\n}\n@media (max-width: 1000px) { .ceo-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); } }\n@media (max-width: 640px) { .ceo-columns { grid-template-columns: minmax(0, 1fr); } }\n.ceo-column {\n  min-width: 0;\n  min-height: 80px;\n  padding: 8px;\n  border-radius: 12px;\n  background: color-mix(in srgb, var(--ceo-fg) 4%, transparent);\n}\n.ceo-column-head { display: flex; align-items: baseline; gap: 8px; padding: 2px 4px 4px; }\n.ceo-column-title { font-family: var(--ceo-font-display); font-weight: 500; font-size: 14px; }\n.ceo-column-count { font-family: var(--ceo-font-signal); font-size: 11px; color: var(--color-muted-foreground, #9a9a9a); }\n.ceo-column-empty { display: block; padding: 8px 4px; font-size: 12px; color: var(--color-muted-foreground, #9a9a9a); }\n.ceo-column .ceo-task-card { margin: 6px 0 0; }\n.ceo-column-proposed { border-top: 2px solid var(--color-muted-foreground, #9a9a9a); }\n.ceo-column-approved { border-top: 2px solid var(--color-warning, #d4a017); }\n.ceo-column-running { border-top: 2px solid var(--color-success, #2ecc71); }\n.ceo-column-stuck { border-top: 2px solid var(--color-destructive, #c0392b); }\n.ceo-column-done { border-top: 2px solid var(--ceo-teal); }\n\n/* Chat bar: speak instead of typing. */\n.ceo-mic {\n  flex: 0 0 auto;\n  width: 32px;\n  height: 32px;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  border: 0;\n  border-radius: 8px;\n  background: transparent;\n  color: var(--ceo-teal);\n  cursor: pointer;\n}\n.ceo-mic:hover { background: color-mix(in srgb, var(--ceo-teal) 12%, transparent); }\n.ceo-mic-on { color: var(--color-destructive, #c0392b); animation: ceo-pulse 1.2s ease-in-out infinite; }\n@media (prefers-reduced-motion: reduce) { .ceo-mic-on { animation: none; } }\n\n/* v0.7 preview fixes (Dec 19): phone layout, hiding approval cards, quick add. */\n@media (max-width: 900px) { .ceo-org-layout { grid-template-columns: minmax(0, 1fr); } }\n.ceo-yes-head .ceo-yes-hide {\n  margin-left: auto;\n  width: 28px;\n  height: 28px;\n  border: 0;\n  border-radius: 8px;\n  background: transparent;\n  color: var(--color-muted-foreground, #9a9a9a);\n  font-size: 16px;\n  line-height: 1;\n  cursor: pointer;\n}\n.ceo-yes-head .ceo-yes-hide:hover { background: color-mix(in srgb, var(--ceo-fg) 8%, transparent); color: var(--ceo-fg); }\n.ceo-yes-card { touch-action: pan-y; transition: transform 0.18s ease, opacity 0.18s ease; }\n.ceo-yes-card-swiping { transition: none; }\n.ceo-yes-folded { padding: 8px 0; }\n.ceo-board-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 10px; }\n.ceo-board-head .ceo-note { margin: 0; }\n.ceo-pack .ceo-new-task {\n  border-color: var(--color-warning, #d4a017) !important;\n  color: var(--color-warning, #d4a017);\n  font-weight: 700;\n}\n.ceo-column-add {\n  margin-left: auto;\n  border: 0;\n  background: transparent;\n  color: var(--color-warning, #d4a017);\n  font: inherit;\n  font-size: 12px;\n  font-weight: 600;\n  cursor: pointer;\n  padding: 2px 4px;\n}\n.ceo-detail-error { margin: 8px 0; }\n@media (prefers-reduced-motion: reduce) { .ceo-yes-card { transition: none; } }\n/* The live list scrolls inside its own box, so it stays short and readable\n   above the chat bar. */\n.ceo-live-panel { max-height: 360px; overflow-y: auto; }\n\n/* --- v0.7 owner review (Dec 22) ---------------------------------------\n * Plain words for every action, and a chat bar that really closes. The\n * hidden rule has to beat .ceo-chatbar's own display: flex. */\n.ceo-pack .ceo-chatbar.ceo-chatbin-hidden { display: none; }\n.ceo-yes-action-text { font-size: 13px; line-height: 1.4; word-break: break-word; }\n.ceo-action-words {\n  margin: 6px 0;\n  padding: 8px 10px;\n  border-radius: 6px;\n  font-size: 14px;\n  line-height: 1.45;\n  word-break: break-word;\n  background: color-mix(in srgb, var(--ceo-fg) 6%, transparent);\n}\n"
 
 // ---- the web page: dashboard/dist/index.js, run with a host shim as `window` ----
 function webPage(window) {
@@ -109,7 +109,14 @@ function webPage(window) {
   var CardTitle = C.CardTitle || "div";
   var CardContent = C.CardContent || "div";
   var Badge = C.Badge || "span";
-  var Button = C.Button || "button";
+  var HostButton = C.Button || "button";
+  // Olympus: every button of ours carries our own class, so the page styles
+  // its buttons without reaching into the host's markup ([data-slot] etc.).
+  function Button(props) {
+    var p = Object.assign({}, props);
+    p.className = p.className ? p.className + " ceo-btn" : "ceo-btn";
+    return h(HostButton, p);
+  }
   var Separator = C.Separator || "hr";
   var Input = C.Input || "input";
   var Label = C.Label || "label";
@@ -1359,13 +1366,198 @@ function createCeoChatWire(deps) {
   // Org chart: a compact tree with real reporting lines drawn in CSS
   // (.ceo-tree ul/li). Avatar is the seat's picture when the install config
   // gives one, otherwise initials.
+  // v0.7: a seat's own name without the "(CFO)" the roster adds, since the
+  // seat code is shown on its own line under it ("myFinance" / "CFO").
+  function seatTitle(node) {
+    var name = node.display_name || node.seat;
+    var m = /^(.*) \(([^)]+)\)$/.exec(name);
+    return m && m[2] === node.seat ? m[1] : name;
+  }
+
+  // v0.7: speak instead of typing. The browser turns speech into text in the
+  // chat input; nothing is sent until the owner presses Send. Shown only
+  // where the browser offers speech recognition.
+  function MicButton(props) {
+    var Rec = typeof window !== "undefined" ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
+    var _l = useState(false);
+    var listening = _l[0], setListening = _l[1];
+    var ref = useState(function () { return { current: null }; })[0];
+    useEffect(function () {
+      return function () { if (ref.current) { try { ref.current.abort(); } catch (e) { /* already stopped */ } } };
+    }, []);
+    if (!Rec) return null;
+    function toggle() {
+      if (ref.current) { try { ref.current.stop(); } catch (e) { /* already stopped */ } return; }
+      var rec = new Rec();
+      rec.interimResults = false;
+      rec.continuous = false;
+      rec.lang = (typeof navigator !== "undefined" && navigator.language) || "en-US";
+      rec.onresult = function (e) {
+        var said = "";
+        for (var i = e.resultIndex; i < e.results.length; i++) said += e.results[i][0].transcript;
+        if (said.trim()) props.onText(said.trim());
+      };
+      rec.onend = rec.onerror = function () { ref.current = null; setListening(false); };
+      ref.current = rec;
+      setListening(true);
+      try { rec.start(); } catch (e) { ref.current = null; setListening(false); }
+    }
+    return h("button", {
+      type: "button", className: cn("ceo-mic", listening && "ceo-mic-on"),
+      title: listening ? "Listening… press to stop" : "Speak instead of typing (nothing sends until you press Send)",
+      "aria-pressed": listening ? "true" : "false", onClick: toggle,
+    }, h(Icon, { name: "mic" }));
+  }
+
+  // v0.7: "Needs your yes" beside the team. The exact action is shown in
+  // full; an action too long to show in a line, or one recorded before
+  // previews existed, is approved on the Approvals tab instead.
+  var YES_ACTION_MAX = 160;
+  // v0.7: the owner reads every action in plain words, never a tool name or
+  // JSON. Every value still shows exactly as recorded, so nothing about what
+  // gets approved is hidden by the wording.
+  var ACTION_VERBS = ["update", "create", "add", "delete", "remove", "send", "pay", "post", "publish", "cancel",
+    "change", "set", "issue", "refund", "transfer", "book", "buy", "order", "sign", "submit", "share", "email",
+    "charge", "approve", "close", "open", "start", "stop", "run", "schedule", "invite", "upload", "move", "edit"];
+  var HIDDEN_VALUE = "[redacted]";
+  var COMMAND_TOOLS = ["terminal", "shell", "bash", "run command", "execute command", "execute code", "code execution",
+    "run code", "python"];
+  function plainWords(name) {
+    return String(name || "").replace(/^mcp__[^_]+__/, "").replace(/[_\-.]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2")
+      .replace(/\s+/g, " ").trim().toLowerCase();
+  }
+  function actionVerbPhrase(tool) {
+    var words = plainWords(tool).split(" ").filter(Boolean);
+    if (!words.length) return "Do something";
+    if (COMMAND_TOOLS.indexOf(words.join(" ")) !== -1) return "Run this on the computer";
+    var lastVerb = ACTION_VERBS.indexOf(words[words.length - 1]) !== -1;
+    var firstVerb = ACTION_VERBS.indexOf(words[0]) !== -1;
+    var phrase;
+    var MONEY_VERBS = ["pay", "charge", "refund", "transfer"];
+    if (!firstVerb && lastVerb && words.length > 1) {
+      var verb = words[words.length - 1], rest = words.slice(0, -1).join(" ");
+      phrase = verb + (MONEY_VERBS.indexOf(verb) !== -1 ? " through " : " the ") + rest;
+    }
+    else if (firstVerb) phrase = words.join(" ");
+    else phrase = "use " + words.join(" ");
+    return phrase.charAt(0).toUpperCase() + phrase.slice(1);
+  }
+  function plainValue(v) {
+    if (v === HIDDEN_VALUE) return "(hidden)";
+    if (v === true) return "yes";
+    if (v === false) return "no";
+    if (v === null || v === undefined || v === "") return "(blank)";
+    if (Array.isArray(v)) return v.map(plainValue).join(", ");
+    if (typeof v === "object") {
+      return Object.keys(v).map(function (k) { return plainWords(k) + " " + plainValue(v[k]); }).join(", ");
+    }
+    return String(v);
+  }
+  function plainAction(tool, args) {
+    var keys = Object.keys(args || {});
+    var head = actionVerbPhrase(tool);
+    if (!keys.length) return head + ".";
+    return head + ": " + keys.map(function (k) { return plainWords(k) + " " + plainValue(args[k]); }).join("; ") + ".";
+  }
+  // Chat shows what an agent is doing in plain words, not its tool names.
+  var TOOL_WORDS = {
+    ceo_brief: "writing a brief", ceo_assign: "handing work to a seat", ceo_decision_log: "noting a decision",
+    ceo_route: "picking the right seat", ceo_orchestrate: "planning the work", ceo_choose_model: "choosing a model",
+    ceo_tool_call: "checking an action", ceo_verify: "checking the work", ceo_closeout_checklist: "building a closeout checklist",
+    q4_closeout_checklist: "building a year-end checklist", ceo_daily_check: "running the daily check",
+    ceo_performance_check: "checking how the team is doing", ceo_status_check: "checking status", ceo_roster: "looking at the team",
+    ceo_task_create: "making a task", ceo_task_status: "checking a task", ceo_task_list: "listing tasks",
+    ceo_task_assign: "assigning a task", ceo_task_complete: "marking a task done", ceo_run_create: "starting a plan",
+    ceo_run_status: "checking a plan", ceo_board_plan: "previewing the Kanban cards", ceo_board_start: "putting work on the Kanban board",
+    kanban_create: "adding a Kanban card", web_search: "searching the web", web_extract: "reading a web page",
+    read_file: "reading a file", write_file: "writing a file", search_files: "searching files", terminal: "running a command",
+    vision_analyze: "looking at an image", delegate_task: "asking a helper", image_generate: "making an image",
+  };
+  function toolLabel(name, done) {
+    var phrase = TOOL_WORDS[name] || ("using " + (plainWords(name) || "a tool"));
+    phrase = phrase.charAt(0).toUpperCase() + phrase.slice(1);
+    return done ? phrase : phrase + "…";
+  }
+  function hasHiddenValue(v) {
+    if (v === HIDDEN_VALUE) return true;
+    if (v && typeof v === "object") return Object.keys(v).some(function (k) { return hasHiddenValue(v[k]); });
+    return false;
+  }
+  function parsedAction(t) {
+    try { return t.action_preview ? JSON.parse(t.action_preview) : null; } catch (e) { return null; }
+  }
+  function yesAction(t) {
+    if (!t.action_tool) return { text: null, full: true };
+    var parsed = parsedAction(t);
+    if (!parsed || parsed.truncated) return { text: actionVerbPhrase(t.action_tool) + " (details on the Approvals tab)", full: false };
+    var text = plainAction(t.action_tool, parsed.arguments || {});
+    return { text: text, full: text.length <= YES_ACTION_MAX };
+  }
+
+  // Swipe a card sideways (or press ×) to hide it from the Team tab. Hiding
+  // approves and rejects nothing: the task stays waiting on the Approvals tab.
+  var SWIPE_HIDE_PX = 90;
+  function YesCard(props) {
+    var t = props.task;
+    var key = t.task_id;
+    var act = yesAction(t);
+    var busy = props.busy === "approve:" + key;
+    var _dx = useState(0);
+    var dx = _dx[0], setDx = _dx[1];
+    var start = useState(function () { return { x: null, y: null, sideways: false }; })[0];
+    function onTouchStart(e) {
+      var p = e.touches && e.touches[0];
+      if (!p) return;
+      start.x = p.clientX; start.y = p.clientY; start.sideways = false;
+    }
+    function onTouchMove(e) {
+      var p = e.touches && e.touches[0];
+      if (!p || start.x === null) return;
+      var mx = p.clientX - start.x, my = p.clientY - start.y;
+      if (!start.sideways && Math.abs(mx) > 12 && Math.abs(mx) > Math.abs(my) * 1.5) start.sideways = true;
+      if (start.sideways) setDx(mx);
+    }
+    function onTouchEnd() {
+      var gone = start.sideways && Math.abs(dx) >= SWIPE_HIDE_PX;
+      start.x = null; start.sideways = false;
+      setDx(0);
+      if (gone) props.onHide(key);
+    }
+    return h("div", {
+      className: cn("ceo-yes-card", dx && "ceo-yes-card-swiping"),
+      style: dx ? { transform: "translateX(" + dx + "px)", opacity: Math.max(0.3, 1 - Math.abs(dx) / 240) } : null,
+      onTouchStart: onTouchStart, onTouchMove: onTouchMove, onTouchEnd: onTouchEnd, onTouchCancel: onTouchEnd,
+    },
+      h("div", { className: "ceo-yes-head" },
+        h("span", { className: "ceo-yes-kicker" }, t.approval_required ? "Type 1 · needs you" : "Needs you"),
+        h("span", { className: "ceo-yes-from" }, "from " + props.seatName),
+        h("button", {
+          type: "button", className: "ceo-yes-hide", onClick: function () { props.onHide(key); },
+          title: "Hide from this tab (swipe works too). It still waits on the Approvals tab.", "aria-label": "Hide this approval card",
+        }, "×")),
+      h("div", { className: "ceo-yes-title", title: "Written by the agent; check the action below" }, t.title || "(untitled task)"),
+      act.text
+        ? h("div", { className: "ceo-yes-action" },
+            h("span", { className: "ceo-yes-action-label" }, "What you're approving"),
+            h("span", { className: "ceo-yes-action-text" }, act.text))
+        : h("p", { className: "ceo-note" }, "No exact action is named. Approving lets it be handed to a seat."),
+      h("div", { className: "ceo-approval-actions" },
+        act.full
+          ? h(Button, {
+              className: "ceo-approve", disabled: busy,
+              onClick: function () { props.onApprove(key, t.confirm_code); },
+            }, busy ? "Approving…" : (t.action_tool ? "Approve exactly this" : "Approve"))
+          : null,
+        h(Button, { onClick: props.onOpen }, act.full ? "Details" : "Review the full action")));
+  }
+
   function OrgNode(props) {
     var node = props.node;
     var selected = props.selectedSeat === node.seat;
     var live = isLive(node.last_activity);
     var changedSeats = props.changedSeats || {};
     var gaps = (node.missing || []).length;
-    var name = node.display_name || node.seat;
+    var name = seatTitle(node);
     return h("li", null,
       h("button", {
         type: "button",
@@ -1416,20 +1608,23 @@ function createCeoChatWire(deps) {
   function ActionPreview(props) {
     var t = props.task;
     if (!t.action_tool) return null;
-    var parsed = null;
-    try { parsed = t.action_preview ? JSON.parse(t.action_preview) : null; } catch (e) { parsed = null; }
+    var parsed = parsedAction(t);
+    var args = parsed ? (parsed.arguments || {}) : null;
     return h("div", { className: "ceo-action-preview" },
-      h("p", { className: "ceo-note" },
-        h("strong", null, "You are approving this exact action. "),
-        "The title above is written by the agent; check the action, not the title."),
-      h("p", null, h("strong", null, "Tool: "), t.action_tool),
+      h("p", { className: "ceo-note" }, h("strong", null, "You're approving exactly this:")),
       parsed
-        ? h("pre", { className: "ceo-preview-args" }, JSON.stringify(parsed.arguments, null, 2))
-        : h("p", { className: "ceo-note" }, "Recorded before previews existed: its arguments cannot be shown. Reject it and ask for a new one."),
+        ? h("p", { className: "ceo-action-words" }, plainAction(t.action_tool, args))
+        : h("p", { className: "ceo-note" }, actionVerbPhrase(t.action_tool) + ". The details were saved before myCEO Pack could show them, so reject this and ask the agent again."),
+      h("p", { className: "ceo-note" }, "The agent wrote the title above. Go by this line, not the title."),
       parsed && parsed.truncated
-        ? h("p", { className: "ceo-warn" }, "Part of this action is too long to show and is hidden. Do not approve unless you trust where it came from.")
+        ? h("p", { className: "ceo-warn" }, "Warning: part of this is too long to show. Only approve it if you trust where it came from.")
         : null,
-      h("p", { className: "ceo-note" }, "Secret-looking values show as [redacted]. Confirm code: " + (t.confirm_code || "—")));
+      args && hasHiddenValue(args)
+        ? h("p", { className: "ceo-note" }, "Anything that looks like a password, key or card number shows as (hidden).")
+        : null,
+      t.confirm_code
+        ? h("p", { className: "ceo-note" }, "Approving by typing or voice in chat? Say this code with it: " + t.confirm_code)
+        : null);
   }
 
   // v0.7 goal intake: a drafted goal waits here until the owner confirms
@@ -1449,7 +1644,7 @@ function createCeoChatWire(deps) {
         ". Nothing exists until you confirm. Check each task, not just the goal."),
       h("ol", { className: "ceo-history" }, items.map(function (it) {
         var bits = [];
-        if (it.approval_required) bits.push("Type 1, needs your approval after");
+        if (it.approval_required) bits.push("Type 1 · needs your yes after");
         if (it.due_date) bits.push("due " + it.due_date);
         if (it.depends_on && it.depends_on.length) bits.push("after " + it.depends_on.join(", "));
         return h("li", { key: String(it.item) },
@@ -1457,13 +1652,12 @@ function createCeoChatWire(deps) {
           bits.length ? h("span", { className: "ceo-history-meta" }, " · " + bits.join(" · ")) : null,
           it.description ? h("div", { className: "ceo-note" }, it.description) : null);
       })),
-      h("p", { className: "ceo-note" }, "Confirm code: " + (d.confirm_code || "—")),
       h("div", { className: "ceo-approval-actions" },
         h(Button, {
           className: "ceo-approve",
           disabled: !d.confirm_code || props.busy === "confirm:" + key,
           onClick: function () { props.onConfirm(key, d.confirm_code); },
-        }, props.busy === "confirm:" + key ? "Confirming…" : "Confirm goal"),
+        }, props.busy === "confirm:" + key ? "Confirming…" : "Confirm exactly these tasks"),
         h(Button, {
           className: "ceo-reject",
           disabled: props.busy === "discard:" + key,
@@ -1478,8 +1672,8 @@ function createCeoChatWire(deps) {
     var key = t.task_id;
     var assignable = t.status === "proposed" || t.status === "approved";
     var gateNote = t.action_tool
-      ? "Approving mints a one-time ticket for " + t.action_tool + " (30 min, single use). Warn mode only — nothing is enforced yet."
-      : "This task names no action, so approving it mints no ticket — approval only. Warn mode only — nothing is enforced yet.";
+      ? "If you approve, the agent can do this once, in the next 30 minutes. For now myCEO Pack warns but doesn't block anything."
+      : "This task doesn't name one exact action, so approving it records your OK and nothing more. For now myCEO Pack warns but doesn't block anything.";
     return h("div", { className: "ceo-approval-card" },
       h("div", { className: "ceo-task-meta" },
         h("span", { className: "ceo-pending-badge" }, "Pending"),
@@ -1610,7 +1804,7 @@ function createCeoChatWire(deps) {
     if (m.role === "tool") {
       return h("div", { key: m.id, className: "ceo-chat-tool" },
         h("span", { className: "ceo-chat-tool-status" }, m.status === "done" ? "✓" : "…"),
-        h("span", null, m.name),
+        h("span", null, toolLabel(m.name, m.status === "done")),
         m.duration != null ? h("span", { className: "ceo-chat-tool-dur" }, m.duration + "s") : null);
     }
     return h("div", { key: m.id, className: "ceo-chat-notice" + (m.kind === "error" ? " ceo-chat-notice-error" : "") },
@@ -1655,7 +1849,7 @@ function createCeoChatWire(deps) {
       if (chatStore.client) return undefined;
       if (!chatSdkOk()) {
         chatStore.conn = "failed";
-        chatStore.banner = { text: "Update Hermes to use chat here — this dashboard needs the plugin SDK 1.1.0 or newer.", retry: false };
+        chatStore.banner = { text: "Chat here needs a newer Hermes. Update Hermes, then open this page again.", retry: false };
         chatNotify();
         return undefined;
       }
@@ -1776,11 +1970,11 @@ function createCeoChatWire(deps) {
     var gateClass = gate === "on" ? "ceo-chat-gate-on" : gate === "off" ? "ceo-chat-gate-off" : "ceo-chat-gate-unknown";
     var gateWord = gate === "on" ? "on" : gate === "paused" ? "paused" : gate === "off" ? "off" : "?";
     var gateTitle = gate === "on"
-      ? "Safety check: on. CEO Pack watches this agent's actions and flags risky ones (it warns, it doesn't block yet)."
+      ? "Safety check: on. myCEO Pack watches this agent's actions and flags risky ones (it warns, it doesn't block yet)."
       : gate === "paused"
-        ? "Safety check: paused, because CEO Pack is turned off for your whole team. Turn it on at the top right."
+        ? "Safety check: paused, because myCEO Pack is turned off for your whole team. Turn it on at the top right."
         : gate === "off"
-          ? "Safety check: off. This agent doesn't have CEO Pack yet. Use Get connected on the org chart."
+          ? "Safety check: off. This agent doesn't have myCEO Pack yet. Use Get connected on the org chart."
           : "Safety check: checking…";
     var canSend = conn === "open" && !conv.running && !conv.creating;
 
@@ -1815,7 +2009,7 @@ function createCeoChatWire(deps) {
     }
 
     var placeholder = conn === "open"
-      ? ("Message " + displayName + "…")
+      ? ("Talk to " + displayName + ", or just say what you need…")
       : (conn === "connecting" || conn === "retrying")
         ? "Connecting to Hermes… you can type now"
         : "Not connected to Hermes. Press Retry above";
@@ -1840,7 +2034,7 @@ function createCeoChatWire(deps) {
               : null,
             bound && gate === "off"
               ? h("p", { className: "ceo-note" },
-                  displayName + "'s agent doesn't have CEO Pack yet, so it can chat but can't take tasks or use /ceo. ",
+                  displayName + "'s agent doesn't have myCEO Pack yet, so it can chat but can't take tasks or use /ceo. ",
                   "Press Get connected on the org chart to add it.")
               : null,
             h("div", { className: "ceo-chat-recent" },
@@ -1945,6 +2139,7 @@ function createCeoChatWire(deps) {
             if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend(); }
           },
         }),
+        h(MicButton, { onText: function (said) { setInput(function (prev) { return prev && prev.trim() ? prev.replace(/\s*$/, " ") + said : said; }); } }),
         conv.running
           ? h(Button, { onClick: doStop }, "Stop")
           : h(Button, { disabled: conv.creating || !input.trim(), onClick: doSend }, conv.creating ? "Opening…" : "Send"),
@@ -2032,8 +2227,8 @@ function createCeoChatWire(deps) {
         h("span", { className: "ceo-note" },
           allReady
             ? "Every agent can take tasks, report back here, and check with you before anything risky."
-            : "Each agent needs CEO Pack to take tasks, report back here, and check with you before anything risky. " +
-              "Run Hermes' own commands below in a terminal on this computer. Hermes checks CEO Pack and asks you before it adds it. " +
+            : "Each agent needs myCEO Pack to take tasks, report back here, and check with you before anything risky. " +
+              "Run Hermes' own commands below in a terminal on this computer. Hermes checks myCEO Pack and asks you before it adds it. " +
               "We'll tick each agent off here as it comes online."),
         h("button", { type: "button", className: "ceo-icon-btn ceo-team-close", title: "Close", "aria-label": "Close", onClick: function () { setOpen(false); } }, "×")),
       h("div", { className: "ceo-team-pills" },
@@ -2061,14 +2256,14 @@ function createCeoChatWire(deps) {
                 className: cn("ceo-linklike", os === "bash" && "ceo-team-os-on"), onClick: function () { setOs("bash"); } }, "Mac / Linux")),
             h("pre", { className: "ceo-chat-code ceo-install-cmd" }, text),
             h("p", { className: "ceo-note" },
-              "For each agent this installs CEO Pack at the same version you run and switches it on. " +
+              "For each agent this installs myCEO Pack at the same version you run and switches it on. " +
               "Then restart that agent's gateway, or Hermes Desktop, so it loads."),
             replies
               ? h("details", { className: "ceo-team-optional" },
-                  h("summary", null, "Optional: let each agent's /ceo commands reply in chat"),
+                  h("summary", null, "Optional: let each agent answer in chat on its own"),
                   h("p", { className: "ceo-note" },
-                    "This turns on Hermes' allow_gateway_injection for CEO Pack in each agent, so a /ceo command can start the agent's reply itself. " +
-                    "It also lets CEO Pack add messages to those chats. Leave it off if you'd rather type the follow-up yourself."),
+                    "This lets myCEO Pack start an agent's reply in chat when you ask it for something, and add notes to that chat. " +
+                    "Leave it off if you'd rather send the next message yourself. Copy the line below into a terminal on that computer."),
                   h("pre", { className: "ceo-chat-code ceo-install-cmd" }, replies),
                   h("button", { type: "button", className: "ceo-btn", onClick: copyReplies }, "Copy this line"))
               : null)
@@ -2076,7 +2271,7 @@ function createCeoChatWire(deps) {
       allReady && outdated.length && st.update_commands
         ? h("div", { className: "ceo-team-diy" },
             h("p", { className: "ceo-note" },
-              outdated.length + (outdated.length === 1 ? " agent runs" : " agents run") + " an older CEO Pack" +
+              outdated.length + (outdated.length === 1 ? " agent runs" : " agents run") + " an older myCEO Pack" +
               (st.current_version ? " than yours (v" + st.current_version + ")" : "") +
               ". Run Hermes' own update below, then restart that agent's gateway."),
             h("pre", { className: "ceo-chat-code ceo-install-cmd" }, st.update_commands[os] || ""),
@@ -2160,6 +2355,18 @@ function createCeoChatWire(deps) {
   function writePref(key, v) {
     try { window.localStorage.setItem(key, v ? "1" : "0"); } catch (_e) {}
   }
+  var HIDDEN_YES_KEY = "ceo-pack.hidden-approvals";
+  function readHiddenYes() {
+    try { var v = JSON.parse(window.localStorage.getItem(HIDDEN_YES_KEY) || "[]"); return Array.isArray(v) ? v : []; } catch (_e) { return []; }
+  }
+  function writeHiddenYes(ids) {
+    try { window.localStorage.setItem(HIDDEN_YES_KEY, JSON.stringify(ids.slice(-50))); } catch (_e) {}
+  }
+  // On a phone the chat bar starts folded away (the chat button opens it),
+  // so it doesn't sit over the cards.
+  function isNarrowScreen() {
+    try { return !!(window.matchMedia && window.matchMedia("(max-width: 760px)").matches); } catch (_e) { return false; }
+  }
 
   // Toolbar icons: plain inline SVG, drawn in the current text color.
   function Icon(props) {
@@ -2168,6 +2375,7 @@ function createCeoChatWire(deps) {
       globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0 0c2.5-2.4 3.8-5.4 3.8-9S14.5 5.4 12 3m0 18c-2.5-2.4-3.8-5.4-3.8-9S9.5 5.4 12 3M3.5 9h17M3.5 15h17",
       refresh: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7",
       chat: "M4 5h16v11H9l-5 4V5Z",
+      mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Zm-7 8a7 7 0 0 0 14 0M12 18v3",
     };
     return h("svg", { viewBox: "0 0 24 24", width: 15, height: 15, fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
       h("path", { d: paths[props.name] }));
@@ -2202,7 +2410,7 @@ function createCeoChatWire(deps) {
     var writeBusy = _wb[0], setWriteBusy = _wb[1];
     var _we = useState(null);
     var writeError = _we[0], setWriteError = _we[1];
-    var _co = useState(true);
+    var _co = useState(function () { return !isNarrowScreen(); });
     var chatOpen = _co[0], setChatOpen = _co[1];
     var _in = useState(null);
     var install = _in[0], setInstall = _in[1];
@@ -2215,6 +2423,10 @@ function createCeoChatWire(deps) {
     var _bu = useState("");
     var browserUrl = _bu[0], setBrowserUrl = _bu[1];
     var _cf = useState(readPref(CHAT_FADE_KEY, true));
+    var _hy = useState(readHiddenYes);
+    var hiddenYes = _hy[0], setHiddenYes = _hy[1];
+    var _cr = useState(false);
+    var createOpen = _cr[0], setCreateOpen = _cr[1];
     var chatFade = _cf[0], setChatFade = _cf[1];
 
     // Which seat agents have CEO Pack, and how a running setup is going.
@@ -2308,6 +2520,13 @@ function createCeoChatWire(deps) {
         function (v) { setSelectedTask(v); },
         function (err) { setSelectedTask({ _error: parseApiErrorMessage(err) }); });
     }, [selectedTaskId]);
+
+    // A tapped task's details open above the list; bring them into view.
+    useEffect(function () {
+      if (!selectedTask) return;
+      var el = typeof document !== "undefined" && document.querySelector && document.querySelector(".ceo-pack .ceo-detail, .ceo-pack .ceo-detail-error");
+      if (el && el.scrollIntoView) { try { el.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (_e) { el.scrollIntoView(); } }
+    }, [selectedTask]);
 
     var summary = (data && data.summary) || null;
     var roster = (data && data.roster) || null;
@@ -2442,12 +2661,11 @@ function createCeoChatWire(deps) {
           h("span", { className: "ceo-stat-value" }, String(value)));
       }
       var strip = h("div", { className: "ceo-stats" },
-        stat("Tasks", summary.tasks_total, "gold", "▤", "board", "All tasks on the board", false),
-        stat("Running", running, "teal", "▶", "activity", running ? "Work happening right now — see who's on it" : "Nothing running right now", running > 0),
-        stat("Stuck", stuck, "red", "⚠", "activity", stuck ? "Blocked or failed — needs a look" : "Nothing stuck", stuck > 0),
-        stat("Needs your OK", pending, "amber", "◷", "approvals", pending ? "Waiting for you to approve" : "Nothing waiting on you", pending > 0),
-        stat("Verified", c.verified || 0, "green", "✓", "board", "Done and checked", false),
-        stat("Runs", summary.total_runs, "teal", "▸", "board", "Plans the team has run", false));
+        stat("Waiting on you", pending, "gold", "◷", "approvals", pending ? "Waiting for you to approve" : "Nothing waiting on you", pending > 0),
+        stat("Running now", running, "green", "▶", "activity", running ? "Work happening right now — see who's on it" : "Nothing running right now", running > 0),
+        stat("Stuck", stuck, "amber", "⚠", "activity", stuck ? "Blocked or failed — needs a look" : "Nothing stuck", stuck > 0),
+        stat("Done", c.completed || 0, "teal", "✓", "board", "Completed, not verified yet", false),
+        stat("Verified by you", c.verified || 0, "plain", "✓✓", "board", "Done and checked by you", false));
       if (!summary.empty) return strip;
       return h("div", null, strip,
         h("p", { className: "ceo-note" }, "No tasks yet — the registry is empty. Ask any seat for something in the chat bar below, and it shows up here."));
@@ -2512,6 +2730,7 @@ function createCeoChatWire(deps) {
                     onCreateAgent: mode === "seats" ? function (seat) { setAgentCard({ seat: seat }); } : null, creatingSeat: (agentCard && agentCard.busy && agentCard.seat) || seatSetup.current,
                   })))
               : null,
+            selectedSeat ? renderDetail() : null,
             selectedSeat ? h("div", { className: "ceo-seat-tasks" },
               h("div", { className: "ceo-seat-tasks-head" },
                 h("h3", null, chatSeatDisplay(selectedSeat) + "'s tasks (" + seatTasks.length + ")"),
@@ -2522,6 +2741,11 @@ function createCeoChatWire(deps) {
                   })
                 : h(EmptyState, null, "No tasks for this seat yet."))
               : null),
+          h("div", { className: "ceo-side" },
+            renderYes(),
+            h("div", { className: "ceo-talk-tip" },
+              h("span", { className: "ceo-talk-kicker" }, "Just talk"),
+              h("span", null, "\u201cAsk finance to price the January bundle\u201d or \u201cwhat's stuck today?\u201d Typed or by voice. No slash commands.")),
           h("div", { className: "ceo-live-panel" },
             h("h3", null, "Live activity"),
             liveSeats.length
@@ -2540,7 +2764,55 @@ function createCeoChatWire(deps) {
               : h(EmptyState, null, "No seats yet."),
             roster.snapshot_loaded
               ? null
-              : h("p", { className: "ceo-note" }, "Showing the default team — no install settings found yet."))));
+              : h("p", { className: "ceo-note" }, "Showing the default team — no install settings found yet.")))));
+    }
+
+    function approveTask(id, code) {
+      doWrite("approve:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/approve", code ? { confirm: code } : {}));
+    }
+
+    function hideYes(id) {
+      var next = hiddenYes.indexOf(id) === -1 ? hiddenYes.concat([id]) : hiddenYes;
+      setHiddenYes(next); writeHiddenYes(next);
+    }
+
+    function renderYes() {
+      if (!approvals) return null;
+      var waiting = approvals.pending || [];
+      var pending = waiting.filter(function (t) { return hiddenYes.indexOf(t.task_id) === -1; });
+      var hiddenCount = waiting.length - pending.length;
+      // A seat is open: keep its details in view, fold the cards to one line.
+      if (selectedSeat && pending.length) {
+        return h("div", { className: "ceo-yes ceo-yes-folded" },
+          h("button", { type: "button", className: "ceo-linklike", onClick: function () { setSelectedSeat(null); } },
+            pending.length + (pending.length === 1 ? " approval needs" : " approvals need") + " your yes · show"));
+      }
+      var seatsBy = {};
+      (roster ? roster.seats || [] : []).forEach(function (s) { seatsBy[s.seat] = s; });
+      return h("div", { className: "ceo-yes" },
+        h("div", { className: "ceo-yes-heading" },
+          h("h3", null, "Needs your yes"),
+          h("span", { className: "ceo-kicker" }, pending.length ? "Nothing runs before you approve" : "All clear")),
+        writeError && tab === "org" ? writeErrorBox() : null,
+        pending.length
+          ? pending.slice(0, 3).map(function (t) {
+              var s = seatsBy[t.seat];
+              return h(YesCard, {
+                key: t.task_id, task: t, busy: writeBusy, onHide: hideYes,
+                seatName: s ? seatTitle(s) : (t.seat || "an unassigned seat"),
+                onApprove: approveTask,
+                onOpen: function () { setSelectedTaskId(t.task_id); setTab("approvals"); },
+              });
+            })
+          : h(EmptyState, null, hiddenCount ? "You hid the cards that are waiting." : "Nothing is waiting on you."),
+        hiddenCount
+          ? h("button", { type: "button", className: "ceo-linklike", onClick: function () { setHiddenYes([]); writeHiddenYes([]); } },
+              "Show " + hiddenCount + " hidden card" + (hiddenCount === 1 ? "" : "s"))
+          : null,
+        pending.length > 3
+          ? h("button", { type: "button", className: "ceo-linklike", onClick: function () { setTab("approvals"); } },
+              "See all " + pending.length + " on the Approvals tab")
+          : null);
     }
 
     // How the team works. Shown on the org chart until a choice is made,
@@ -2616,16 +2888,25 @@ function createCeoChatWire(deps) {
         { id: "done", label: "Done" },
       ];
       return h("div", null,
-        h("div", { className: "ceo-create-panel" },
-          h("h3", null, "Create New Task"),
-          h(CreateTaskForm, {
-            runs: runs,
-            seats: roster ? roster.seats : [],
-            busy: writeBusy === "create",
-            onCreate: function (fields) {
-              return doWrite("create", postJSON("/tasks", fields));
-            },
-          })),
+        h("div", { className: "ceo-board-head" },
+          h(Button, {
+            className: cn("ceo-new-task", createOpen && "ceo-new-task-open"),
+            onClick: function () { setCreateOpen(!createOpen); },
+            "aria-expanded": createOpen ? "true" : "false",
+          }, createOpen ? "Close" : "+ New task"),
+          h("span", { className: "ceo-note" }, "Or just ask any seat in the chat bar.")),
+        createOpen
+          ? h("div", { className: "ceo-create-panel" },
+              h("h3", null, "New task"),
+              h(CreateTaskForm, {
+                runs: runs,
+                seats: roster ? roster.seats : [],
+                busy: writeBusy === "create",
+                onCreate: function (fields) {
+                  return doWrite("create", postJSON("/tasks", fields)).then(function (v) { setCreateOpen(false); return v; });
+                },
+              }))
+          : null,
         h("div", { className: "ceo-filters" },
           h("div", { className: "ceo-chips", role: "tablist" },
             chips.map(function (c) {
@@ -2649,9 +2930,24 @@ function createCeoChatWire(deps) {
             value: filterText, onChange: function (e) { setFilterText(e.target.value); },
           })),
         writeErrorBox(),
-        selectedTask
+        renderDetail(),
+        tasks.length === 0
+          ? h(EmptyState, null, "No tasks in the registry yet. Ask any seat in chat, or press New task above. It shows up here with its real status.")
+          : filteredTasks.length === 0
+            ? h(EmptyState, null, "No tasks in this view.")
+            : filterStatus === "all"
+              ? renderColumns(filteredTasks)
+              : filteredTasks.map(function (t) {
+                  return h(TaskCard, { key: t.task_id, task: t, selected: selectedTaskId === t.task_id, onSelect: setSelectedTaskId, changed: changed.tasks[t.task_id] });
+                }));
+    }
+
+    // Task details, on whichever tab the task was tapped.
+    function renderDetail() {
+      return selectedTask
           ? (selectedTask._error
-              ? h(ErrorBox, { what: "task detail", message: selectedTask._error, onRetry: function () { setSelectedTaskId(null); } })
+              ? h("div", { className: "ceo-detail-error" },
+                  h(ErrorBox, { what: "task detail", message: selectedTask._error, onRetry: function () { setSelectedTaskId(null); } }))
               : h(TaskDetail, {
                   detail: selectedTask,
                   onClose: function () { setSelectedTaskId(null); },
@@ -2672,14 +2968,42 @@ function createCeoChatWire(deps) {
                       postJSON("/tasks/" + encodeURIComponent(selectedTask.task_id) + "/complete", {}));
                   },
                 }))
-          : null,
-        tasks.length === 0
-          ? h(EmptyState, null, "No tasks in the registry yet. Create one from chat (ceo_task_create) — it appears here, with its real status, once it exists.")
-          : filteredTasks.length === 0
-            ? h(EmptyState, null, "No tasks in this view.")
-            : filteredTasks.map(function (t) {
-                return h(TaskCard, { key: t.task_id, task: t, selected: selectedTaskId === t.task_id, onSelect: setSelectedTaskId, changed: changed.tasks[t.task_id] });
-              }));
+          : null;
+    }
+
+    // v0.7: the board as status columns, the same lanes as Hermes Kanban.
+    var BOARD_COLUMNS = [
+      { id: "proposed", label: "Proposed", statuses: ["proposed"] },
+      { id: "approved", label: "Approved", statuses: ["approved", "assigned"] },
+      { id: "running", label: "Running", statuses: ["running"] },
+      { id: "stuck", label: "Stuck", statuses: ["blocked", "failed"] },
+      { id: "done", label: "Done", statuses: ["completed", "verified"] },
+    ];
+    function renderColumns(list) {
+      var rejected = list.filter(function (t) { return t.status === "rejected"; }).length;
+      return h("div", null,
+        h("div", { className: "ceo-columns" },
+          BOARD_COLUMNS.map(function (col) {
+            var rows = list.filter(function (t) { return col.statuses.indexOf(t.status) !== -1; });
+            return h("div", { key: col.id, className: "ceo-column ceo-column-" + col.id },
+              h("div", { className: "ceo-column-head" },
+                h("span", { className: "ceo-column-title" }, col.label),
+                h("span", { className: "ceo-column-count" }, String(rows.length)),
+                col.id === "proposed"
+                  ? h("button", {
+                      type: "button", className: "ceo-column-add", title: "New task",
+                      onClick: function () { setCreateOpen(true); if (window.scrollTo) window.scrollTo({ top: 0, behavior: "smooth" }); },
+                    }, "+ Add")
+                  : null),
+              rows.length
+                ? rows.map(function (t) {
+                    return h(TaskCard, { key: t.task_id, task: t, selected: selectedTaskId === t.task_id, onSelect: setSelectedTaskId, changed: changed.tasks[t.task_id] });
+                  })
+                : h("span", { className: "ceo-column-empty" }, "Nothing here"));
+          })),
+        rejected
+          ? h("p", { className: "ceo-note" }, rejected + " rejected task" + (rejected === 1 ? " is" : "s are") + " hidden from the columns.")
+          : null);
     }
 
     function renderApprovals() {
@@ -2689,6 +3013,7 @@ function createCeoChatWire(deps) {
       var hist = approvals.history || [];
       return h("div", null,
         writeErrorBox(),
+        renderDetail(),
         (approvals.goal_drafts || []).length
           ? h("div", null,
               h("h3", null, "Goals waiting for you (" + approvals.goal_draft_count + ")"),
@@ -2709,7 +3034,7 @@ function createCeoChatWire(deps) {
                 changed: changed.tasks[t.task_id],
                 seats: roster ? roster.seats : [],
                 busy: writeBusy,
-                onApprove: function (id, code) { doWrite("approve:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/approve", code ? { confirm: code } : {})); },
+                onApprove: approveTask,
                 onReject: function (id) { doWrite("reject:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/reject", {})); },
                 onAssign: function (id, seat) { doWrite("assign:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/assign", { owner: seat })); },
               });
@@ -2727,11 +3052,12 @@ function createCeoChatWire(deps) {
         h("p", { className: "ceo-note" }, approvals.decisions_note || ""));
     }
 
+    var pendingCount = approvals ? (approvals.pending_count || 0) : 0;
     var tabs = [
-      { id: "org", label: "Org Chart" },
+      { id: "org", label: "Team" },
+      { id: "board", label: "Board" },
+      { id: "approvals", label: pendingCount ? "Approvals · " + pendingCount : "Approvals" },
       { id: "activity", label: "Activity" },
-      { id: "board", label: "Task Board" },
-      { id: "approvals", label: "Approvals" },
     ];
 
     function openBrowser() {
@@ -2748,6 +3074,9 @@ function createCeoChatWire(deps) {
 
     return h("div", { className: "ceo-pack" },
       h("div", { className: "ceo-topbar" },
+        h("div", { className: "ceo-brand-row" },
+        h("span", { className: "ceo-brand", "aria-label": "myCEO Pack" },
+          h("span", { className: "ceo-brand-my" }, "my"), "CEO Pack"),
         h("div", { className: "ceo-tabs", role: "tablist" },
           tabs.map(function (t) {
             return h("button", {
@@ -2755,16 +3084,16 @@ function createCeoChatWire(deps) {
               className: cn("ceo-tab", tab === t.id && "ceo-tab-active"),
               onClick: function () { setTab(t.id); },
             }, t.label);
-          })),
+          }))),
         h("div", { className: "ceo-toolbar" },
           org
             ? h("button", {
                 type: "button",
                 className: cn("ceo-tool ceo-tool-power", org.ceo_on ? "ceo-tool-on" : "ceo-tool-off"),
-                title: org.ceo_on ? "CEO Pack is on for your whole team. Click to turn it off everywhere." : "CEO Pack is off for your whole team. Click to turn it on everywhere.",
+                title: org.ceo_on ? "myCEO Pack is on for your whole team. Click to turn it off everywhere." : "myCEO Pack is off for your whole team. Click to turn it on everywhere.",
                 disabled: writeBusy === "org-on",
                 onClick: function () { doWrite("org-on", postJSON("/org/on", { on: !org.ceo_on })); },
-              }, h("span", { className: "ceo-dot " + (org.ceo_on ? "ceo-dot-ok" : "ceo-dot-off") }), org.ceo_on ? "CEO on" : "CEO off")
+              }, h("span", { className: "ceo-dot " + (org.ceo_on ? "ceo-dot-ok" : "ceo-dot-off") }), org.ceo_on ? "Team on" : "Team off")
             : null,
           h("button", {
             type: "button", className: cn("ceo-tool ceo-tool-icon", chatOpen && "ceo-tool-active"),
@@ -2804,10 +3133,10 @@ function createCeoChatWire(deps) {
               type: "button", className: cn("ceo-tool ceo-tool-icon", settingsOpen && "ceo-tool-active"),
               title: "Settings", onClick: function () { setSettingsOpen(!settingsOpen); setBrowserOpen(false); },
             }, h(Icon, { name: "gear" })),
-            h(Popover, { open: settingsOpen, onClose: function () { setSettingsOpen(false); }, label: "CEO Pack settings" },
+            h(Popover, { open: settingsOpen, onClose: function () { setSettingsOpen(false); }, label: "myCEO Pack settings" },
               h("strong", null, "Settings"),
               h("div", { className: "ceo-pop-section" },
-                h("span", { className: "ceo-pop-label" }, "CEO Pack for your whole team"),
+                h("span", { className: "ceo-pop-label" }, "myCEO Pack for your whole team"),
                 org
                   ? h("button", {
                       type: "button", className: cn("ceo-switch", org.ceo_on && "ceo-switch-on"), role: "switch",
@@ -2914,7 +3243,7 @@ function timeAgo(iso) {
 
 // fetchJSON for the page: only this plugin's own API, through ctx.rest.
 function fetchJSON(url, init) {
-  if (!rest) return Promise.reject(new Error('CEO Pack is still starting. Try again in a moment.'))
+  if (!rest) return Promise.reject(new Error('myCEO Pack is still starting. Try again in a moment.'))
   if (typeof url !== 'string' || url.indexOf(API) !== 0) {
     return Promise.reject(new Error('Not available in the desktop app'))
   }
@@ -3019,7 +3348,7 @@ function loadPage() {
 function CeoPackPage() {
   const P = loadPage()
   return ReactNS.createElement('div', { className: 'ceo-desk' },
-    P ? ReactNS.createElement(P) : 'CEO Pack could not start. Reload desktop plugins and try again.')
+    P ? ReactNS.createElement(P) : 'myCEO Pack could not start. Reload desktop plugins and try again.')
 }
 
 function injectStyle() {

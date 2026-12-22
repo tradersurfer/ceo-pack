@@ -55,6 +55,8 @@ ever returned. A `POST`/`PUT`/`PATCH`/`DELETE` to any other path returns
 | `POST /tasks/{id}/approve` | `tasks.approve_task` | Task must exist → 404. Must be Type 1 (`approval_required`) → 409. Must be `proposed` → 409. `approved_by` is `"owner"`; the history note records the dashboard origin. |
 | `POST /tasks/{id}/reject` | `tasks.update_task_status(…, "rejected")` | Task must exist → 404. Must be `proposed` → 409. Optional body `{note?}`. History actor `"owner (dashboard)"`. Terminal — nothing exits `rejected`. |
 | `POST /tasks/{id}/assign` | `tasks.try_assign_task` | Body `{owner, model_route?}`. Owner is required text → 400 (mirrors the chat tool, which takes any owner text; the UI offers seats). Task must exist → 404. Status must be `approved`/`proposed` → 409; a task already `assigned` to the SAME owner returns 200 unchanged (idempotent re-assign); assigned to a DIFFERENT owner → 409, owner unchanged, no overwrite. History actor `"owner (dashboard)"`. |
+| `POST /runs/{id}/confirm` | `tasks.confirm_goal` | Goal intake (v0.7). Body `{confirm}`: the draft's confirm code (from `GET /approvals` → `goal_drafts[].confirm_code`). Unknown run → 404. Not a draft (already confirmed or discarded) → 409. Wrong code (the draft changed, or a typo) → 409. Creates every drafted task and its dependencies in one transaction; ordinary tasks are assigned to their seat's owner, Type 1 tasks stay `proposed` for approval. Returns `{run_id, task_ids, assigned, awaiting_approval}`. History actor `"owner (dashboard)"`. |
+| `POST /runs/{id}/discard` | `tasks.discard_goal` | Unknown run → 404. Not a draft → 409. Marks the draft `discarded`; no tasks are created. |
 | `POST /tasks/{id}/complete` | `tasks.complete_task` | Task must exist → 404. Must be `running` → 409 otherwise (proposed/approved/assigned has not started; blocked/failed goes back through running; completed/verified/rejected is already terminal). History actor `"owner (dashboard)"`. Completed is NOT verified — verification is a separate step with no tool yet. |
 
 Concurrency: the agent process and the web-server process both write the
@@ -142,7 +144,7 @@ chat client.
 ### `GET /` — health
 | | |
 |---|---|
-| Output | `{"plugin": "ceo-pack", "version": "0.6.2", "status": "ok"}` |
+| Output | `{"plugin": "ceo-pack", "version": "0.7.0", "status": "ok"}` |
 | Source | Static. |
 
 ### `GET /summary` — headline counts
@@ -247,6 +249,7 @@ with per-run `task_count` and `status_counts` (computed from
 |---|---|
 | `pending[]` / `pending_count` | `tasks.get_pending_approvals()` (Type 1 tasks in `proposed`). |
 | `history[]` | `tasks.get_approval_history(50)` — history events where a task moved to `approved` or `rejected` (`to_status`, actor, timestamp). |
+| `goal_drafts[]` / `goal_draft_count` | `tasks.get_goal_drafts()` (v0.7 goal intake). Each draft: `run_id`, `goal`, `head_seat`, `created_at`, `items[]` (`item`, `seat`, `title`, `description`, `due_date`, `depends_on`, `approval_required`; text stored redacted) and `confirm_code`. Confirm with `POST /runs/{id}/confirm`. |
 | `decisions_note` | Plain words: this list is the task board's own record of approvals and rejections; notes logged in chat with `ceo_decision_log` aren't saved here yet. |
 
 Pending tasks carry `action_tool` / `action_args_hash` when the task

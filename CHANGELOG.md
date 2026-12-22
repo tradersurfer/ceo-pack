@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **v0.7 phase 2: the daily CEO brief.** A morning read of the board, from the registry only (no model call, no writes).
+  - `tasks.daily_brief` puts the owner's top 3 first: stuck, late, Type 1 waiting for approval, due today, blocked, done-but-not-verified. Then it lists what shipped that day (completed or verified), what's running, stuck, blocked, late, due today, waiting for approval or for verification, and the owner's Type 1 decisions that day. "Today" is the machine's local date, the same day the board's overdue flag uses.
+  - Chat: new owner command `/daily-brief [YYYY-MM-DD]` prints it with no model call. `ceo_daily_check` now returns the live brief (`brief`, `brief_text`) next to its checklist, limited to the caller's seats in seat-profile mode. If the board can't be read it says so and gives no numbers. Plain talk: "give me the daily brief", "morning briefing", "what's late".
+  - Dashboard and Desktop: a **Today** card at the top of the Activity tab; each top-3 line opens its task. New read-only route `GET /brief/daily?date=`.
+  - Scheduling stays with Hermes: the owner can ask the agent to run it each morning with Hermes' scheduled jobs. CEO Pack never creates a schedule.
+  - Tests: `tests/test_v070_daily_brief.py` (20); plain-talk phrases.
+
 ## 0.7.0: the CEO board on Hermes Kanban
 
 Everything below shipped on main after 0.6.2. It includes the 0.6.3 follow-ups (dashboard avatars, chat turns), so 0.7.0 replaces a separate 0.6.3 release.

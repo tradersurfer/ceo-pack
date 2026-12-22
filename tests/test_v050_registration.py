@@ -26,7 +26,7 @@ EXPECTED_COMMANDS = {
     "roster",
     "task-create", "task-status", "task-list", "task-approve", "task-assign",
     "task-complete", "task-verify",
-    "run-create", "run-status", "ceo-board",
+    "run-create", "run-status", "ceo-board", "daily-brief",
     "ceo delegation",
 }
 EXPECTED_SKILLS = {"ceo-brief", "ceo-decision-log", "ceo-assign",
@@ -119,9 +119,9 @@ class TestRegistration(unittest.TestCase):
                 self.assertEqual(entry["schema"].get("name"), name)
                 self.assertTrue(callable(entry["handler"]))
 
-    def test_command_set_is_exactly_32(self):
+    def test_command_set_is_exactly_33(self):
         self.assertEqual(set(self.ctx.commands), EXPECTED_COMMANDS)
-        self.assertEqual(len(self.ctx.commands), 32)
+        self.assertEqual(len(self.ctx.commands), 33)
 
     def test_hook_registered(self):
         # Stage 1 gate (warn/observe only): pre_tool_call joined

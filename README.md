@@ -50,6 +50,13 @@ CEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent wor
 - **The same rules hold.** Only *assigned* tasks go on the board, so a Type 1 task waits for your approval first. A finished card makes a task *completed*, never *verified*: you still verify.
 - You need Hermes' kanban tools turned on where you chat (`hermes tools enable kanban --platform <platform>`) and the gateway running (it hosts the dispatcher).
 
+**The daily brief: your morning read of the board.** Say "give me the daily brief" or "what's late?", or type `/daily-brief` (no model call, so it answers instantly). It reads the CEO board only and leads with your top 3: anything stuck or late, Type 1 work waiting for your yes, what's due today, and finished work waiting for you to verify. Below that: what shipped today, what's running, what's blocked, and the Type 1 calls you made today.
+
+- The dashboard's Activity tab opens with the same brief under **Today**; tap a line to open the task.
+- `ceo_daily_check` now returns the live brief with its checklist, so the agent leads with real counts and never makes up a number. In seat-profile mode a seat's agent sees only its own seat's work.
+- "Today" is your computer's date. `/daily-brief 2026-12-01` shows another day.
+- To get it every morning, ask your agent to schedule it with Hermes' own scheduled jobs, if they're on where you chat. CEO Pack never creates a schedule itself.
+
 **Get connected now shows versions.** Each seat's pill shows the CEO Pack version it runs. When a seat is behind, the card shows Hermes' own update command (`--force`, pinned) for you to run.
 
 ## What's new in v0.6.0
@@ -193,7 +200,7 @@ Each seat runs on a model route or a Hermes profile route, configured with `/ceo
 | Tasks & runs (v0.5.0) | `ceo_task_create`, `ceo_task_status`, `ceo_task_list`, `ceo_task_assign`, `ceo_task_complete`, `ceo_run_create`, `ceo_run_status` |
 | Hermes Kanban (v0.7) | `ceo_board_start`, `ceo_board_plan` |
 
-Slash commands: `/ceo`, `/q4`, `/orchestrate`, plus `/brief`, `/assign`, `/verify`, `/log`, `/decision`, `/route`, `/models`, `/weekly-pulse`, `/closeout`, `/q1`, `/q2`, `/q3`, `/monthly-closeout`, `/daily-checks`, `/eod-checks`, `/performance-checks`, `/status-check`, `/roster`, `/task-create`, `/task-status`, `/task-list`, `/task-approve`, `/task-assign`, `/task-complete`, `/run-create`, `/run-status`, `/ceo-board`, and `/ceo delegation`.
+Slash commands: `/ceo`, `/q4`, `/orchestrate`, plus `/brief`, `/assign`, `/verify`, `/log`, `/decision`, `/route`, `/models`, `/weekly-pulse`, `/closeout`, `/q1`, `/q2`, `/q3`, `/monthly-closeout`, `/daily-checks`, `/eod-checks`, `/performance-checks`, `/status-check`, `/roster`, `/task-create`, `/task-status`, `/task-list`, `/task-approve`, `/task-assign`, `/task-complete`, `/run-create`, `/run-status`, `/ceo-board`, `/daily-brief`, and `/ceo delegation`.
 
 Every slash command is analyze-first: it reads your words and works out the tool's inputs before calling it, asking ONE short question when something required is missing — never a bare pointer. The `ceo-pack-usage` skill ships in the plugin with the whole flow in plain words.
 

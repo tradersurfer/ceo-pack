@@ -206,7 +206,9 @@ CEO_DAILY_CHECK = {
     "name": "ceo_daily_check",
     "description": (
         "Daily check or end-of-day check: what shipped, what earned, what is "
-        "stuck, what needs a decision. A report, not an action."
+        "stuck, what needs a decision. Returns the live daily brief read from "
+        "the CEO board (shipped, running, stuck, late, due today, waiting on "
+        "the owner, top 3). A report, not an action."
     ),
     "parameters": {
         "type": "object",

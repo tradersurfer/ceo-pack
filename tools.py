@@ -437,14 +437,34 @@ def ceo_daily_check(args, **kwargs):
              if period == "daily" else
              ["What shipped today.", "What earned today.", "What is still stuck.",
               "Blockers cleared or carried over.", "Handoff for tomorrow."])
-    return _ok({
+    # v0.7 phase 2: the live brief from the CEO board, limited to the seats
+    # this profile may see (review #29). A registry that can't be read gives
+    # brief None and says so; nothing is guessed in its place.
+    brief, brief_note = None, None
+    try:
+        try:
+            from . import tasks
+        except ImportError:
+            import tasks
+        brief = tasks.daily_brief(day or None, seats=_seat_scope(tasks))
+    except Exception:
+        brief_note = "The CEO board couldn't be read, so this check has no live numbers. Don't fill them in; say so."
+    out = {
         "period": period,
-        "date": day or None,
+        "date": day or (brief["date"] if brief else None),
         "checklist": items,
+        "brief": brief,
         "inferred_risk": _orch().infer_risk({"task": "daily check"}),
         "approval_required": False,
         "note": "A check is a report, not an action. Anything external, priced, or shipped still needs owner approval.",
-    })
+    }
+    if brief is not None:
+        out["brief_text"] = tasks.render_daily_brief(brief)
+        out["brief_note"] = ("Lead with brief_text: it is read from the CEO board. Use the checklist only for what the "
+                             "board can't know (what earned today). Never invent a number the board doesn't show.")
+    else:
+        out["brief_note"] = brief_note
+    return _ok(out)
 
 
 def ceo_performance_check(args, **kwargs):

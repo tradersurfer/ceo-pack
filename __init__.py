@@ -290,6 +290,24 @@ def _task_verify_command(raw_args):
     return f"Not verified: {why}."
 
 
+def _daily_brief_command(raw_args):
+    """/daily-brief [YYYY-MM-DD] — owner-typed, no model call: the day's
+    brief read straight from the CEO board (v0.7 phase 2). Read-only, so
+    it is safe to run on a schedule."""
+    day = (raw_args or "").strip() or None
+    try:
+        from . import tasks
+    except ImportError:
+        import tasks
+    try:
+        brief = tasks.daily_brief(day)
+    except ValueError:
+        return "Usage: /daily-brief [YYYY-MM-DD]  (today if left out)"
+    except Exception:
+        return "The CEO board couldn't be read right now, so there's no brief. Try again in a moment."
+    return tasks.render_daily_brief(brief)
+
+
 def _on_post_tool_call(tool_name=None, args=None, result=None, task_id=None, **kwargs):
     """Wire verification into the post_tool_call hook (v0.3.0 step 5).
 
@@ -975,6 +993,10 @@ def register(ctx):
     ctx.register_command(
         "task-verify", _task_verify_command,
         description="Verify a completed task on observed evidence (owner only): /task-verify <task_id> [note]",
+    )
+    ctx.register_command(
+        "daily-brief", _daily_brief_command,
+        description="Today's brief from the CEO board, no model call: /daily-brief [YYYY-MM-DD]",
     )
     # --- v0.5.0: Unified CEO Delegation Provider ---
     try:

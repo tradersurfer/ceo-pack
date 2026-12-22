@@ -2371,6 +2371,7 @@ function createCeoChatWire(deps) {
         roster: fetchJSON(API + "/roster"),
         tasks: fetchJSON(API + "/tasks?limit=200"),
         activity: fetchJSON(API + "/activity"),
+        brief: fetchJSON(API + "/brief/daily"),
         approvals: fetchJSON(API + "/approvals"),
         runs: fetchJSON(API + "/runs?limit=20"),
         org: fetchJSON(API + "/org"),
@@ -2462,6 +2463,7 @@ function createCeoChatWire(deps) {
     var org = (data && data.org) || null;
     var tasks = ((data && data.tasks) || {}).tasks || [];
     var activity = (data && data.activity) || null;
+    var dailyBrief = (data && data.brief) || null;
     var approvals = (data && data.approvals) || null;
     var runs = ((data && data.runs) || {}).runs || [];
 
@@ -2774,11 +2776,42 @@ function createCeoChatWire(deps) {
           h("span", null, "Each has its own memory and chats. Uses the agents you already have; you choose before anything new is made.")));
     }
 
+    // v0.7 phase 2: today's brief, read from the CEO board (GET /brief/daily).
+    function renderTodayBrief() {
+      if (errors.brief) return h("p", { className: "ceo-note" }, "Today's brief couldn't load: " + errors.brief);
+      if (!dailyBrief) return null;
+      var c = dailyBrief.counts || {};
+      var bits = [];
+      if (c.shipped) bits.push(c.shipped + " shipped");
+      if (c.running) bits.push(c.running + " running");
+      if (c.stuck) bits.push(c.stuck + " stuck");
+      if (c.blocked) bits.push(c.blocked + " blocked");
+      if (c.overdue) bits.push(c.overdue + " late");
+      if (c.due_today) bits.push(c.due_today + " due today");
+      if (c.waiting_approval) bits.push(c.waiting_approval + " waiting for your yes");
+      if (c.to_verify) bits.push(c.to_verify + " to verify");
+      var top = dailyBrief.top3 || [];
+      return h("div", { className: "ceo-activity-panel ceo-today" },
+        h("h3", null, "Today · " + dailyBrief.date),
+        h("p", { className: "ceo-note" }, bits.length ? bits.join(" · ") : "A quiet day on the board."),
+        top.length
+          ? h("ol", { className: "ceo-history" }, top.map(function (x) {
+              return h("li", { key: x.kind + ":" + x.task_id },
+                h("button", {
+                  type: "button", className: "ceo-btn ceo-link",
+                  onClick: function () { setSelectedTaskId(x.task_id); },
+                }, x.text));
+            }))
+          : h(EmptyState, null, "Nothing needs you right now."),
+        h("p", { className: "ceo-note" }, "Read from the CEO board only. In chat: /daily-brief."));
+    }
+
     function renderActivity() {
       if (errors.activity) return panelError("activity", "activity");
       if (!activity) return h("div", { className: "ceo-loading" }, "Loading activity…");
       var hist = activity.recent_history || [];
       return h("div", null,
+        renderTodayBrief(),
         h("div", { className: "ceo-activity-panels" },
           h("div", { className: "ceo-activity-panel" },
             h("h3", null, "Running now (" + (activity.running || []).length + ")"),

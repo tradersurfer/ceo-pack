@@ -52,7 +52,7 @@ def _on_pre_tool_call(tool_name=None, args=None, **kwargs):
        C-suite features to sleep, never the safety gate (review #22).
     """
     name = str(tool_name or "").lower()
-    if name.startswith("ceo_") and "approve" in name:
+    if name.startswith("ceo_") and ("approve" in name or "confirm" in name):
         return {"action": "block",
                 "message": "Type 1 approval is owner-only. Ask the owner to approve in the CEO dashboard or with /task-approve."}
     if _GATE_OBSERVER is not None:
@@ -117,6 +117,76 @@ def _task_approve_command(raw_args):
             ticket = " No action was recorded, so no ticket was minted."
         return f"Approved: {task.get('title')}. It can now be assigned.{ticket}"
     return "Could not approve (the task may have just moved). Check its status."
+
+
+def _goal_owner_for(seat):
+    """The profile a confirmed Type 2 task is assigned to: the seat's
+    bound profile in one-profile-per-seat mode, else this agent's."""
+    try:
+        from . import kanban_bridge
+    except ImportError:
+        import kanban_bridge
+    return kanban_bridge.profile_for(seat)
+
+
+def _goal_confirm_command(raw_args):
+    """/goal-confirm <run_id> [code] — typed by the owner, never model-routed
+    (v0.7 phase 2). Without the code it shows the drafted breakdown and the
+    code; with it, every task is created and Type 2 tasks are assigned."""
+    parts = (raw_args or "").strip().split()
+    if not parts:
+        return "Usage: /goal-confirm <run_id>  (owner only; turns a drafted goal into seat tasks)"
+    run_id, given = parts[0], (parts[1].lower() if len(parts) > 1 else None)
+    try:
+        from . import tasks
+    except ImportError:
+        import tasks
+    run = tasks.get_task_run(run_id)
+    if not run:
+        return f"No run with id {run_id}."
+    if run.get("status") != tasks.GOAL_DRAFT:
+        return f"That run is '{run.get('status')}', not a draft. Only a drafted goal can be confirmed."
+    plan = tasks.goal_draft(run)
+    code = tasks.goal_confirm_code(run)
+    if not plan or not code:
+        return "That draft cannot be read. Discard it with /goal-discard and ask for a new draft."
+    if given != code:
+        lines = []
+        for it in plan["items"]:
+            after = " (after %s)" % ", ".join(str(d) for d in it.get("depends_on") or []) if it.get("depends_on") else ""
+            kind = "Type 1, needs your approval" if it.get("approval_required") else "Type 2"
+            due = f", due {it['due_date']}" if it.get("due_date") else ""
+            lines.append(f"{it['n']}. [{it['seat']}] {it['title']} — {kind}{due}{after}")
+        head = "That code does not match this draft.\n\n" if given else ""
+        return (f"{head}Goal (written by the agent): {run.get('goal')}\n\n" + "\n".join(lines) +
+                f"\n\nConfirm exactly this breakdown: /goal-confirm {run_id} {code}\n"
+                f"Or drop it: /goal-discard {run_id}")
+    out = tasks.confirm_goal(run_id, given, "owner (/goal-confirm)", owner_for=_goal_owner_for)
+    if not out["ok"]:
+        return {"code_mismatch": "That code does not match this draft.",
+                "not_draft": "That run is no longer a draft (it may have just been confirmed or discarded)."}.get(
+                    out["reason"], f"Not confirmed: {out['reason']}.")
+    n, a, w = len(out["task_ids"]), len(out["assigned"]), len(out["awaiting_approval"])
+    msg = f"Confirmed: {n} task(s) created. {a} assigned to their seats"
+    msg += f"; {w} Type 1 task(s) wait for your approval (/task-approve)." if w else "."
+    if a:
+        msg += f" Put them on Hermes Kanban with /ceo-board {run_id}."
+    return msg
+
+
+def _goal_discard_command(raw_args):
+    """/goal-discard <run_id> — owner-typed; drops a drafted goal."""
+    parts = (raw_args or "").strip().split()
+    if not parts:
+        return "Usage: /goal-discard <run_id>  (owner only; drops a drafted goal)"
+    try:
+        from . import tasks
+    except ImportError:
+        import tasks
+    out = tasks.discard_goal(parts[0])
+    if out["ok"]:
+        return "Discarded the draft. Nothing was created."
+    return {"not_found": f"No run with id {parts[0]}."}.get(out["reason"], "That run is not a draft, so there is nothing to discard.")
 
 
 def _observe_recorded_action(tool_name, args, result, session_id):
@@ -702,6 +772,10 @@ def register(ctx):
         name="ceo_board_plan", toolset="ceo-pack",
         schema=schemas.CEO_BOARD_PLAN, handler=_when_on(tools.ceo_board_plan),
     )
+    ctx.register_tool(
+        name="ceo_goal_draft", toolset="ceo-pack",
+        schema=schemas.CEO_GOAL_DRAFT, handler=_when_on(tools.ceo_goal_draft),
+    )
 
     ctx.register_hook("post_tool_call", _on_post_tool_call)
     ctx.register_hook("pre_tool_call", _on_pre_tool_call)
@@ -810,6 +884,9 @@ def register(ctx):
          "first read the user's words below and work out the goal for the run in one plain sentence"),
         ("run-status", "ceo_run_status", "Get run status and progress",
          "first read the user's words below and work out which run, by its id or goal"),
+        ("goal", "ceo_goal_draft", "Draft a goal into seat tasks for the owner to confirm",
+         "first read the user's words below and work out the goal in one plain sentence; then break it into one task per "
+         "job, each owned by one seat, with any order between them as depends_on, and show the owner the draft"),
         ("ceo-board", "ceo_board_plan", "Put a run on Hermes Kanban",
          "first read the user's words below and work out which run, by its id or goal; then create every card it returns "
          "with kanban_create, and the brief card last, with the seat card ids as its parents"),
@@ -825,6 +902,14 @@ def register(ctx):
     ctx.register_command(
         "task-approve", _task_approve_command,
         description="Approve a Type 1 task (owner only): /task-approve <task_id>",
+    )
+    ctx.register_command(
+        "goal-confirm", _goal_confirm_command,
+        description="Confirm a drafted goal into seat tasks (owner only): /goal-confirm <run_id>",
+    )
+    ctx.register_command(
+        "goal-discard", _goal_discard_command,
+        description="Discard a drafted goal (owner only): /goal-discard <run_id>",
     )
     ctx.register_command(
         "task-verify", _task_verify_command,

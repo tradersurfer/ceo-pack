@@ -712,8 +712,13 @@ def ceo_task_create(args, **kwargs):
     canonical_seat = orch.normalize_seat(seat)
     if canonical_seat is None:
         return _err(f"Unknown seat. Valid: {', '.join(orch.SEATS)}")
-    if run_id is not None and tasks.get_task_run(run_id) is None:
-        return _err("Unknown run_id. Leave it out to open a new run for this task.")
+    if run_id is not None:
+        _run = tasks.get_task_run(run_id)
+        if _run is None:
+            return _err("Unknown run_id. Leave it out to open a new run for this task.")
+        if _run.get("status") in (tasks.GOAL_DRAFT, tasks.GOAL_DISCARDED):
+            return _err("That run is a goal %s; it takes no tasks. The owner confirms a draft with /goal-confirm."
+                        % _run.get("status"))
     
     due_date = args.get("due_date")
     if due_date:
@@ -1055,6 +1060,7 @@ def ceo_run_status(args, **kwargs):
         if not run_tasks and run.get("head_seat") not in scope:
             return _err(f"Run {run_id} not found")
     
+    draft = tasks.goal_draft(run) if run.get("status") == tasks.GOAL_DRAFT else None
     # Count by status
     status_counts = {}
     for t in run_tasks:
@@ -1065,7 +1071,12 @@ def ceo_run_status(args, **kwargs):
     total = len(run_tasks)
     completed = status_counts.get("completed", 0) + status_counts.get("verified", 0)
     
+    extra = {}
+    if draft is not None:
+        extra = {"draft_items": _render_goal_items(draft["items"]),
+                 "note": "This goal is a draft waiting for the owner: /goal-confirm %s. No task exists yet." % run_id}
     return _ok({
+        **extra,
         "run_id": run_id,
         "goal": run.get("goal"),
         "head_seat": run.get("head_seat"),
@@ -1089,6 +1100,103 @@ def ceo_run_status(args, **kwargs):
             for t in run_tasks
         ]
     }, ignored=_ignored("ceo_run_status", args))
+
+
+def _render_goal_items(items):
+    out = []
+    for it in items:
+        out.append({
+            "item": it.get("n"),
+            "seat": it.get("seat"),
+            "title": it.get("title"),
+            "description": it.get("description") or None,
+            "due_date": it.get("due_date"),
+            "depends_on": it.get("depends_on") or [],
+            "type": "Type 1 (waits for the owner's approval)" if it.get("approval_required") else "Type 2",
+        })
+    return out
+
+
+def ceo_goal_draft(args, **kwargs):
+    """v0.7 phase 2: draft a goal's breakdown into seat tasks. Writes a
+    draft run only; the owner confirms it (/goal-confirm or the dashboard)
+    before any task exists. The model can draft, never confirm."""
+    args, bad = _prep(args)
+    if bad:
+        return bad
+    try:
+        from . import tasks
+    except ImportError:
+        import tasks
+    goal, e = _text(args, "goal")
+    if e:
+        return e
+    items = args.get("items")
+    if not isinstance(items, list) or not items:
+        return _err("Need items: a list of seat tasks (seat, title, and optional description, due_date, depends_on).")
+    if len(items) > tasks.GOAL_MAX_ITEMS:
+        return _err("Too many items (%d). A goal draft holds at most %d; split the goal." % (len(items), tasks.GOAL_MAX_ITEMS))
+    orch = _orch()
+    head = orch.HEAD_SEAT
+    scope = _seat_scope(tasks)
+    if scope is not None and head not in scope:
+        return _err("Only the head seat (%s) drafts goals." % head)
+    clean = []
+    for n, it in enumerate(items, start=1):
+        where = "item %d" % n
+        if not isinstance(it, dict):
+            return _err("%s must be an object." % where)
+        seat_raw, e = _text(it, "seat")
+        if e:
+            return _err("%s: need seat" % where)
+        seat = orch.normalize_seat(seat_raw)
+        if seat is None:
+            return _err("%s: unknown seat. Valid: %s" % (where, ", ".join(orch.SEATS)))
+        title, e = _text(it, "title")
+        if e:
+            return _err("%s: need title" % where)
+        description = it.get("description") or ""
+        if not isinstance(description, str):
+            return _err("%s: description must be text." % where)
+        due_date = it.get("due_date")
+        if due_date:
+            ok, note = orch._check_due_date(due_date)
+            if not ok:
+                return _err("%s: %s" % (where, note))
+        deps = it.get("depends_on") or []
+        if not isinstance(deps, list) or any(isinstance(d, bool) or not isinstance(d, int) for d in deps):
+            return _err("%s: depends_on must be a list of item numbers." % where)
+        if any(d < 1 or d >= n for d in deps):
+            return _err("%s: depends_on may only name earlier items (1 to %d)." % (where, n - 1) if n > 1
+                        else "%s: the first item cannot depend on anything." % where)
+        risk_flags = it.get("risk_flags") or []
+        if not isinstance(risk_flags, list):
+            return _err("%s: risk_flags must be a list." % where)
+        # The model may ask for approval, never waive it.
+        approval = bool(it.get("approval_required", False)) or bool(
+            orch.infer_risk({"task": title, "notes": description})) or bool(risk_flags)
+        clean.append({"seat": seat, "title": title, "description": description.strip(),
+                      "due_date": due_date or None, "depends_on": deps,
+                      "approval_required": approval, "risk_flags": [str(f) for f in risk_flags]})
+    try:
+        run_id = tasks.create_goal_draft(goal, head, clean)
+        run = tasks.get_task_run(run_id)
+    except Exception as exc:
+        return _err(f"Task registry unavailable ({type(exc).__name__}). Nothing was drafted.")
+    plan = tasks.goal_draft(run) or {"items": []}
+    type1 = sum(1 for it in plan["items"] if it.get("approval_required"))
+    return _ok({
+        "run_id": run_id,
+        "goal": run.get("goal"),
+        "head_seat": head,
+        "run_status": "draft",
+        "items": _render_goal_items(plan["items"]),
+        "type1_count": type1,
+        "note": ("Draft saved; no task exists yet. Show the owner this breakdown and ask them to confirm it by typing "
+                 "/goal-confirm %s (or with Confirm in the dashboard's Approvals tab). You cannot confirm it. "
+                 "Once confirmed, Type 2 tasks are assigned to their seats and /ceo-board can put the run on Hermes Kanban; "
+                 "Type 1 tasks wait for the owner's approval first. To change the breakdown, draft it again." % run_id),
+    }, ignored=_ignored("ceo_goal_draft", args))
 
 
 def ceo_board_plan(args, **kwargs):

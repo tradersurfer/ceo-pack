@@ -27,6 +27,7 @@ EXPECTED_COMMANDS = {
     "task-create", "task-status", "task-list", "task-approve", "task-assign",
     "task-complete", "task-verify",
     "run-create", "run-status", "ceo-board",
+    "goal", "goal-confirm", "goal-discard",
     "ceo delegation",
 }
 EXPECTED_SKILLS = {"ceo-brief", "ceo-decision-log", "ceo-assign",
@@ -107,7 +108,7 @@ class TestRegistration(unittest.TestCase):
         declared = self.manifest["provides_tools"]
         registered = sorted(self.ctx.tools)
         self.assertEqual(registered, sorted(declared))
-        self.assertEqual(len(registered), 22)   # +ceo_board_plan (0.7)
+        self.assertEqual(len(registered), 23)   # +ceo_board_plan, +ceo_goal_draft (0.7)
         self.assertNotIn("ceo_task_approve", registered)   # approval is owner-only
         self.assertEqual(self.manifest["version"], "0.6.2")
 
@@ -119,9 +120,9 @@ class TestRegistration(unittest.TestCase):
                 self.assertEqual(entry["schema"].get("name"), name)
                 self.assertTrue(callable(entry["handler"]))
 
-    def test_command_set_is_exactly_32(self):
+    def test_command_set_is_exactly_35(self):
         self.assertEqual(set(self.ctx.commands), EXPECTED_COMMANDS)
-        self.assertEqual(len(self.ctx.commands), 32)
+        self.assertEqual(len(self.ctx.commands), 35)
 
     def test_hook_registered(self):
         # Stage 1 gate (warn/observe only): pre_tool_call joined

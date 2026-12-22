@@ -91,6 +91,8 @@ class ChatBinStaticGuards(unittest.TestCase):
             "/seats/{seat}/profile",
             "/org/mode",
             "/org/on",
+            "/runs/{run_id}/confirm",    # owner-only, 0.7 goal intake
+            "/runs/{run_id}/discard",    # owner-only, 0.7 goal intake
         })
 
     def test_build_ws_url_used_no_hand_rolled_ws_url(self):

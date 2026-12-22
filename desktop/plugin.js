@@ -1432,6 +1432,45 @@ function createCeoChatWire(deps) {
       h("p", { className: "ceo-note" }, "Secret-looking values show as [redacted]. Confirm code: " + (t.confirm_code || "—")));
   }
 
+  // v0.7 goal intake: a drafted goal waits here until the owner confirms
+  // the exact breakdown shown (the confirm code names this version).
+  // Confirm creates the tasks; Type 2 ones are assigned to their seats.
+  function GoalDraftCard(props) {
+    var d = props.draft;
+    var key = d.run_id;
+    var items = d.items || [];
+    var type1 = items.filter(function (it) { return it.approval_required; }).length;
+    return h("div", { className: "ceo-approval-card" },
+      h("div", { className: "ceo-task-meta" },
+        h("span", { className: "ceo-pending-badge" }, "Goal draft"),
+        type1 ? h(Badge, { className: "ceo-type1" }, type1 + " Type 1") : null),
+      h("p", null, h("strong", null, d.goal || "(no goal text)")),
+      h("p", { className: "ceo-note" }, "Drafted by the agent for " + (d.head_seat || "the head seat") +
+        ". Nothing exists until you confirm. Check each task, not just the goal."),
+      h("ol", { className: "ceo-history" }, items.map(function (it) {
+        var bits = [];
+        if (it.approval_required) bits.push("Type 1, needs your approval after");
+        if (it.due_date) bits.push("due " + it.due_date);
+        if (it.depends_on && it.depends_on.length) bits.push("after " + it.depends_on.join(", "));
+        return h("li", { key: String(it.item) },
+          h("span", null, "[" + it.seat + "] " + it.title),
+          bits.length ? h("span", { className: "ceo-history-meta" }, " · " + bits.join(" · ")) : null,
+          it.description ? h("div", { className: "ceo-note" }, it.description) : null);
+      })),
+      h("p", { className: "ceo-note" }, "Confirm code: " + (d.confirm_code || "—")),
+      h("div", { className: "ceo-approval-actions" },
+        h(Button, {
+          className: "ceo-approve",
+          disabled: !d.confirm_code || props.busy === "confirm:" + key,
+          onClick: function () { props.onConfirm(key, d.confirm_code); },
+        }, props.busy === "confirm:" + key ? "Confirming…" : "Confirm goal"),
+        h(Button, {
+          className: "ceo-reject",
+          disabled: props.busy === "discard:" + key,
+          onClick: function () { props.onDiscard(key); },
+        }, props.busy === "discard:" + key ? "Discarding…" : "Discard")));
+  }
+
   function ApprovalRow(props) {
     var t = props.task;
     var _s = useState(t.seat || "");
@@ -2650,6 +2689,17 @@ function createCeoChatWire(deps) {
       var hist = approvals.history || [];
       return h("div", null,
         writeErrorBox(),
+        (approvals.goal_drafts || []).length
+          ? h("div", null,
+              h("h3", null, "Goals waiting for you (" + approvals.goal_draft_count + ")"),
+              approvals.goal_drafts.map(function (d) {
+                return h(GoalDraftCard, {
+                  key: d.run_id, draft: d, busy: writeBusy,
+                  onConfirm: function (id, code) { doWrite("confirm:" + id, postJSON("/runs/" + encodeURIComponent(id) + "/confirm", { confirm: code })); },
+                  onDiscard: function (id) { doWrite("discard:" + id, postJSON("/runs/" + encodeURIComponent(id) + "/discard", {})); },
+                });
+              }))
+          : null,
         h("h3", null, "Pending owner approval (" + approvals.pending_count + ")"),
         pending.length
           ? pending.map(function (t) {

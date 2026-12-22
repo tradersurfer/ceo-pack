@@ -497,12 +497,45 @@ def approvals():
         history = _tasks.get_approval_history(limit=50)
     except sqlite3.Error:
         raise HTTPException(status_code=503, detail="task registry unavailable")
+    try:
+        drafts = [_public_goal_draft(r) for r in _tasks.get_goal_drafts(limit=20)]
+    except sqlite3.Error:
+        drafts = []
     return {
         "generated_at": _now_iso(),
         "pending": [_public_task(t) for t in pending],
         "pending_count": len(pending),
+        "goal_drafts": [d for d in drafts if d],
+        "goal_draft_count": len([d for d in drafts if d]),
         "history": [_public_history(h) for h in history],
         "decisions_note": DECISIONS_NOTE,
+    }
+
+
+def _public_goal_draft(run: dict) -> Optional[dict]:
+    """A drafted goal for the owner's review (v0.7 phase 2): the breakdown
+    exactly as stored, and the code that confirms exactly this version."""
+    plan = _tasks.goal_draft(run)
+    if not plan:
+        return None
+    items = []
+    for it in plan["items"]:
+        items.append({
+            "item": it.get("n"),
+            "seat": it.get("seat"),
+            "title": it.get("title"),
+            "description": it.get("description") or None,
+            "due_date": it.get("due_date"),
+            "depends_on": it.get("depends_on") or [],
+            "approval_required": bool(it.get("approval_required")),
+        })
+    return {
+        "run_id": run.get("run_id"),
+        "goal": run.get("goal"),
+        "head_seat": run.get("head_seat"),
+        "created_at": run.get("created_at"),
+        "items": items,
+        "confirm_code": _tasks.goal_confirm_code(run),
     }
 
 
@@ -622,8 +655,12 @@ def create_task_route(body: dict):
         except Exception:
             approval_required = True   # cannot classify the action: fail closed
     try:
-        if run_id is not None and _tasks.get_task_run(run_id) is None:
-            raise HTTPException(status_code=400, detail="unknown run_id")
+        if run_id is not None:
+            _run = _tasks.get_task_run(run_id)
+            if _run is None:
+                raise HTTPException(status_code=400, detail="unknown run_id")
+            if _run.get("status") in (_tasks.GOAL_DRAFT, _tasks.GOAL_DISCARDED):
+                raise HTTPException(status_code=409, detail="That run is a goal %s; it takes no tasks." % _run.get("status"))
         task_id = _tasks.create_task(
             run_id=run_id,
             new_run_goal=title if run_id is None else None,
@@ -649,6 +686,58 @@ def create_task_route(body: dict):
     if task is None:
         raise HTTPException(status_code=503, detail="task registry unavailable")
     return _public_task(task)
+
+
+@router.post("/runs/{run_id}/confirm")
+def confirm_goal_route(run_id: str, body: Optional[dict] = None):
+    """Owner confirms a drafted goal (v0.7 phase 2): with the code shown on
+    the draft card, every task is created and Type 2 tasks are assigned."""
+    _require_db()
+    confirm = None
+    if body is not None:
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="request body must be a JSON object.")
+        confirm = _optional_text(body, "confirm")
+    try:
+        run = _tasks.get_task_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        out = _tasks.confirm_goal(run_id, confirm, "owner (dashboard)", owner_for=_goal_owner_for)
+    except HTTPException:
+        raise
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+    if not out["ok"]:
+        detail = {"code_mismatch": "Confirm the exact breakdown shown: confirm code missing or wrong.",
+                  "not_draft": "That run is not a draft (it may have just been confirmed or discarded).",
+                  "not_found": "run not found"}.get(out["reason"], out["reason"])
+        raise HTTPException(status_code=404 if out["reason"] == "not_found" else 409, detail=detail)
+    return {"run_id": run_id, "task_ids": out["task_ids"], "assigned": out["assigned"],
+            "awaiting_approval": out["awaiting_approval"]}
+
+
+@router.post("/runs/{run_id}/discard")
+def discard_goal_route(run_id: str, body: Optional[dict] = None):
+    _require_db()
+    try:
+        out = _tasks.discard_goal(run_id)
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+    if not out["ok"]:
+        if out["reason"] == "not_found":
+            raise HTTPException(status_code=404, detail="run not found")
+        raise HTTPException(status_code=409, detail="That run is not a draft.")
+    return {"run_id": run_id, "run_status": _tasks.GOAL_DISCARDED}
+
+
+def _goal_owner_for(seat: str) -> str:
+    """Same rule as kanban_bridge.profile_for: the seat's bound profile in
+    one-profile-per-seat mode, else this install's own profile."""
+    try:
+        bound = (_seats.load() or {}).get(seat) if _seats is not None else None
+    except Exception:
+        bound = None
+    return bound or _tasks.current_profile()
 
 
 @router.post("/tasks/{task_id}/approve")

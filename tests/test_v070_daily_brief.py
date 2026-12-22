@@ -182,6 +182,21 @@ class TestBriefContent(BriefBase):
         self.assertIn('"Raise 100% of the cash goal" · myFinance (CFO)', b["top3"][0]["text"])
         self.assertIn("Raise 100% of the cash goal · myFinance (CFO)", T.render_daily_brief(b))
 
+    def test_goal_drafts_wait_on_the_owner(self):
+        out = json.loads(tools_mod.ceo_goal_draft({"goal": "Open the second store", "items": [
+            {"seat": "COO", "title": "Sign the shop lease"}, {"seat": "CMO", "title": "Plan the opening"}]}))
+        self.assertEqual(out["status"], "success", out)
+        b = self.brief()
+        self.assertEqual(b["counts"]["goal_drafts"], 1)
+        self.assertEqual(b["goal_drafts"][0]["items"], 2)
+        self.assertEqual(b["top3"][0]["kind"], "goal_draft")
+        self.assertIsNone(b["top3"][0]["task_id"])
+        self.assertIn('Check the goal draft "Open the second store" (2 tasks)', b["top3"][0]["text"])
+        self.assertIn("/goal-confirm " + out["run_id"], T.render_daily_brief(b))
+        self.assertEqual(self.brief(seats=frozenset({"COO"}))["goal_drafts"], [])   # a seat profile sees no drafts
+        T.discard_goal(out["run_id"], db_path=self.db)
+        self.assertEqual(self.brief()["counts"]["goal_drafts"], 0)
+
     def test_long_lists_are_capped_and_counted(self):
         for i in range(T._BRIEF_LIST_MAX + 5):
             self.task("CMO", "Post %d" % i, due_date=DAY)
@@ -268,6 +283,7 @@ class TestDashboard(BriefBase):
             self.assertIn("function renderTodayBrief()", js, rel)
             self.assertIn("renderTodayBrief(),", js, rel)
             self.assertIn("In chat: /daily-brief.", js, rel)
+            self.assertIn('else setTab("approvals")', js, rel)
 
 
 if __name__ == "__main__":

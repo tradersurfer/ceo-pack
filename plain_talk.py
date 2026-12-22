@@ -95,6 +95,11 @@ _RULES: List[Tuple[str, str, Tuple[str, ...]]] = [
         r"\b(?:write|draft|give me|prep|prepare)\b.{0,8}\b(?:a |an |the )?(?:exec(?:utive)? )?brief\b",
         r"\bdecision memo\b",
     )),
+    ("ceo_goal_draft", "turning a goal into seat tasks the owner confirms (/goal-confirm)", (
+        r"\b(?:turn|break|split|make)\b.{0,25}\b(?:goal|objective)\b.{0,15}\b(?:into|in to)\b.{0,12}\b(?:tasks|jobs|steps|to-?dos)\b",
+        r"\b(?:turn|break|split)\b.{0,12}\b(?:this|it|that)\b.{0,6}\b(?:into|in to)\b.{0,8}\b(?:tasks|jobs|to-?dos)\b",
+        r"\bdraft (?:the |a )?tasks? for\b",
+    )),
     ("ceo_orchestrate", "planning a goal end to end (brief, route, assign, verify)", (
         r"\b(?:plan|map out|organi[sz]e|run|coordinate)\b.{0,6}\b(?:my|our|the|a|this)\b.{0,30}\b(?:launch|campaign|week|month|quarter|project|rollout|promo|event|hire|opening|move|pricing)\b",
         r"\b(?:help me|let'?s) plan\b",
@@ -167,7 +172,8 @@ def build_context(user_message, is_on: bool = True) -> Optional[str]:
         lines.append(
             "Approval stays with the owner: a Type 1 task is approved only with /task-approve or "
             "in the dashboard, and work becomes verified only with /task-verify. A yes in chat, "
-            "typed or spoken, approves nothing; tell them where to do it."
+            "typed or spoken, approves nothing; tell them where to do it. A goal draft becomes tasks "
+            "only with /goal-confirm or the dashboard's Confirm button."
         )
     return "\n".join(lines)
 

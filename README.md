@@ -9,7 +9,7 @@ Your AI C-suite inside Hermes. Say what your business needs in plain words — t
 </p>
 
 <p align="center">
-  <strong>v0.7.0 · Hermes 1.0+ (Olympus) · Dashboard + chat bin + Desktop page · 22 tools</strong>
+  <strong>v0.7.0 · Hermes 1.0+ (Olympus) · Dashboard + chat bin + Desktop page · 24 tools</strong>
 </p>
 
 <p align="center">
@@ -50,7 +50,12 @@ CEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent wor
 - **The same rules hold.** Only *assigned* tasks go on the board, so a Type 1 task waits for your approval first. A finished card makes a task *completed*, never *verified*: you still verify.
 - You need Hermes' kanban tools turned on where you chat (`hermes tools enable kanban --platform <platform>`) and the gateway running (it hosts the dispatcher).
 
-**The daily brief: your morning read of the board.** Say "give me the daily brief" or "what's late?", or type `/daily-brief` (no model call, so it answers instantly). It reads the CEO board only and leads with your top 3: anything stuck or late, Type 1 work waiting for your yes, what's due today, and finished work waiting for you to verify. Below that: what shipped today, what's running, what's blocked, and the Type 1 calls you made today.
+**Goal intake: one goal in, a checked task list out.** Say "turn our Q1 goal into tasks" (or type `/goal`). The head seat drafts the breakdown: one task per job, each with one seat, an optional due date, the order between them, and which ones are Type 1. Nothing exists yet.
+
+- **You check it before it's real.** `/goal-confirm <run_id>` shows the numbered draft and a confirm code; `/goal-confirm <run_id> <code>` creates exactly those tasks. The dashboard's Approvals tab shows the same draft under "Goals waiting for you" with "Confirm exactly these tasks" and "Discard". The agent never sees the code and has no confirm tool.
+- **The rules don't change.** Ordinary tasks are assigned to their seat on confirm, ready for `/ceo-board`. Type 1 tasks wait for `/task-approve` as always. `/goal-discard <run_id>` drops a draft.
+
+**The daily brief: your morning read of the board.** Say "give me the daily brief" or "what's late?", or type `/daily-brief` (no model call, so it answers instantly). It reads the CEO board only and leads with your top 3: anything stuck or late, Type 1 work waiting for your yes, goal drafts waiting for you to confirm, what's due today, and finished work waiting for you to verify. Below that: what shipped today, what's running, what's blocked, and the Type 1 calls you made today.
 
 - The dashboard's Activity tab opens with the same brief under **Today**; tap a line to open the task.
 - `ceo_daily_check` now returns the live brief with its checklist, so the agent leads with real counts and never makes up a number. In seat-profile mode a seat's agent sees only its own seat's work.
@@ -191,7 +196,7 @@ Each seat runs on a model route or a Hermes profile route, configured with `/ceo
 
 ## Tools
 
-22 tools. The chat tools:
+24 tools. The chat tools:
 
 | Group | Tools |
 |---|---|
@@ -199,8 +204,9 @@ Each seat runs on a model route or a Hermes profile route, configured with `/ceo
 | Closeout & checks | `q4_closeout_checklist`, `ceo_closeout_checklist`, `ceo_daily_check`, `ceo_performance_check`, `ceo_status_check` |
 | Tasks & runs (v0.5.0) | `ceo_task_create`, `ceo_task_status`, `ceo_task_list`, `ceo_task_assign`, `ceo_task_complete`, `ceo_run_create`, `ceo_run_status` |
 | Hermes Kanban (v0.7) | `ceo_board_start`, `ceo_board_plan` |
+| Goal intake (v0.7) | `ceo_goal_draft` |
 
-Slash commands: `/ceo`, `/q4`, `/orchestrate`, plus `/brief`, `/assign`, `/verify`, `/log`, `/decision`, `/route`, `/models`, `/weekly-pulse`, `/closeout`, `/q1`, `/q2`, `/q3`, `/monthly-closeout`, `/daily-checks`, `/eod-checks`, `/performance-checks`, `/status-check`, `/roster`, `/task-create`, `/task-status`, `/task-list`, `/task-approve`, `/task-assign`, `/task-complete`, `/run-create`, `/run-status`, `/ceo-board`, `/daily-brief`, and `/ceo delegation`.
+Slash commands: `/ceo`, `/q4`, `/orchestrate`, plus `/brief`, `/assign`, `/verify`, `/log`, `/decision`, `/route`, `/models`, `/weekly-pulse`, `/closeout`, `/q1`, `/q2`, `/q3`, `/monthly-closeout`, `/daily-checks`, `/eod-checks`, `/performance-checks`, `/status-check`, `/roster`, `/task-create`, `/task-status`, `/task-list`, `/task-approve`, `/task-assign`, `/task-complete`, `/run-create`, `/run-status`, `/ceo-board`, `/goal`, `/goal-confirm`, `/goal-discard`, `/daily-brief`, and `/ceo delegation`.
 
 Every slash command is analyze-first: it reads your words and works out the tool's inputs before calling it, asking ONE short question when something required is missing — never a bare pointer. The `ceo-pack-usage` skill ships in the plugin with the whole flow in plain words.
 

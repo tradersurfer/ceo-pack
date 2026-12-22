@@ -418,9 +418,10 @@ class SlashCommandsRegistered(unittest.TestCase):
                              "performance-checks", "status-check", "roster",
                              "task-create", "task-status", "task-list", "task-approve", "task-assign",
                              "task-complete", "task-verify",
-                             "run-create", "run-status", "ceo-board", "daily-brief", "ceo delegation"]:
+                             "run-create", "run-status", "ceo-board", "ceo delegation",
+                             "goal", "goal-confirm", "goal-discard", "daily-brief"]:
             self.assertIn(name, seen, name)
-        self.assertEqual(len(seen), 33)  # +task-verify (0.6.2, review #21), +ceo-board, +daily-brief (0.7)
+        self.assertEqual(len(seen), 36)  # +task-verify (0.6.2, review #21), +ceo-board, +goal/-confirm/-discard, +daily-brief (0.7)
 
 
 if __name__ == "__main__":

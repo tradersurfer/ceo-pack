@@ -34,7 +34,7 @@ CEO_ASSIGN = {
             "task": {"type": "string"},
             "seat": {
                 "type": "string",
-                "description": "One of: CEO, CFO, COO, CTO, CMO, CLO, Chief of Staff, CRO.",
+                "description": "One of: CEO, CFO, COO, CTO, CMO, CLO, Chief of Staff, CRO. Department names work too: myCEO, myFinance, myOps, myTech, myMarketing, myLegal, mySales (or plain \"finance\", \"the ops team\").",
             },
             "due_date": {"type": "string", "description": "Due date, e.g. 2026-11-15."},
         },
@@ -278,7 +278,7 @@ CEO_TASK_CREATE = {
         "type": "object",
         "properties": {
             "run_id": {"type": "string", "description": "Optional. Orchestration run ID to group this task under. Leave it out and a run is opened for the task."},
-            "seat": {"type": "string", "description": "Canonical seat: CEO, CFO, COO, CTO, CMO, CLO, Chief of Staff, CRO."},
+            "seat": {"type": "string", "description": "Canonical seat: CEO, CFO, COO, CTO, CMO, CLO, Chief of Staff, CRO. Department names work too (myFinance, myOps, myTech, myMarketing, myLegal, mySales, myCEO)."},
             "title": {"type": "string", "description": "Human-readable task title."},
             "description": {"type": "string", "description": "Detailed description of the task."},
             "due_date": {"type": "string", "description": "Due date ISO format YYYY-MM-DD."},
@@ -320,7 +320,7 @@ CEO_TASK_LIST = {
         "type": "object",
         "properties": {
             "run_id": {"type": "string", "description": "Filter by orchestration run ID."},
-            "seat": {"type": "string", "description": "Filter by seat (CEO, CFO, COO, CTO, CMO, CLO, Chief of Staff, CRO)."},
+            "seat": {"type": "string", "description": "Filter by seat (CEO, CFO, COO, CTO, CMO, CLO, Chief of Staff, CRO) or department name (myFinance, myOps, ...)."},
             "status": {"type": "string", "description": "Filter by status: proposed, approved, assigned, running, blocked, completed, verified, failed, rejected."},
             "limit": {"type": "integer", "description": "Max tasks to return (default 50)."},
         },
@@ -397,10 +397,30 @@ CEO_RUN_STATUS = {
     },
 }
 
+CEO_BOARD_START = {
+    "name": "ceo_board_start",
+    "description": (
+        "Put a run's work on Hermes Kanban now (v0.7). Creates one card per assigned seat task with Hermes' own "
+        "kanban_create, each assigned to that seat's Hermes profile, plus a brief card that waits for all of them. "
+        "myCEO Pack then follows the cards (running, blocked, done). Only assigned tasks go on the board, so a Type 1 "
+        "task needs the owner's approval first. Finished cards make tasks completed, never verified. If Kanban is "
+        "off, nothing is created and the reply says how to turn it on. Use this when the owner says to put work on "
+        "the board or to start a run."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "run_id": {"type": "string", "description": "Run UUID from ceo_run_create or ceo_orchestrate."},
+            "board": {"type": "string", "description": "Optional Hermes Kanban board slug. Leave out for the default board."},
+        },
+        "required": ["run_id"],
+    },
+}
+
 CEO_BOARD_PLAN = {
     "name": "ceo_board_plan",
     "description": (
-        "Put a run on Hermes Kanban (v0.7). Returns one card per assigned seat task (title, body, the seat's "
+        "Preview a run's Hermes Kanban cards without creating them (v0.7); ceo_board_start creates them. Returns one card per assigned seat task (title, body, the seat's "
         "Hermes profile as assignee, an idempotency key) plus a brief card that waits for all of them. "
         "Changes nothing itself: create the cards with Hermes' kanban_create, and CEO Pack follows them "
         "(running, blocked, done). Only assigned tasks are listed, so a Type 1 task needs the owner's "

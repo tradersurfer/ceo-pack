@@ -3,7 +3,7 @@
 CEO Pack never installs or enables itself in another profile and never
 writes another profile's config (allow_gateway_injection is the owner's
 call). The dashboard shows Hermes' own commands for the owner to run, and
-checks each seat profile read-only, through Hermes' public get_profile_dir,
+checks each seat profile read-only, through Hermes' public hermes_constants,
 until CEO Pack shows up there.
 """
 import importlib
@@ -65,11 +65,11 @@ class TestCheckInstalled(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        hc = types.ModuleType("hermes_cli")
-        prof = types.ModuleType("hermes_cli.profiles")
-        prof.get_profile_dir = lambda name: self.root / "profiles" / name
-        self._saved = {k: sys.modules.get(k) for k in ("hermes_cli", "hermes_cli.profiles")}
-        sys.modules.update({"hermes_cli": hc, "hermes_cli.profiles": prof})
+        # Hermes Olympus: profile homes come from the public hermes_constants module.
+        hc = types.ModuleType("hermes_constants")
+        hc.get_default_hermes_root = lambda: self.root
+        self._saved = {k: sys.modules.get(k) for k in ("hermes_constants",)}
+        sys.modules["hermes_constants"] = hc
         self.sp = importlib.import_module("ceo_pack.seat_profiles")
 
     def tearDown(self):
@@ -97,7 +97,7 @@ class TestCheckInstalled(unittest.TestCase):
         self.assertEqual(self.sp.check_installed(["cro"]), {"cro": True})
 
     def test_unknown_when_hermes_cannot_say(self):
-        sys.modules["hermes_cli.profiles"].get_profile_dir = lambda name: (_ for _ in ()).throw(ValueError("bad"))
+        sys.modules["hermes_constants"].get_default_hermes_root = lambda: (_ for _ in ()).throw(ValueError("bad"))
         self.assertEqual(self.sp.check_installed(["cfo-agent"]), {"cfo-agent": None})
 
     def test_check_writes_nothing(self):

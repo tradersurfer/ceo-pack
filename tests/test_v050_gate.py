@@ -467,11 +467,12 @@ class TestDashboardGate(GateBase):
         # step 2 approves with the code.
         first = _slash_approve()(task_id)
         self.assertNotIn("Approved", first)
-        self.assertIn("Exact action: " + ACTION_TOOL, first)
+        self.assertIn("You're approving exactly this:", first)
+        self.assertNotIn(ACTION_TOOL, first)   # plain words, never the tool name
         code = first.rsplit(" ", 1)[1].strip()
         reply = _slash_approve()(task_id + " " + code)
         self.assertIn("Approved", reply)
-        self.assertIn("One-time ticket minted for " + ACTION_TOOL, reply)
+        self.assertIn("can do this once, in the next 30 minutes", reply)
         self.assertIsNotNone(tasks_mod.find_live_token(
             ACTION_TOOL, tasks_mod.canonical_args_hash(ACTION_ARGS), db_path=self.db))
 
@@ -479,7 +480,7 @@ class TestDashboardGate(GateBase):
         task_id = self._create_via_tool()
         reply = _slash_approve()(task_id)
         self.assertIn("Approved", reply)
-        self.assertIn("no ticket was minted", reply)
+        self.assertIn("records your OK and nothing more", reply)
 
     def test_model_cannot_mint_a_ticket(self):
         self.assertFalse(hasattr(tools_mod, "ceo_task_approve"))

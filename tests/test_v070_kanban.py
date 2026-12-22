@@ -221,10 +221,12 @@ class TestSeatVersions(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        self._saved = {k: sys.modules.get(k) for k in ("hermes_cli", "hermes_cli.profiles")}
-        prof = types.ModuleType("hermes_cli.profiles")
-        prof.get_profile_dir = lambda name: self.root / name
-        sys.modules.update({"hermes_cli": types.ModuleType("hermes_cli"), "hermes_cli.profiles": prof})
+        self._saved = {k: sys.modules.get(k) for k in ("hermes_constants",)}
+        hc = types.ModuleType("hermes_constants")
+        hc.get_default_hermes_root = lambda: self.root.parent
+        sys.modules["hermes_constants"] = hc
+        self.root = self.root / "profiles"
+        self.root.mkdir()
 
     def tearDown(self):
         for k, v in self._saved.items():
@@ -249,7 +251,7 @@ class TestSeatVersions(unittest.TestCase):
         self.assertEqual(seat_profiles.outdated_profiles({"a": "0.6.10"}, "0.6.2"), [])
 
     def test_update_commands_force_and_stay_safe(self):
-        out = seat_profiles.install_commands(["cfo-agent"], revision="v0.6.2", force=True)
+        out = seat_profiles.install_commands(["cfo-agent"], source=seat_profiles.DEFAULT_SOURCE, revision="v0.6.2", force=True)
         self.assertIn("plugins install https://github.com/tradersurfer/ceo-pack.git --force --ref v0.6.2 --enable", out["powershell"])
         self.assertNotIn("--force", seat_profiles.install_commands(["cfo-agent"], revision="v0.6.2")["bash"])
         self.assertEqual(seat_profiles.install_commands(["bad name; rm"], force=True)["bash"], "")
@@ -288,6 +290,140 @@ class TestApi(_Reg):
         self.assertEqual(out["current_version"], "0.6.2")
         self.assertIn("--force", out["update_commands"]["bash"])
 
+
+class _FakeHermes:
+    """Stands in for Hermes' kanban_create as the registry dispatches it: a JSON
+    string with task_id on success, an error body on refusal."""
+    def __init__(self, fail_titles=()):
+        self.calls, self.n, self.fail = [], 0, set(fail_titles)
+
+    def __call__(self, args):
+        self.calls.append(dict(args))
+        if args.get("title") in self.fail:
+            return json.dumps({"error": "assignee is required"})
+        self.n += 1
+        return json.dumps({"ok": True, "task_id": "t_%d" % self.n})
+
+
+class TestBoardStart(_Reg):
+    def test_creates_seat_cards_then_brief_with_parents(self):
+        a = self._assigned("CFO")
+        b = self._assigned("CMO", "Write copy")
+        fake = _FakeHermes()
+        out = kb.start_on_board(self.run, board="promo", dispatch=fake)
+        self.assertTrue(out["started"])
+        self.assertEqual([c["for_task"] for c in out["created"]], [a, b])
+        self.assertEqual(out["brief_card"], "t_3")
+        self.assertEqual(fake.calls[2]["parents"], ["t_1", "t_2"])
+        self.assertTrue(all(c["board"] == "promo" for c in fake.calls))
+        self.assertEqual(T.get_kanban_link("t_1")["ceo_task_id"], a)
+        self.assertEqual(T.get_kanban_link("t_3")["kind"], "brief")
+        self.assertIn("Put 2 cards", out["said"])
+        # Starting changes the board, never the task: cards move tasks, not this call.
+        self.assertEqual(T.get_task(a)["status"], "assigned")
+
+    def test_second_start_adds_nothing(self):
+        self._assigned("CFO")
+        fake = _FakeHermes()
+        kb.start_on_board(self.run, dispatch=fake)
+        again = kb.start_on_board(self.run, dispatch=fake)
+        self.assertFalse(again["started"])
+        self.assertEqual(len(fake.calls), 2)
+        self.assertIn("Nothing new", again["said"])
+
+    def test_unapproved_type1_never_goes_on(self):
+        T.create_task(self.run, "CLO", "Sign the vendor deal", approval_required=True)
+        fake = _FakeHermes()
+        out = kb.start_on_board(self.run, dispatch=fake)
+        self.assertEqual(fake.calls, [])
+        self.assertFalse(out["started"])
+
+    def test_no_kanban_creates_nothing_and_says_how(self):
+        self._assigned("CFO")
+        kb_dispatch = kb._hermes_dispatch
+        kb._hermes_dispatch = lambda: None
+        try:
+            out = kb.start_on_board(self.run)
+        finally:
+            kb._hermes_dispatch = kb_dispatch
+        self.assertFalse(out["started"])
+        self.assertIn("isn't turned on", out["said"])
+        self.assertEqual(T.kanban_links_for_run(self.run), [])
+
+    def test_refused_card_holds_the_brief(self):
+        self._assigned("CFO")
+        self._assigned("CMO", "Write copy")
+        fake = _FakeHermes(fail_titles={"[CMO] Write copy"})
+        out = kb.start_on_board(self.run, dispatch=fake)
+        self.assertEqual(len(out["created"]), 1)
+        self.assertEqual(out["failed"][0]["error"], "assignee is required")
+        self.assertIsNone(out["brief_card"])
+        self.assertIn("didn't go on", out["said"])
+
+    def test_tool_wrapper_and_registration(self):
+        self._assigned("CFO")
+        kb_dispatch = kb._hermes_dispatch
+        fake = _FakeHermes()
+        kb._hermes_dispatch = lambda: fake
+        try:
+            out = json.loads(tools.ceo_board_start({"run_id": self.run}))
+        finally:
+            kb._hermes_dispatch = kb_dispatch
+        self.assertEqual(out["status"], "success")
+        self.assertTrue(out["started"])
+        self.assertEqual(json.loads(tools.ceo_board_start({}))["status"], "error")
+        src = (ROOT / "__init__.py").read_text(encoding="utf-8")
+        self.assertIn('name="ceo_board_start"', src)
+        self.assertIn('("ceo-board", "ceo_board_start"', src)
+        self.assertIn("ceo_board_start", (ROOT / "plugin.yaml").read_text(encoding="utf-8"))
+
+
+@unittest.skipUnless(os.environ.get("HERMES_AGENT_SRC"), "set HERMES_AGENT_SRC to a hermes-agent checkout")
+class TestRealHermesKanban(_Reg):
+    """End to end against a real Hermes checkout: real kanban_create, real
+    board, real lifecycle hooks."""
+    def test_cards_run_and_move_tasks(self):
+        home = os.path.join(self._tmp.name, "hermes")
+        os.makedirs(home)
+        old_home = os.environ.get("HERMES_HOME")
+        os.environ["HERMES_HOME"] = home
+        # These tests import CEO Pack's tools.py as top-level "tools"; inside
+        # Hermes the plugin is a package and "tools" is Hermes' own. Swap for the run.
+        ours = sys.modules.pop("tools", None)
+        sys.path.insert(0, os.environ["HERMES_AGENT_SRC"])
+        try:
+            from tools.registry import discover_builtin_tools
+            from hermes_cli import kanban_db as kdb
+            from hermes_cli.kanban_db_connect import connect
+            from hermes_cli.plugins import get_plugin_manager
+            discover_builtin_tools()
+            a = self._assigned("CFO")
+            b = self._assigned("CMO", "Write copy")
+            out = kb.start_on_board(self.run)
+            self.assertTrue(out["started"], out.get("said"))
+            mgr = get_plugin_manager()
+            mgr._hooks.setdefault("kanban_task_claimed", []).append(kb.on_kanban_task_claimed)
+            mgr._hooks.setdefault("kanban_task_completed", []).append(kb.on_kanban_task_completed)
+            mgr._hooks.setdefault("kanban_task_blocked", []).append(kb.on_kanban_task_blocked)
+            conn = connect()
+            c1, c2 = out["created"][0]["card_id"], out["created"][1]["card_id"]
+            self.assertEqual(kdb.get_task(conn, out["brief_card"]).status, "todo")
+            kdb.claim_task(conn, c1)
+            kdb.complete_task(conn, c1, summary="Cap set.")
+            kdb.claim_task(conn, c2)
+            kdb.block_task(conn, c2, reason="Pick a discount.")
+            self.assertEqual(T.get_task(a)["status"], "completed")
+            self.assertEqual(T.get_task(b)["status"], "blocked")
+        finally:
+            sys.path.remove(os.environ["HERMES_AGENT_SRC"])
+            for name in [m for m in sys.modules if m == "tools" or m.startswith("tools.")]:
+                sys.modules.pop(name, None)
+            if ours is not None:
+                sys.modules["tools"] = ours
+            if old_home is None:
+                os.environ.pop("HERMES_HOME", None)
+            else:
+                os.environ["HERMES_HOME"] = old_home
 
 class TestDashboardStatic(unittest.TestCase):
     def test_chip_and_update_block(self):

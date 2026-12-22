@@ -181,7 +181,7 @@ class TestCommandPrompts(unittest.TestCase):
                 with self.subTest(command=name):
                     before = len(calls)
                     out = self.ctx.commands[name]["fn"]("fix the books", session_key="sk-9")
-                    self.assertTrue(out.startswith("CEO Pack:") and out.endswith("Working on it."), out)
+                    self.assertTrue(out.startswith("myCEO Pack:") and out.endswith("Working on it."), out)
                     self.assertEqual(len(calls), before + 1)
                     content, key = calls[-1]
                     self.assertEqual(key, "sk-9")

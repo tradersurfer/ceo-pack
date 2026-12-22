@@ -853,6 +853,8 @@ def ceo_task_list(args, **kwargs):
     if run_id:
         task_list = tasks.get_tasks_by_run(run_id)
     elif seat:
+        # v0.7.0: "myFinance", "finance" or "the ops team" filter like the seat id.
+        seat = _orch().normalize_seat(seat) or seat
         task_list = tasks.get_tasks_by_seat(seat, status)
     elif status:
         task_list = tasks.list_tasks(limit=limit, status=status)
@@ -1112,3 +1114,26 @@ def ceo_board_plan(args, **kwargs):
         return _err(plan.get("error") or "Could not plan the board")
     plan.pop("status", None)
     return _ok(plan, ignored=_ignored("ceo_board_plan", args))
+
+
+def ceo_board_start(args, **kwargs):
+    """v0.7: put a run's assigned work on Hermes Kanban, using Hermes' own kanban_create."""
+    args, bad = _prep(args)
+    if bad:
+        return bad
+    try:
+        from . import tasks, kanban_bridge
+    except ImportError:
+        import tasks
+        import kanban_bridge
+    run_id, e = _text(args, "run_id")
+    if e:
+        return _err("Need run_id")
+    board = args.get("board")
+    if board is not None and (not isinstance(board, str) or not board.strip()):
+        return _err("board must be a board name")
+    out = kanban_bridge.start_on_board(run_id, board=(board or "").strip() or None, scope=_seat_scope(tasks))
+    if out.get("status") == "error":
+        return _err(out.get("error") or "Could not put the run on the board")
+    out.pop("status", None)
+    return _ok(out, ignored=_ignored("ceo_board_start", args))

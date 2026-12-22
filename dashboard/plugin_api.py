@@ -106,7 +106,7 @@ _TASK_STRIP = {"result", "result_json", "error", "error_json", "metadata"}
 # by the plugin yet. Say so plainly instead of inventing a decision history.
 DECISIONS_NOTE = (
     "This list is the task board's own record of what you approved or rejected. "
-    "Notes the agents log in chat (ceo_decision_log) aren't saved here yet."
+    "Decisions the agents note in chat aren't saved here yet."
 )
 
 
@@ -231,7 +231,9 @@ def _seat_node(entry: dict, last_activity=None) -> dict:
     # that host; anything else falls back to initials.
     avatar_url = avatar.strip() if _orch is not None and _orch.avatar_is_inline_image(avatar) else None
     name = entry.get("display_name") or entry.get("seat") or "?"
-    initials = "".join(w[0] for w in name.replace("(", " ").split() if w)[:2].upper() or "?"
+    # v0.7 department names: "myFinance" shows "F", not "M" on every seat.
+    base = name[2:] if len(name) > 2 and name.startswith("my") and name[2].isupper() else name
+    initials = "".join(w[0] for w in base.replace("(", " ").split() if w)[:2].upper() or "?"
     return {
         "kind": "seat",
         "seat": entry.get("seat"),
@@ -278,7 +280,7 @@ def _now_iso() -> str:
 
 @router.get("/")
 def health():
-    return {"plugin": "ceo-pack", "version": "0.6.2", "status": "ok"}
+    return {"plugin": "ceo-pack", "version": "0.7.0", "status": "ok"}
 
 
 @router.get("/summary")

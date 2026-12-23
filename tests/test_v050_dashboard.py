@@ -460,11 +460,17 @@ class TestErrorsVisible(DashboardBase):
             "/chat/turn",
             "/org/mode",
             "/org/on",
+            "/passkeys/register/begin",   # owner-only, Stage 2 passkeys
+            "/passkeys/register/endorse",   # owner-only, Stage 2 passkeys
+            "/passkeys/register/finish",   # owner-only, Stage 2 passkeys
+            "/passkeys/remove/begin",   # owner-only, Stage 2 passkeys
+            "/passkeys/remove/finish",   # owner-only, Stage 2 passkeys
             "/runs/{run_id}/confirm",    # owner-only, 0.7 goal intake
             "/runs/{run_id}/discard",    # owner-only, 0.7 goal intake
             "/seats/{seat}/profile",
             "/tasks",
             "/tasks/{task_id}/approve",
+            "/tasks/{task_id}/approve/passkey",   # owner-only, Stage 2 passkeys
             "/tasks/{task_id}/assign",
             "/tasks/{task_id}/complete",
             "/tasks/{task_id}/reject",
@@ -495,7 +501,8 @@ class TestErrorsVisible(DashboardBase):
     def test_routes_cover_the_contract(self):
         paths = {path for _methods, path in _routes()}
         for expected in ("/", "/summary", "/roster", "/tasks", "/tasks/{task_id}",
-                         "/runs", "/runs/{run_id}", "/activity", "/approvals", "/brief/daily"):
+                         "/runs", "/runs/{run_id}", "/activity", "/approvals", "/brief/daily",
+                         "/passkeys"):
             self.assertIn(expected, paths, expected)
 
 

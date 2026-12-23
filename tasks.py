@@ -24,7 +24,7 @@ DB_NAME = "ceo_pack_tasks.db"
 # Registry schema version. v2 adds the Type 1 gate tables (approval_tokens,
 # gate_audit, tool_intents) and the action_tool / action_args_hash columns
 # on tasks. Migrations are additive only; see _migrate().
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 SCHEMA = """
 PRAGMA journal_mode = WAL;
@@ -118,7 +118,10 @@ CREATE TABLE IF NOT EXISTS approval_tokens (
     minted_via TEXT NOT NULL,            -- "slash", "dashboard" (or "chat" on old rows)
     bound_session TEXT,                  -- v4: host session of the first matched use
     first_matched_at TEXT,               -- v4: ISO datetime of the first matched use
-    signature TEXT                       -- v5: HMAC-SHA256 of the approval fields (ticket.key)
+    signature TEXT,                      -- v5: HMAC-SHA256 of the approval fields (ticket.key)
+    passkey_cred TEXT,                   -- v7: passkey credential id that signed this approval, else NULL
+    passkey_payload TEXT,                -- v7: the exact approval fields the passkey signed (JSON)
+    passkey_proof TEXT                   -- v7: the WebAuthn assertion over that payload (JSON, base64url)
 );
 
 CREATE INDEX IF NOT EXISTS idx_tokens_tool_hash ON approval_tokens(tool_name, args_hash);
@@ -137,10 +140,42 @@ CREATE TABLE IF NOT EXISTS gate_audit (
     session_id TEXT,                     -- host session id from hook kwargs, when present
     reason TEXT,                         -- token_match | no_token | token_expired | token_used | token_revoked | modified_arguments | registry_unavailable | hook_error | uncertain_classification | unflagged_effect_tool | unflagged_unknown_tool
     mode TEXT NOT NULL,                  -- enforcement mode live at decision time ("warn" in Stage 1)
-    args_preview TEXT                    -- v3: redacted preview for would_block / observed rows (secrets masked)
+    args_preview TEXT,                   -- v3: redacted preview for would_block / observed rows (secrets masked)
+    passkey TEXT                         -- v7: for ticket matches, ok | none | invalid (owner passkey signature)
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_at ON gate_audit(at);
+
+-- v7 (Stage 2): owner passkeys. Public keys only; the private keys never
+-- leave the owner's devices. Every passkey after the first is endorsed by
+-- an already trusted one (a WebAuthn assertion over the new key).
+CREATE TABLE IF NOT EXISTS passkeys (
+    credential_id TEXT PRIMARY KEY,      -- base64url credential id
+    public_x TEXT NOT NULL,              -- P-256 public key, 64 hex chars
+    public_y TEXT NOT NULL,
+    rp_id TEXT NOT NULL,                 -- host the passkey belongs to (e.g. localhost)
+    origin TEXT NOT NULL,                -- dashboard origin it was made on
+    label TEXT,                          -- owner's name for it ("MacBook Touch ID")
+    created_at TEXT NOT NULL,
+    last_used_at TEXT,
+    sign_count INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active', -- active | removed
+    endorsed_by TEXT,                    -- credential id that endorsed this one (NULL for the first)
+    endorsement TEXT,                    -- JSON {payload, response} of that endorsement
+    removed_at TEXT,
+    removal TEXT                         -- JSON {payload, response} of the signed removal
+);
+
+-- v7: one-time WebAuthn challenges (registration, endorsement, approval,
+-- removal). The challenge is SHA-256 of payload's canonical JSON.
+CREATE TABLE IF NOT EXISTS passkey_challenges (
+    challenge_id TEXT PRIMARY KEY,
+    purpose TEXT NOT NULL,               -- register | endorse | approve | remove
+    payload TEXT NOT NULL,               -- JSON the passkey will sign
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT
+);
 
 -- Host-observed results (security review #21). Written by post_tool_call
 -- only when a call matches a task's recorded action (tool + args hash).
@@ -473,6 +508,20 @@ def _migrate(conn: sqlite3.Connection) -> None:
         # (CREATE TABLE IF NOT EXISTS); nothing existing changes.
         conn.execute("DELETE FROM schema_version")
         conn.execute("INSERT INTO schema_version (version) VALUES (6)")
+        version = 6
+    if version < 7:
+        # v7 (Stage 2, passkeys): passkeys and passkey_challenges come from
+        # SCHEMA; tickets and audit rows gain passkey columns. Existing
+        # tickets stay HMAC-only (passkey "none").
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(approval_tokens)").fetchall()}
+        for col in ("passkey_cred", "passkey_payload", "passkey_proof"):
+            if col not in cols:
+                conn.execute("ALTER TABLE approval_tokens ADD COLUMN %s TEXT" % col)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(gate_audit)").fetchall()}
+        if "passkey" not in cols:
+            conn.execute("ALTER TABLE gate_audit ADD COLUMN passkey TEXT")
+        conn.execute("DELETE FROM schema_version")
+        conn.execute("INSERT INTO schema_version (version) VALUES (7)")
 
 
 def _ensure_unique_keys(conn: sqlite3.Connection) -> None:
@@ -1016,7 +1065,7 @@ def move_to_assigned(task_id: str, actor: str = "system", note: str = "", db_pat
         return changed
 
 
-def approve_task(task_id: str, approved_by: str, note: Optional[str] = None, tool_name: Optional[str] = None, arguments: Optional[dict] = None, minted_via: str = "chat", db_path: Optional[str] = None) -> bool:
+def approve_task(task_id: str, approved_by: str, note: Optional[str] = None, tool_name: Optional[str] = None, arguments: Optional[dict] = None, minted_via: str = "chat", db_path: Optional[str] = None, passkey: Optional[dict] = None) -> bool:
     """Mark task as approved (for Type 1 gates). Returns True when the
     status moved to approved.
 
@@ -1026,7 +1075,11 @@ def approve_task(task_id: str, approved_by: str, note: Optional[str] = None, too
     here (hashed immediately; raw values are never stored). A task with
     no recorded action still flips to approved, but NO ticket is minted:
     approving alone authorizes nothing. Minting is idempotent per
-    (task, tool, args), in the same transaction as the approval."""
+    (task, tool, args), in the same transaction as the approval.
+
+    ``passkey``: a checked owner passkey approval (take_passkey_approval)
+    for the task's recorded action; the minted ticket carries it. If it
+    doesn't match the recorded action, nothing is approved."""
     now = datetime.now(timezone.utc).isoformat()
     with _connect(db_path, immediate=True) as conn:
         row = conn.execute(
@@ -1043,6 +1096,11 @@ def approve_task(task_id: str, approved_by: str, note: Optional[str] = None, too
             action_tool = row["action_tool"]
             action_hash = row["action_args_hash"]
             preview = None
+        if passkey is not None:
+            pl = passkey.get("payload") or {}
+            if not (action_tool and pl.get("task_id") == task_id and pl.get("tool_name") == action_tool
+                    and pl.get("args_hash") == action_hash):
+                return False
         cur = conn.execute(
             "UPDATE tasks SET status = 'approved', approved_at = ?, approved_by = ?, updated_at = ?, action_tool = COALESCE(?, action_tool), action_args_hash = COALESCE(?, action_args_hash), action_preview = COALESCE(?, action_preview) WHERE id = ? AND status = 'proposed'",
             (now, approved_by, now, action_tool, action_hash, preview, task_id)
@@ -1051,7 +1109,8 @@ def approve_task(task_id: str, approved_by: str, note: Optional[str] = None, too
         if changed:
             _log_history(conn, task_id, "proposed", "approved", approved_by, note or "Type 1 approval granted")
             if action_tool and action_hash:
-                _mint_token_conn(conn, task_id, action_tool, action_hash, approved_by, minted_via)
+                _mint_token_conn(conn, task_id, action_tool, action_hash, approved_by, minted_via,
+                                 passkey=passkey)
     return changed
 
 
@@ -1910,13 +1969,14 @@ def _log_gate_decision_conn(
     reason: Optional[str] = None,
     mode: str = "warn",
     args_preview: Optional[str] = None,
+    passkey: Optional[str] = None,
 ) -> None:
     conn.execute(
         """INSERT INTO gate_audit (at, decision, tool_name, args_hash, task_id,
-               token_id, approved_by, actor, session_id, reason, mode, args_preview)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               token_id, approved_by, actor, session_id, reason, mode, args_preview, passkey)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (datetime.now(timezone.utc).isoformat(), decision, tool_name, args_hash,
-         task_id, token_id, approved_by, actor, session_id, reason, mode, args_preview),
+         task_id, token_id, approved_by, actor, session_id, reason, mode, args_preview, passkey),
     )
 
 
@@ -1933,6 +1993,7 @@ def log_gate_decision(
     mode: str = "warn",
     db_path: Optional[str] = None,
     args_preview: Optional[str] = None,
+    passkey: Optional[str] = None,
 ) -> None:
     """Append one gate_audit row. Never raises: audit logging must never
     break the call it observes. Raw argument values are never written —
@@ -1942,7 +2003,7 @@ def log_gate_decision(
         with _connect(db_path) as conn:
             _log_gate_decision_conn(
                 conn, decision, tool_name, args_hash, task_id, token_id,
-                approved_by, actor, session_id, reason, mode, args_preview,
+                approved_by, actor, session_id, reason, mode, args_preview, passkey,
             )
     except Exception:
         logger.exception("CEO Pack: gate audit write failed")
@@ -2129,11 +2190,16 @@ def _mint_token_conn(
     approved_by: str,
     minted_via: str,
     ttl_minutes: int = TOKEN_TTL_MINUTES,
+    passkey: Optional[dict] = None,
 ) -> Optional[str]:
     """Insert a token row (or return the live one) inside an open
     transaction. Returns the token_id, or None when the inputs are
     invalid. Idempotent per (task, tool, args): re-minting the same
-    action while a live token exists returns the existing token id."""
+    action while a live token exists returns the existing token id.
+
+    ``passkey`` (Stage 2): the checked owner passkey approval from
+    ``take_passkey_approval`` — {credential_id, payload, response}. The
+    ticket then carries it, and expires when the signed payload says."""
     if not isinstance(tool_name, str) or not tool_name.strip():
         return None
     if not isinstance(args_hash, str) or not _GATE_HASH_RE.fullmatch(args_hash):
@@ -2150,7 +2216,8 @@ def _mint_token_conn(
     if row:
         full = conn.execute("SELECT * FROM approval_tokens WHERE token_id = ?",
                             (row["token_id"],)).fetchone()
-        if full and ticket_signature_state(dict(full), _conn_db_path(conn)) == "ok":
+        if full and ticket_signature_state(dict(full), _conn_db_path(conn)) == "ok" \
+                and (passkey is None or full["passkey_cred"]):
             return row["token_id"]
         # An unsigned / forged live row for this exact action: revoke it so
         # the owner's fresh approval mints a real, signed ticket instead.
@@ -2162,6 +2229,17 @@ def _mint_token_conn(
         return None
     token_id = str(uuid.uuid4())
     expires_at = (datetime.now(timezone.utc) + timedelta(minutes=ttl_minutes)).isoformat()
+    pk_cred = pk_payload = pk_proof = None
+    if passkey is not None:
+        pl = passkey.get("payload") or {}
+        if pl.get("task_id") != task_id or pl.get("tool_name") != tool_name \
+                or pl.get("args_hash") != args_hash or not isinstance(pl.get("expires_at"), str):
+            logger.error("CEO Pack: passkey approval doesn't match the ticket; not minting")
+            return None
+        expires_at = pl["expires_at"]
+        pk_cred = passkey.get("credential_id")
+        pk_payload = json.dumps(pl, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        pk_proof = json.dumps(passkey.get("response"), sort_keys=True, separators=(",", ":"))
     signature = _ticket_signature(key, {
         "token_id": token_id, "task_id": task_id, "tool_name": tool_name,
         "args_hash": args_hash, "approved_by": approved_by, "approved_at": now,
@@ -2169,9 +2247,11 @@ def _mint_token_conn(
     })
     conn.execute(
         """INSERT INTO approval_tokens (token_id, task_id, tool_name, args_hash,
-               approved_by, approved_at, expires_at, used_at, status, minted_via, signature)
-           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'live', ?, ?)""",
-        (token_id, task_id, tool_name, args_hash, approved_by, now, expires_at, minted_via, signature),
+               approved_by, approved_at, expires_at, used_at, status, minted_via, signature,
+               passkey_cred, passkey_payload, passkey_proof)
+           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'live', ?, ?, ?, ?, ?)""",
+        (token_id, task_id, tool_name, args_hash, approved_by, now, expires_at, minted_via, signature,
+         pk_cred, pk_payload, pk_proof),
     )
     _log_gate_decision_conn(
         conn, decision="token_minted", tool_name=tool_name, args_hash=args_hash,
@@ -2592,3 +2672,386 @@ def kanban_links_for_run(run_id: str, db_path: Optional[str] = None) -> list:
     with _connect(db_path) as conn:
         rows = conn.execute("SELECT * FROM kanban_links WHERE run_id = ? ORDER BY created_at", (run_id,)).fetchall()
     return [dict(r) for r in rows]
+
+
+# ---------- Owner passkeys (Stage 2, part 1) ----------
+#
+# Review #14: a ticket signed with ticket.key proves nothing the agent
+# couldn't do itself (HMAC is symmetric). A passkey signature can't be made
+# without the owner's device. Part 1 lets the owner enroll passkeys on the
+# dashboard and approve with one; the ticket then carries the passkey's
+# signature over its exact fields, and the gate records (warn mode) whether
+# each matched ticket was passkey-signed. Nothing blocks on it yet.
+#
+# Trust chain: the first passkey is trusted on first use. Every later one
+# must be endorsed by an already trusted passkey (an assertion over the new
+# key), so adding a key needs the owner's device. The registry can still be
+# rewritten wholesale by anything that writes it; Stage 2 part 2 makes the
+# registry and the passkey list protected paths.
+
+PASSKEY_CHALLENGE_MINUTES = 5
+PASSKEY_LABEL_MAX = 60
+_PASSKEY_PURPOSES = ("register", "endorse", "approve", "remove")
+
+
+class PasskeyError(ValueError):
+    """A passkey step that can't go ahead. ``str(e)`` is plain words."""
+
+
+def _wa():
+    try:
+        from . import webauthn as w
+    except ImportError:
+        import webauthn as w
+    return w
+
+
+def _canon(obj) -> str:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _passkey_user_id() -> str:
+    return _wa().b64url_encode(hashlib.sha256(b"ceo-pack-owner").digest()[:16])
+
+
+def _issue_challenge(conn, purpose: str, fields: dict, origin: str) -> tuple:
+    """Store a one-time challenge; returns (challenge_id, payload, challenge_b64)."""
+    w = _wa()
+    now = datetime.now(timezone.utc)
+    payload = dict(fields)
+    payload.update({
+        "v": 1, "purpose": purpose, "origin": w.normalize_origin(origin),
+        "nonce": w.b64url_encode(os.urandom(16)), "issued_at": now.isoformat(),
+    })
+    challenge_id = str(uuid.uuid4())
+    expires = (now + timedelta(minutes=PASSKEY_CHALLENGE_MINUTES)).isoformat()
+    conn.execute(
+        "INSERT INTO passkey_challenges (challenge_id, purpose, payload, created_at, expires_at) "
+        "VALUES (?, ?, ?, ?, ?)", (challenge_id, purpose, _canon(payload), now.isoformat(), expires))
+    # Old challenges are useless; keep the table small.
+    conn.execute("DELETE FROM passkey_challenges WHERE expires_at < ?",
+                 ((now - timedelta(days=1)).isoformat(),))
+    return challenge_id, payload, w.b64url_encode(w.challenge_for(payload))
+
+
+def _take_challenge(conn, challenge_id: Any, purpose: str) -> dict:
+    """Spend a challenge once. Raises PasskeyError when missing, used or expired."""
+    if not isinstance(challenge_id, str) or not challenge_id:
+        raise PasskeyError("The passkey request is missing. Start again.")
+    row = conn.execute("SELECT * FROM passkey_challenges WHERE challenge_id = ? AND purpose = ?",
+                       (challenge_id, purpose)).fetchone()
+    if row is None:
+        raise PasskeyError("That passkey request wasn't found. Start again.")
+    now = datetime.now(timezone.utc).isoformat()
+    if row["used_at"]:
+        raise PasskeyError("That passkey request was already used. Start again.")
+    if row["expires_at"] <= now:
+        raise PasskeyError("That passkey request timed out. Start again.")
+    cur = conn.execute("UPDATE passkey_challenges SET used_at = ? WHERE challenge_id = ? AND used_at IS NULL",
+                       (now, challenge_id))
+    if cur.rowcount != 1:
+        raise PasskeyError("That passkey request was already used. Start again.")
+    return json.loads(row["payload"])
+
+
+def _endorsement_ok(row: dict, endorser: dict) -> bool:
+    """True when ``row``'s endorsement is a valid assertion by ``endorser``
+    over exactly this key."""
+    w = _wa()
+    try:
+        e = json.loads(row.get("endorsement") or "")
+        pl, resp = e["payload"], e["response"]
+        if pl.get("purpose") != "endorse":
+            return False
+        for k_pl, k_row in (("credential_id", "credential_id"), ("x", "public_x"),
+                            ("y", "public_y"), ("rp_id", "rp_id")):
+            if pl.get(k_pl) != row.get(k_row):
+                return False
+        if resp.get("id") != endorser["credential_id"] or endorser["rp_id"] != row["rp_id"]:
+            return False
+        if w.origin_rp_id(pl.get("origin")) != endorser["rp_id"]:
+            return False
+        w.verify_assertion(resp, w.challenge_for(pl), pl["origin"], endorser["public_x"], endorser["public_y"])
+        return True
+    except Exception:
+        return False
+
+
+def _trusted_passkeys_conn(conn) -> dict:
+    """{credential_id: row} of every passkey on the trust chain, removed ones
+    included (a removed key's past endorsements still stand)."""
+    rows = [dict(r) for r in conn.execute(
+        "SELECT * FROM passkeys ORDER BY created_at, rowid").fetchall()]
+    trusted = {}
+    for i, row in enumerate(rows):
+        if row.get("endorsed_by") is None:
+            if i == 0:
+                trusted[row["credential_id"]] = row   # the first passkey: trusted on first use
+            continue
+        endorser = trusted.get(row["endorsed_by"])
+        if endorser is not None and _endorsement_ok(row, endorser):
+            trusted[row["credential_id"]] = row
+    return trusted
+
+
+def active_passkeys(db_path: Optional[str] = None, conn=None) -> list:
+    """Trusted, not-removed passkeys (rows), oldest first. Never raises."""
+    try:
+        if conn is not None:
+            trusted = _trusted_passkeys_conn(conn)
+        else:
+            with _connect(db_path) as c:
+                trusted = _trusted_passkeys_conn(c)
+    except Exception:
+        logger.exception("CEO Pack: passkey list unreadable")
+        return []
+    return [r for r in trusted.values() if r.get("status") == "active"]
+
+
+def passkey_summary(db_path: Optional[str] = None) -> dict:
+    """What the dashboard shows: the owner's passkeys (no key material) and
+    any passkey rows that are NOT on the trust chain (shown as a warning)."""
+    with _connect(db_path) as conn:
+        trusted = _trusted_passkeys_conn(conn)
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM passkeys ORDER BY created_at, rowid").fetchall()]
+    keys, untrusted = [], 0
+    for r in rows:
+        if r["status"] != "active":
+            continue
+        if r["credential_id"] not in trusted:
+            untrusted += 1
+            continue
+        keys.append({"id": r["credential_id"], "label": r.get("label") or "Passkey",
+                     "site": r["rp_id"], "created_at": r["created_at"],
+                     "last_used_at": r.get("last_used_at")})
+    return {"passkeys": keys, "count": len(keys), "untrusted_count": untrusted}
+
+
+def _clean_label(label: Any) -> str:
+    if not isinstance(label, str):
+        return "Passkey"
+    text = " ".join(label.split())[:PASSKEY_LABEL_MAX]
+    return text or "Passkey"
+
+
+def _assertion_options(challenge_b64: str, rp_id: str, keys: list) -> dict:
+    return {"challenge": challenge_b64, "rpId": rp_id, "timeout": 120000,
+            "userVerification": "required",
+            "allowCredentials": [{"type": "public-key", "id": k["credential_id"]} for k in keys]}
+
+
+def _keys_for(conn, rp_id: str) -> list:
+    return [k for k in active_passkeys(conn=conn) if k["rp_id"] == rp_id]
+
+
+def begin_passkey_registration(origin: str, label: Any = None, db_path: Optional[str] = None) -> dict:
+    """WebAuthn creation options for a new owner passkey on this origin."""
+    w = _wa()
+    try:
+        rp_id = w.origin_rp_id(origin)
+    except w.WebAuthnError as e:
+        raise PasskeyError(str(e))
+    with _connect(db_path, immediate=True) as conn:
+        existing = active_passkeys(conn=conn)
+        cid, _pl, ch = _issue_challenge(conn, "register", {"rp_id": rp_id, "label": _clean_label(label)}, origin)
+    return {
+        "challenge_id": cid,
+        "needs_endorsement": bool(existing),
+        "options": {
+            "challenge": ch, "timeout": 120000, "attestation": "none",
+            "rp": {"id": rp_id, "name": "myCEO Pack"},
+            "user": {"id": _passkey_user_id(), "name": "owner", "displayName": "myCEO Pack owner"},
+            "pubKeyCredParams": [{"type": "public-key", "alg": -7}],
+            "authenticatorSelection": {"userVerification": "required", "residentKey": "preferred"},
+            "excludeCredentials": [{"type": "public-key", "id": k["credential_id"]}
+                                   for k in existing if k["rp_id"] == rp_id],
+        },
+    }
+
+
+def _insert_passkey(conn, new: dict, label: str, endorsed_by=None, endorsement=None) -> dict:
+    now = datetime.now(timezone.utc).isoformat()
+    if conn.execute("SELECT 1 FROM passkeys WHERE credential_id = ?", (new["credential_id"],)).fetchone():
+        raise PasskeyError("That passkey is already set up.")
+    conn.execute(
+        "INSERT INTO passkeys (credential_id, public_x, public_y, rp_id, origin, label, created_at, "
+        "sign_count, status, endorsed_by, endorsement) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)",
+        (new["credential_id"], new["x"], new["y"], new["rp_id"], new["origin"], label, now,
+         int(new.get("sign_count") or 0), endorsed_by, endorsement))
+    return {"id": new["credential_id"], "label": label, "site": new["rp_id"], "created_at": now}
+
+
+def finish_passkey_registration(challenge_id: Any, response: Any, db_path: Optional[str] = None) -> dict:
+    """Check the browser's new passkey. The first passkey is enrolled at
+    once ({"status": "enrolled"}). Later ones need an existing passkey to
+    endorse them: returns {"status": "needs_endorsement", challenge_id,
+    options} for ``endorse_passkey_registration``."""
+    w = _wa()
+    with _connect(db_path, immediate=True) as conn:
+        pl = _take_challenge(conn, challenge_id, "register")
+        try:
+            new = w.verify_registration(response, w.challenge_for(pl), pl["origin"])
+        except w.WebAuthnError as e:
+            raise PasskeyError("The passkey couldn't be set up: %s." % e)
+        if new["rp_id"] != pl["rp_id"]:
+            raise PasskeyError("The passkey belongs to a different site.")
+        existing = active_passkeys(conn=conn)
+        label = _clean_label(pl.get("label"))
+        if not conn.execute("SELECT 1 FROM passkeys LIMIT 1").fetchone():
+            return {"status": "enrolled", "passkey": _insert_passkey(conn, new, label)}
+        endorsers = [k for k in existing if k["rp_id"] == new["rp_id"]]
+        if not endorsers:
+            raise PasskeyError(
+                "Your existing passkeys were made on a different address (%s). Open the dashboard "
+                "there to add this one." % ", ".join(sorted({k["rp_id"] for k in existing}) or ["none"]))
+        cid, _p, ch = _issue_challenge(conn, "endorse", {
+            "credential_id": new["credential_id"], "x": new["x"], "y": new["y"],
+            "rp_id": new["rp_id"], "label": label, "sign_count": new["sign_count"],
+        }, pl["origin"])
+    return {"status": "needs_endorsement", "challenge_id": cid,
+            "options": _assertion_options(ch, new["rp_id"], endorsers)}
+
+
+def endorse_passkey_registration(challenge_id: Any, response: Any, db_path: Optional[str] = None) -> dict:
+    """An existing passkey signs off on the new one; then it is enrolled."""
+    w = _wa()
+    with _connect(db_path, immediate=True) as conn:
+        pl = _take_challenge(conn, challenge_id, "endorse")
+        endorser = _check_assertion_conn(conn, pl, response)
+        new = {"credential_id": pl["credential_id"], "x": pl["x"], "y": pl["y"], "rp_id": pl["rp_id"],
+               "origin": pl["origin"], "sign_count": pl.get("sign_count")}
+        endorsement = _canon({"payload": pl, "response": _clean_response(response)})
+        return {"status": "enrolled", "passkey": _insert_passkey(
+            conn, new, _clean_label(pl.get("label")), endorser["credential_id"], endorsement)}
+
+
+def _clean_response(response: dict) -> dict:
+    return {k: response.get(k) for k in ("id", "client_data_json", "authenticator_data", "signature")}
+
+
+def _check_assertion_conn(conn, pl: dict, response: Any) -> dict:
+    """Verify an assertion over ``pl`` by a trusted, active passkey on the
+    payload's site. Updates the key's last use. Returns the key row."""
+    w = _wa()
+    if not isinstance(response, dict):
+        raise PasskeyError("The passkey answer is missing.")
+    try:
+        rp_id = w.origin_rp_id(pl.get("origin"))
+    except w.WebAuthnError as e:
+        raise PasskeyError(str(e))
+    key = next((k for k in _keys_for(conn, rp_id) if k["credential_id"] == response.get("id")), None)
+    if key is None:
+        raise PasskeyError("That passkey isn't one of your approval passkeys.")
+    try:
+        got = w.verify_assertion(response, w.challenge_for(pl), pl["origin"], key["public_x"], key["public_y"])
+    except w.WebAuthnError as e:
+        raise PasskeyError("The passkey didn't check out: %s." % e)
+    conn.execute("UPDATE passkeys SET last_used_at = ?, sign_count = MAX(sign_count, ?) WHERE credential_id = ?",
+                 (datetime.now(timezone.utc).isoformat(), got["sign_count"], key["credential_id"]))
+    return key
+
+
+def begin_passkey_removal(credential_id: Any, origin: str, db_path: Optional[str] = None) -> dict:
+    """Removing a passkey takes a passkey (that one or another)."""
+    w = _wa()
+    try:
+        rp_id = w.origin_rp_id(origin)
+    except w.WebAuthnError as e:
+        raise PasskeyError(str(e))
+    with _connect(db_path, immediate=True) as conn:
+        keys = _keys_for(conn, rp_id)
+        active = active_passkeys(conn=conn)
+        if not any(k["credential_id"] == credential_id for k in active):
+            raise PasskeyError("That passkey wasn't found.")
+        if len(active) < 2:
+            raise PasskeyError("That's your only passkey. Add another one first, so you can still approve.")
+        if not keys:
+            raise PasskeyError("Open the dashboard on the address your passkeys were made on.")
+        cid, _p, ch = _issue_challenge(conn, "remove", {"credential_id": credential_id}, origin)
+    return {"challenge_id": cid, "options": _assertion_options(ch, rp_id, keys)}
+
+
+def finish_passkey_removal(challenge_id: Any, response: Any, db_path: Optional[str] = None) -> dict:
+    with _connect(db_path, immediate=True) as conn:
+        pl = _take_challenge(conn, challenge_id, "remove")
+        _check_assertion_conn(conn, pl, response)
+        if len(active_passkeys(conn=conn)) < 2:
+            raise PasskeyError("That's your only passkey. Add another one first, so you can still approve.")
+        removal = _canon({"payload": pl, "response": _clean_response(response)})
+        cur = conn.execute(
+            "UPDATE passkeys SET status = 'removed', removed_at = ?, removal = ? "
+            "WHERE credential_id = ? AND status = 'active'",
+            (datetime.now(timezone.utc).isoformat(), removal, pl["credential_id"]))
+        if cur.rowcount != 1:
+            raise PasskeyError("That passkey was already removed.")
+    return {"status": "removed", "id": pl["credential_id"]}
+
+
+def begin_passkey_approval(task_id: str, origin: str, db_path: Optional[str] = None) -> dict:
+    """WebAuthn request options for approving one task's recorded action.
+    The passkey signs the task, the tool, the arguments hash, a nonce and
+    the ticket's expiry — the exact ticket that approval will mint."""
+    w = _wa()
+    try:
+        rp_id = w.origin_rp_id(origin)
+    except w.WebAuthnError as e:
+        raise PasskeyError(str(e))
+    with _connect(db_path, immediate=True) as conn:
+        task = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if task is None:
+            raise PasskeyError("Task not found.")
+        if task["status"] != "proposed" or not task["approval_required"]:
+            raise PasskeyError("This task isn't waiting for your approval.")
+        if not (task["action_tool"] and task["action_args_hash"]):
+            raise PasskeyError("This task has no recorded action to sign.")
+        keys = _keys_for(conn, rp_id)
+        if not keys:
+            raise PasskeyError("No approval passkey is set up for this address yet.")
+        expires = (datetime.now(timezone.utc) + timedelta(minutes=TOKEN_TTL_MINUTES)).isoformat()
+        cid, _p, ch = _issue_challenge(conn, "approve", {
+            "task_id": task_id, "tool_name": task["action_tool"],
+            "args_hash": task["action_args_hash"], "expires_at": expires,
+        }, origin)
+    return {"challenge_id": cid, "options": _assertion_options(ch, rp_id, keys)}
+
+
+def take_passkey_approval(challenge_id: Any, task_id: str, response: Any,
+                          db_path: Optional[str] = None) -> dict:
+    """Check the owner's passkey answer for an approval and spend its
+    challenge. Returns {credential_id, payload, response} for approve_task.
+    Raises PasskeyError."""
+    with _connect(db_path, immediate=True) as conn:
+        pl = _take_challenge(conn, challenge_id, "approve")
+        if pl.get("task_id") != task_id:
+            raise PasskeyError("That passkey request was for a different task.")
+        key = _check_assertion_conn(conn, pl, response)
+    return {"credential_id": key["credential_id"], "payload": pl, "response": _clean_response(response)}
+
+
+def ticket_passkey_state(row: dict, db_path: Optional[str] = None, keys: Optional[list] = None) -> str:
+    """``ok`` when the ticket carries a valid owner passkey signature over
+    its own task, tool, arguments hash and expiry; ``none`` when it carries
+    none; ``invalid`` otherwise. Never raises."""
+    if not isinstance(row, dict) or not row.get("passkey_cred"):
+        return "none"
+    w = _wa()
+    try:
+        pl = json.loads(row.get("passkey_payload") or "")
+        resp = json.loads(row.get("passkey_proof") or "")
+        if pl.get("purpose") != "approve":
+            return "invalid"
+        for f in ("task_id", "tool_name", "args_hash", "expires_at"):
+            if pl.get(f) != row.get(f):
+                return "invalid"
+        if resp.get("id") != row["passkey_cred"]:
+            return "invalid"
+        if keys is None:
+            keys = active_passkeys(db_path)
+        key = next((k for k in keys if k["credential_id"] == row["passkey_cred"]), None)
+        if key is None or w.origin_rp_id(pl.get("origin")) != key["rp_id"]:
+            return "invalid"
+        w.verify_assertion(resp, w.challenge_for(pl), pl["origin"], key["public_x"], key["public_y"])
+        return "ok"
+    except Exception:
+        return "invalid"

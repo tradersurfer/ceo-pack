@@ -93,6 +93,12 @@ class ChatBinStaticGuards(unittest.TestCase):
             "/org/on",
             "/runs/{run_id}/confirm",    # owner-only, 0.7 goal intake
             "/runs/{run_id}/discard",    # owner-only, 0.7 goal intake
+            "/tasks/{task_id}/approve/passkey",   # owner-only, Stage 2 passkeys
+            "/passkeys/register/begin",   # owner-only, Stage 2 passkeys
+            "/passkeys/register/endorse",   # owner-only, Stage 2 passkeys
+            "/passkeys/register/finish",   # owner-only, Stage 2 passkeys
+            "/passkeys/remove/begin",   # owner-only, Stage 2 passkeys
+            "/passkeys/remove/finish",   # owner-only, Stage 2 passkeys
         })
 
     def test_build_ws_url_used_no_hand_rolled_ws_url(self):

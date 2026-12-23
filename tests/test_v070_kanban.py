@@ -196,7 +196,7 @@ class TestSchemaV6(unittest.TestCase):
                 c.execute("INSERT INTO schema_version (version) VALUES (5)")
             T.init_db(db)
             with sqlite3.connect(db) as c:
-                self.assertEqual(c.execute("SELECT version FROM schema_version").fetchone()[0], 6)
+                self.assertEqual(c.execute("SELECT version FROM schema_version").fetchone()[0], 7)
                 c.execute("SELECT kanban_task_id FROM kanban_links").fetchall()
 
 

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Stage 2, part 1: approve with a passkey.** The first step from a warn-only gate to one that blocks (design signed off Dec 22).
+  - The dashboard's Approvals tab has "Approve with a passkey": set one up with Face ID, Touch ID, Windows Hello or a security key, name it, and remove it later (removing takes a passkey). Every passkey after the first must be OK'd with one you already have.
+  - With a passkey set up, "Approve" on the dashboard asks for it. The passkey signs exactly that task's action and the ticket's expiry; the ticket keeps the signature. Plain approvals (chat, slash commands, the Desktop page, a browser without passkeys) still work: nothing requires a passkey yet.
+  - The gate records on every matched ticket whether the owner's passkey signed it (`gate_audit.passkey`). It still never blocks.
+  - New `webauthn.py`: stdlib-only passkey checks (ECDSA P-256, strict CBOR). Registry schema v7: `passkeys`, `passkey_challenges`, passkey columns on tickets and gate rows.
+  - New routes: `GET /passkeys`, `POST /passkeys/register/{begin,finish,endorse}`, `POST /passkeys/remove/{begin,finish}`, `POST /tasks/{id}/approve/passkey`.
+  - Fix: the gate now treats `ceo_goal_draft` as one of CEO Pack's own tools (it was missing, so `strict` would have flagged goal drafting), with a test that keeps the list equal to `plugin.yaml`.
+  - Tests: `tests/test_stage2_passkeys.py` (RFC 6979 vector, a software authenticator, the enroll / endorse / approve / remove flow, tampering, gate rows, routes).
+
 ## 0.7.1: goal intake and the daily CEO brief
 
 v0.7 phase 2. No changes to the gate, tickets or approvals beyond the confirm guard below.

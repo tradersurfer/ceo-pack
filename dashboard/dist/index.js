@@ -154,6 +154,120 @@ const STATUS_LABEL = {
     return body || raw;
   }
 
+  // Passkeys (Stage 2 part 1). The browser's WebAuthn API does the
+  // ceremony; the server hands out one-time challenges and checks the
+  // answers. Binary fields travel as base64url.
+  function pkSupported() {
+    return typeof window !== "undefined" && !!window.PublicKeyCredential &&
+      typeof navigator !== "undefined" && !!(navigator.credentials && navigator.credentials.get) &&
+      window.isSecureContext !== false;
+  }
+  function pageOrigin() {
+    return (typeof window !== "undefined" && window.location && window.location.origin) || "";
+  }
+  function pageHost() {
+    return (typeof window !== "undefined" && window.location && window.location.hostname) || "";
+  }
+  function b64uToBuf(s) {
+    var t = String(s || "").replace(/-/g, "+").replace(/_/g, "/");
+    while (t.length % 4) t += "=";
+    var bin = atob(t), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out.buffer;
+  }
+  function bufToB64u(buf) {
+    var bytes = new Uint8Array(buf), bin = "";
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function pkFail(e) {
+    var name = e && e.name;
+    if (name === "NotAllowedError" || name === "AbortError")
+      return new Error("The passkey prompt was closed or timed out, so nothing changed.");
+    if (name === "InvalidStateError")
+      return new Error("That passkey is already set up on this device.");
+    if (name === "SecurityError")
+      return new Error("This page address can't use passkeys. Open the dashboard at http://localhost and try again.");
+    return e instanceof Error ? e : new Error(String(e));
+  }
+  function pkCreate(opt) {
+    var pub = {
+      challenge: b64uToBuf(opt.challenge), rp: opt.rp, timeout: opt.timeout, attestation: opt.attestation,
+      user: { id: b64uToBuf(opt.user.id), name: opt.user.name, displayName: opt.user.displayName },
+      pubKeyCredParams: opt.pubKeyCredParams, authenticatorSelection: opt.authenticatorSelection,
+      excludeCredentials: (opt.excludeCredentials || []).map(function (c) { return { type: c.type, id: b64uToBuf(c.id) }; }),
+    };
+    return navigator.credentials.create({ publicKey: pub }).then(function (cred) {
+      return { id: bufToB64u(cred.rawId), client_data_json: bufToB64u(cred.response.clientDataJSON),
+        attestation_object: bufToB64u(cred.response.attestationObject) };
+    }, function (e) { throw pkFail(e); });
+  }
+  function pkGet(opt) {
+    var pub = {
+      challenge: b64uToBuf(opt.challenge), rpId: opt.rpId, timeout: opt.timeout,
+      userVerification: opt.userVerification,
+      allowCredentials: (opt.allowCredentials || []).map(function (c) { return { type: c.type, id: b64uToBuf(c.id) }; }),
+    };
+    return navigator.credentials.get({ publicKey: pub }).then(function (cred) {
+      return { id: bufToB64u(cred.rawId), client_data_json: bufToB64u(cred.response.clientDataJSON),
+        authenticator_data: bufToB64u(cred.response.authenticatorData), signature: bufToB64u(cred.response.signature) };
+    }, function (e) { throw pkFail(e); });
+  }
+  // True when this page can approve with one of the owner's passkeys.
+  function canUsePasskey(pk) {
+    if (!pk || !pk.count || !pkSupported()) return false;
+    var host = pageHost();
+    return (pk.passkeys || []).some(function (k) { return k.site === host; });
+  }
+
+  function PasskeyPanel(props) {
+    var pk = props.passkeys;
+    var _l = useState("");
+    var label = _l[0], setLabel = _l[1];
+    var host = pageHost();
+    var isIp = /^[0-9.]+$/.test(host) || host.indexOf(":") !== -1;
+    var keys = (pk && pk.passkeys) || [];
+    var why = !pkSupported()
+      ? "This window can't use passkeys. Open the dashboard in your web browser, at http://localhost and the dashboard's port, to set one up."
+      : isIp ? "Passkeys need a name, not a number: open the dashboard at http://localhost and the same port instead of " + host + "."
+      : null;
+    var busy = props.busy === "passkey:add";
+    return h("div", { className: "ceo-passkeys" },
+      h("h3", null, "Approve with a passkey"),
+      h("p", { className: "ceo-note" },
+        "A passkey (Face ID, Touch ID, Windows Hello or a security key) proves an approval came from you. " +
+        "The agent can't make one, even though it can read every file on this computer. For now approvals work " +
+        "with or without one. When blocking is switched on, only passkey approvals will count."),
+      props.error ? h("p", { className: "ceo-warn" }, "Couldn't load your passkeys: " + props.error)
+        : !pk ? h("p", { className: "ceo-note" }, "Loading your passkeys…") : null,
+      pk && pk.untrusted_count
+        ? h("p", { className: "ceo-warn" }, pk.untrusted_count + (pk.untrusted_count === 1 ? " passkey record isn't" : " passkey records aren't") +
+            " on your trusted list, so " + (pk.untrusted_count === 1 ? "it's" : "they're") +
+            " ignored. If you didn't add " + (pk.untrusted_count === 1 ? "it" : "them") + ", something wrote to the task board directly.")
+        : null,
+      keys.length
+        ? h("ul", { className: "ceo-history" }, keys.map(function (k) {
+            return h("li", { key: k.id },
+              h("span", null, k.label + " · " + k.site),
+              h("span", { className: "ceo-history-meta" },
+                " · added " + timeOrUnknown(k.created_at) + (k.last_used_at ? " · last used " + timeOrUnknown(k.last_used_at) : "")),
+              why ? null : h(Button, {
+                className: "ceo-reject", disabled: props.busy === "passkey:remove:" + k.id,
+                onClick: function () { props.onRemove(k.id); },
+              }, props.busy === "passkey:remove:" + k.id ? "Removing…" : "Remove"));
+          }))
+        : pk ? h("p", null, "No passkey yet.") : null,
+      why ? h("p", { className: "ceo-warn" }, why)
+        : h("div", { className: "ceo-passkey-add" },
+            h(Input, { value: label, placeholder: "Name it, e.g. MacBook Touch ID", maxLength: 60,
+              "aria-label": "Passkey name", onChange: function (e) { setLabel(e.target.value); } }),
+            h(Button, { className: "ceo-approve", disabled: busy,
+              onClick: function () { props.onAdd(label); setLabel(""); } },
+              busy ? "Waiting for your passkey…" : keys.length ? "Add another passkey" : "Set up a passkey"),
+            keys.length ? h("p", { className: "ceo-note" },
+              "You'll be asked twice: once to make the new passkey, then with a passkey you already have, to OK adding it.") : null));
+  }
+
   function timeOrUnknown(iso) {
     if (!iso) return "unknown";
     try { return isoTimeAgo(iso); } catch (_e) { return iso; }
@@ -2410,6 +2524,7 @@ function createCeoChatWire(deps) {
         tasks: fetchJSON(API + "/tasks?limit=200"),
         activity: fetchJSON(API + "/activity"),
         brief: fetchJSON(API + "/brief/daily"),
+        passkeys: fetchJSON(API + "/passkeys"),
         approvals: fetchJSON(API + "/approvals"),
         runs: fetchJSON(API + "/runs?limit=20"),
         org: fetchJSON(API + "/org"),
@@ -2502,6 +2617,7 @@ function createCeoChatWire(deps) {
     var tasks = ((data && data.tasks) || {}).tasks || [];
     var activity = (data && data.activity) || null;
     var dailyBrief = (data && data.brief) || null;
+    var passkeys = (data && data.passkeys) || null;
     var approvals = (data && data.approvals) || null;
     var runs = ((data && data.runs) || {}).runs || [];
 
@@ -2737,7 +2853,38 @@ function createCeoChatWire(deps) {
     }
 
     function approveTask(id, code) {
-      doWrite("approve:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/approve", code ? { confirm: code } : {}));
+      var path = "/tasks/" + encodeURIComponent(id) + "/approve";
+      if (!code || !canUsePasskey(passkeys)) {
+        doWrite("approve:" + id, postJSON(path, code ? { confirm: code } : {}));
+        return;
+      }
+      // Stage 2 part 1: the owner's passkey signs exactly this action.
+      doWrite("approve:" + id, postJSON(path + "/passkey", { confirm: code, origin: pageOrigin() }).then(function (b) {
+        return pkGet(b.options).then(function (cred) {
+          return postJSON(path, { confirm: code, passkey: { challenge_id: b.challenge_id, credential: cred } });
+        });
+      }));
+    }
+
+    function addPasskey(label) {
+      doWrite("passkey:add", postJSON("/passkeys/register/begin", { origin: pageOrigin(), label: label }).then(function (b) {
+        return pkCreate(b.options).then(function (cred) {
+          return postJSON("/passkeys/register/finish", { challenge_id: b.challenge_id, credential: cred });
+        });
+      }).then(function (r) {
+        if (!r || r.status !== "needs_endorsement") return r;
+        return pkGet(r.options).then(function (cred) {
+          return postJSON("/passkeys/register/endorse", { challenge_id: r.challenge_id, credential: cred });
+        });
+      }));
+    }
+
+    function removePasskey(credId) {
+      doWrite("passkey:remove:" + credId, postJSON("/passkeys/remove/begin", { credential_id: credId, origin: pageOrigin() }).then(function (b) {
+        return pkGet(b.options).then(function (cred) {
+          return postJSON("/passkeys/remove/finish", { challenge_id: b.challenge_id, credential: cred });
+        });
+      }));
     }
 
     function hideYes(id) {
@@ -3050,7 +3197,8 @@ function createCeoChatWire(deps) {
                   " · by " + (ev.actor || "unknown") + " · " + timeOrUnknown(ev.at)));
             }))
           : h(EmptyState, null, "Nothing approved or rejected yet."),
-        h("p", { className: "ceo-note" }, approvals.decisions_note || ""));
+        h("p", { className: "ceo-note" }, approvals.decisions_note || ""),
+        h(PasskeyPanel, { passkeys: passkeys, error: errors.passkeys, busy: writeBusy, onAdd: addPasskey, onRemove: removePasskey }));
     }
 
     var pendingCount = approvals ? (approvals.pending_count || 0) : 0;

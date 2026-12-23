@@ -297,25 +297,36 @@ minted (Stage 1 gate, warn mode — see `GET /gate-decisions`).
 | Field | Meaning |
 |---|---|
 | `policy` | `narrow` or `strict`, from the agent's install config (display only). |
-| `signed_mode` | `null`, `warn` or `block`: the last mode signed with a passkey. No page writes one yet. |
+| `signed_mode` | `null`, `warn` or `block`: the last mode signed with a passkey. |
+| `blocking` | `true` while block mode is on. |
+| `blockers[]` | Plain sentences: what stops block mode from being switched on. Empty while it's on. |
 | `signed_allow[]` | Shell / file-write tools the owner signed to run without a ticket. |
 | `risky_tools[]` | `{tool, signed}` for each such tool in the install config's `gate_allow_tools`. |
 | `invalid_count` | Rows with no valid passkey signature. They are ignored; the page warns about them. |
 
-### `GET /gate-decisions` — Type 1 gate audit log (Stage 1, warn/observe only)
+`POST /gate/settings/begin` takes `{kind: "mode" | "allow", value, origin}` and `POST /gate/settings/finish`
+takes `{kind, challenge_id, credential}`. Switching to `block` is refused (409) while there are blockers.
+While blocking is on, `POST /tasks/{id}/approve` refuses (409) an exact action without a `passkey`.
+
+### `GET /gate/dry-run` — what blocking would have paused
+`{days: 7, total, tools: [{tool, count, last_at}]}` from the last 7 days of `would_block` rows, most first.
+CEO Pack's own tools are left out, because block mode never pauses them.
+
+### `GET /gate-decisions` — Type 1 gate audit log
 Query param: `limit` (integer 0–100, default 50). Returns the newest
 `gate_audit` rows first: `at`, `decision` (`would_allow` | `would_block` |
-`token_minted` | `token_revoked` | `hook_error` | `gate_setting` |
+`allowed` | `blocked` | `token_minted` | `token_revoked` | `hook_error` |
+`gate_setting` | `gate_mode_refused` | `gate_mode_mismatch` |
 `settings_rolled_back`), `tool_name`,
 `args_hash` (SHA-256 of the canonical arguments — never the values),
 `task_id`, `token_id`, `approved_by`, `actor`, `session_id`, `reason`
 (`token_match` | `no_token` | `token_expired` | `token_used` |
 `token_revoked` | `modified_arguments` | `registry_unavailable` |
 `hook_error` | `uncertain_classification` | `strict_policy` |
-`protected_path` | `passkey_required` | `allow_list_unsigned`), `mode` (`"warn"` in Stage 1).
-Warn mode is NOT enforcement: `would_block` means the gate would have
-stopped the call under Stage 2 rules; nothing was actually blocked and
-no ticket was consumed.
+`protected_path` | `passkey_required` | `allow_list_unsigned` | `settings_unverifiable`), `mode` (`"warn"` or `"block"`).
+Warn mode is NOT enforcement: `would_block` means block mode would have
+stopped the call; nothing was actually blocked and no ticket was consumed.
+`allowed` and `blocked` rows come from block mode and did happen.
 
 ## Known limitations
 

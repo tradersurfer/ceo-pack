@@ -787,6 +787,10 @@ def approve_task_route(task_id: str, body: Optional[dict] = None):
             raise HTTPException(status_code=409, detail=str(e))
         except sqlite3.Error:
             raise HTTPException(status_code=503, detail="task registry unavailable")
+    names_action = bool(code or (tool_name and arguments is not None))
+    if passkey is None and names_action and _passkey_call(_tasks.signed_gate_settings)["mode"] == "block":
+        raise HTTPException(status_code=409, detail="Blocking is on, so approving this takes your passkey. "
+                            "Open the dashboard in your browser, at the address where you set up your passkey.")
     try:
         ok = _tasks.approve_task(task_id, "owner", note="Type 1 approval granted (dashboard%s)" % (", passkey" if passkey else ""),
                                  tool_name=tool_name, arguments=arguments,
@@ -873,9 +877,31 @@ def passkey_remove_finish(body: Optional[dict] = None):
     return _passkey_call(_tasks.finish_passkey_removal, body.get("challenge_id"), body.get("credential"))
 
 
-# Stage 2 part 2: settings that could switch the gate off count only when a
-# passkey signed them. Only the shell / file-write allow list is offered
-# here; the warn/block switch arrives with block mode itself (part 3).
+# Stage 2: settings that could switch the gate off count only when a passkey
+# signed them: the shell / file-write allow list, and warn or block.
+
+def _block_blockers(cfg: dict) -> list:
+    """Plain reasons block mode can't be switched on yet. ``cfg`` is the
+    running agent's snapshot; the gate forces ``strict`` once signed."""
+    out = []
+    if cfg.get("policy") != "strict":
+        out.append("Set the gate policy to strict in your myCEO Pack settings (gate_policy: strict), then restart Hermes.")
+    elif cfg.get("can_block") is not True:
+        out.append("Restart Hermes, so your agent runs this version of myCEO Pack.")
+    profiles = _seats.seat_install_profiles() if _seats is not None else []
+    versions = _seats.installed_versions(profiles) if profiles else {}
+    missing = [p for p in profiles if not versions.get(p)]
+    behind = _seats.outdated_profiles(versions, _seats.own_version()) if profiles else []
+    if missing:
+        out.append("These seat agents don't have myCEO Pack yet: %s. Use Get connected on the Team tab." % ", ".join(missing))
+    if behind:
+        out.append("These seat agents run an older myCEO Pack: %s. Use Get connected on the Team tab." % ", ".join(behind))
+    return out
+
+
+def _gate_config() -> dict:
+    snap = _orch.read_roster_snapshot(_tasks.roster_snapshot_path()) or {}
+    return snap.get("gate") if isinstance(snap.get("gate"), dict) else {}
 
 @router.get("/gate/settings")
 def gate_settings_route():
@@ -883,8 +909,8 @@ def gate_settings_route():
     part comes from the agent's roster snapshot: for display only."""
     _require_db()
     signed = _passkey_call(_tasks.signed_gate_settings)
-    snap = _orch.read_roster_snapshot(_tasks.roster_snapshot_path()) or {}
-    cfg = snap.get("gate") if isinstance(snap.get("gate"), dict) else {}
+    cfg = _gate_config()
+    on = signed["mode"] == "block"
     listed = [t for t in (cfg.get("allow_tools") if isinstance(cfg.get("allow_tools"), list) else [])
               if isinstance(t, str)][:200]
     risky = sorted({t for t in listed if _gate_paths is None or _gate_paths.voids_gate(t)})
@@ -892,6 +918,8 @@ def gate_settings_route():
         "generated_at": _now_iso(),
         "policy": "strict" if cfg.get("policy") == "strict" else "narrow",
         "signed_mode": signed["mode"],
+        "blocking": on,
+        "blockers": [] if on else _block_blockers(cfg),
         "signed_allow": signed["allow"],
         "risky_tools": [{"tool": t, "signed": t in signed["allow"]} for t in risky],
         "invalid_count": signed["invalid"],
@@ -902,16 +930,38 @@ def gate_settings_route():
 def gate_setting_begin(body: Optional[dict] = None):
     _require_db()
     body = _body_obj(body)
-    if body.get("kind") != "allow":
-        raise HTTPException(status_code=400, detail="Only the list of tools allowed without asking can be signed for now.")
-    return _passkey_call(_tasks.begin_gate_setting, "allow", body.get("value"), _optional_text(body, "origin") or "")
+    kind = _gate_kind(body)
+    if kind == "mode" and body.get("value") == "block":
+        blockers = _block_blockers(_gate_config())
+        if blockers:
+            raise HTTPException(status_code=409, detail=" ".join(blockers))
+    return _passkey_call(_tasks.begin_gate_setting, kind, body.get("value"), _optional_text(body, "origin") or "")
+
+
+def _gate_kind(body: dict) -> str:
+    if body.get("kind") not in _tasks.GATE_SETTING_KINDS:
+        raise HTTPException(status_code=400, detail="That setting can't be signed.")
+    return body["kind"]
 
 
 @router.post("/gate/settings/finish")
 def gate_setting_finish(body: Optional[dict] = None):
     _require_db()
     body = _body_obj(body)
-    return _passkey_call(_tasks.finish_gate_setting, body.get("challenge_id"), body.get("credential"), "allow")
+    return _passkey_call(_tasks.finish_gate_setting, body.get("challenge_id"), body.get("credential"),
+                         _gate_kind(dict({"kind": "allow"}, **body)))   # pages from before part 3 send no kind
+
+
+@router.get("/gate/dry-run")
+def gate_dry_run_route():
+    """What block mode would have paused in the last 7 days, by tool."""
+    _require_db()
+    try:
+        out = _tasks.gate_dry_run()
+    except (sqlite3.Error, FileNotFoundError, OSError):
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+    out["generated_at"] = _now_iso()
+    return out
 
 
 @router.post("/tasks/{task_id}/approve/passkey")

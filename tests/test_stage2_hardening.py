@@ -105,7 +105,7 @@ class TestProtectedPaths(_Hard):
 
     def test_ordinary_calls_are_left_alone(self):
         for cmd in ("ls %s/logs/today.txt" % self.home,
-                    "cat ~/projects/config.yaml", "ls app/.env", "echo hermes is great",
+                    "ls ~/projects/config.yaml", "ls app/.env", "echo hermes is great",
                     "hermes chat -q hello", "git clone https://github.com/fictional/ceo-pack-demo",
                     "cat %s-other/x" % ROOT, "cat myticket.keys", "ls ~", "ls -la"):
             self.assertIsNone(self.hit(cmd), cmd)

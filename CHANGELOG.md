@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Install fixes.** The README's direct-install command used `#main`, which current Hermes reads as a subfolder; it now pins the release with `--ref`. A made-up command in a test made Hermes' install scanner reject `main` without `--force`; it's reworded.
 - **Stage 2, part 3: blocking.** Off by default. The owner switches it on and off with a passkey on the Approvals tab.
   - While it's on, a Type 1 call runs only once the owner's passkey approved that exact call: once, within 10 minutes. Everything else Type 1 is stopped, and the policy is always `strict`. Reads, CEO Pack's own tools and allow-listed tools keep working.
   - A stopped call becomes a request on the Approvals tab and in the daily brief. The agent is told to wait and try the same call again; the owner gets a chat note with a link to the dashboard. The same call asks once, a no holds for an hour, and at most 20 requests are open at a time.

@@ -120,10 +120,10 @@ From the Hermes catalog (it may lag behind the latest release):
 hermes plugins install ceo-pack --enable
 ```
 
-v0.6.0 is on `main`. Install it with:
+Or install the latest release, v0.7.1, straight from GitHub (`--ref` takes the release's full commit):
 
 ```bash
-hermes plugins install https://github.com/tradersurfer/ceo-pack.git#main --enable
+hermes plugins install https://github.com/tradersurfer/ceo-pack.git --ref 2555d7431b8dec1efc5ba371be3aebff5764e2d0 --enable
 hermes gateway restart
 ```
 

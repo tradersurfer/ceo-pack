@@ -769,9 +769,23 @@ def approve_task_route(task_id: str, body: Optional[dict] = None):
     code = _tasks.confirm_code(task.get("action_args_hash")) if task.get("action_tool") else None
     if code and (confirm or "").strip().lower() != code:
         raise HTTPException(status_code=409, detail="Approve the exact action shown: confirm code missing or wrong.")
+    # Stage 2 part 1: an approval may carry the owner's passkey answer to
+    # POST /tasks/{id}/approve/passkey; the ticket then carries its signature.
+    passkey = None
+    pk = body.get("passkey") if isinstance(body, dict) else None
+    if pk is not None:
+        if not isinstance(pk, dict):
+            raise HTTPException(status_code=400, detail="passkey must be a JSON object.")
+        try:
+            passkey = _tasks.take_passkey_approval(pk.get("challenge_id"), task_id, pk.get("credential"))
+        except _tasks.PasskeyError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        except sqlite3.Error:
+            raise HTTPException(status_code=503, detail="task registry unavailable")
     try:
-        ok = _tasks.approve_task(task_id, "owner", note="Type 1 approval granted (dashboard)",
-                                 tool_name=tool_name, arguments=arguments, minted_via="dashboard")
+        ok = _tasks.approve_task(task_id, "owner", note="Type 1 approval granted (dashboard%s)" % (", passkey" if passkey else ""),
+                                 tool_name=tool_name, arguments=arguments,
+                                 minted_via="passkey" if passkey else "dashboard", passkey=passkey)
     except sqlite3.Error:
         raise HTTPException(status_code=503, detail="task registry unavailable")
     if not ok:
@@ -783,7 +797,90 @@ def approve_task_route(task_id: str, body: Optional[dict] = None):
     token = _tasks.get_live_token(task_id, action_tool, action_hash) if action_tool and action_hash else None
     public["token_minted"] = bool(token)
     public["token_id"] = token.get("token_id") if token else None
+    public["passkey_signed"] = bool(token and token.get("passkey_cred"))
     return public
+
+
+# ---------------------------------------------------------------------------
+# Owner passkeys (Stage 2 part 1). The browser does the WebAuthn ceremony;
+# these routes hand out one-time challenges and check the answers. Only
+# public keys are stored. ``origin`` is the dashboard page's own origin
+# (location.origin): passkeys need https, or http on localhost.
+# ---------------------------------------------------------------------------
+
+def _passkey_call(fn, *args):
+    try:
+        return fn(*args)
+    except _tasks.PasskeyError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+
+
+def _body_obj(body) -> dict:
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="request body must be a JSON object.")
+    return body
+
+
+@router.get("/passkeys")
+def passkeys_route():
+    _require_db()
+    out = _passkey_call(_tasks.passkey_summary)
+    out["generated_at"] = _now_iso()
+    return out
+
+
+@router.post("/passkeys/register/begin")
+def passkey_register_begin(body: Optional[dict] = None):
+    _require_db()
+    body = _body_obj(body)
+    return _passkey_call(_tasks.begin_passkey_registration, _optional_text(body, "origin") or "",
+                         _optional_text(body, "label"))
+
+
+@router.post("/passkeys/register/finish")
+def passkey_register_finish(body: Optional[dict] = None):
+    _require_db()
+    body = _body_obj(body)
+    return _passkey_call(_tasks.finish_passkey_registration, body.get("challenge_id"), body.get("credential"))
+
+
+@router.post("/passkeys/register/endorse")
+def passkey_register_endorse(body: Optional[dict] = None):
+    _require_db()
+    body = _body_obj(body)
+    return _passkey_call(_tasks.endorse_passkey_registration, body.get("challenge_id"), body.get("credential"))
+
+
+@router.post("/passkeys/remove/begin")
+def passkey_remove_begin(body: Optional[dict] = None):
+    _require_db()
+    body = _body_obj(body)
+    return _passkey_call(_tasks.begin_passkey_removal, body.get("credential_id"),
+                         _optional_text(body, "origin") or "")
+
+
+@router.post("/passkeys/remove/finish")
+def passkey_remove_finish(body: Optional[dict] = None):
+    _require_db()
+    body = _body_obj(body)
+    return _passkey_call(_tasks.finish_passkey_removal, body.get("challenge_id"), body.get("credential"))
+
+
+@router.post("/tasks/{task_id}/approve/passkey")
+def approve_passkey_begin(task_id: str, body: Optional[dict] = None):
+    """Start a passkey approval: checks the confirm code like /approve,
+    then returns the WebAuthn request for exactly this task's action."""
+    _require_db()
+    body = _body_obj(body)
+    task = _write_task_or_404(task_id)
+    code = _tasks.confirm_code(task.get("action_args_hash")) if task.get("action_tool") else None
+    if not code:
+        raise HTTPException(status_code=409, detail="This task has no recorded action to sign.")
+    if (_optional_text(body, "confirm") or "").strip().lower() != code:
+        raise HTTPException(status_code=409, detail="Approve the exact action shown: confirm code missing or wrong.")
+    return _passkey_call(_tasks.begin_passkey_approval, task_id, _optional_text(body, "origin") or "")
 
 
 @router.post("/tasks/{task_id}/verify")

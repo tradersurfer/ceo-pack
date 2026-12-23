@@ -62,6 +62,8 @@ CEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent wor
 - "Today" is your computer's date. `/daily-brief 2026-12-01` shows another day.
 - To get it every morning, ask your agent to schedule it with Hermes' own scheduled jobs, if they're on where you chat. CEO Pack never creates a schedule itself.
 
+**Coming next: approve with a passkey.** On the dashboard's Approvals tab you can set up a passkey (Face ID, Touch ID, Windows Hello or a security key). Approvals you make on the dashboard are then signed by your device, which the agent can't do even though it can read every file. For now this is recorded, not required: the safety check still warns and never blocks. Open the dashboard at `http://localhost:<port>` (not 127.0.0.1) to use passkeys.
+
 **Get connected now shows versions.** Each seat's pill shows the CEO Pack version it runs. When a seat is behind, the card shows Hermes' own update command (`--force`, pinned) for you to run.
 
 ## What's new in v0.6.0

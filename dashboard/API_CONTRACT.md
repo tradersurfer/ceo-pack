@@ -52,7 +52,13 @@ ever returned. A `POST`/`PUT`/`PATCH`/`DELETE` to any other path returns
 | Route | Backend | Rules |
 |---|---|---|
 | `POST /tasks` | `tasks.create_task` | Body `{seat, title, run_id?, due_date?, description?, task_key?, owner?, model_route?, approval_required?, risk_flags?, parent_task_id?, metadata?}`. Missing/invalid required text → 400; unknown seat → 400; unknown `run_id` → 400; no `run_id` → a run is opened for the task (goal = title); bad `due_date` → 400. `task_key` is idempotent per run: a repeat returns the existing task. Seat is canonicalized (`cfo` → `CFO`). |
-| `POST /tasks/{id}/approve` | `tasks.approve_task` | Task must exist → 404. Must be Type 1 (`approval_required`) → 409. Must be `proposed` → 409. `approved_by` is `"owner"`; the history note records the dashboard origin. |
+| `POST /tasks/{id}/approve` | `tasks.approve_task` | Task must exist → 404. Must be Type 1 (`approval_required`) → 409. Must be `proposed` → 409. `approved_by` is `"owner"`; the history note records the dashboard origin. Stage 2: optional `passkey: {challenge_id, credential}` (the WebAuthn assertion for `POST /tasks/{id}/approve/passkey`); a bad or reused answer → 409 and nothing is approved. The response adds `passkey_signed`. |
+| `POST /tasks/{id}/approve/passkey` | `tasks.begin_passkey_approval` | Stage 2. Body `{origin, confirm}`. Same confirm-code check as `/approve` → 409. Task must be a proposed Type 1 task with a recorded action, and a passkey must exist for this origin's host → 409. Returns `{challenge_id, options}` (WebAuthn request options; challenge = SHA-256 of the signed payload). Challenges are single use and expire in 5 minutes. |
+| `POST /passkeys/register/begin` | `tasks.begin_passkey_registration` | Stage 2. Body `{origin, label?}`. The origin must be https, or http on localhost (no IP addresses) → 409. Returns `{challenge_id, needs_endorsement, options}` (WebAuthn creation options, ES256, user verification required). |
+| `POST /passkeys/register/finish` | `tasks.finish_passkey_registration` | Body `{challenge_id, credential}`. The first passkey → `{status: "enrolled", passkey}`. Later ones → `{status: "needs_endorsement", challenge_id, options}`: an existing passkey must sign off. |
+| `POST /passkeys/register/endorse` | `tasks.endorse_passkey_registration` | Body `{challenge_id, credential}` (an assertion by an existing passkey over the new key) → `{status: "enrolled", passkey}`. |
+| `POST /passkeys/remove/begin` | `tasks.begin_passkey_removal` | Body `{credential_id, origin}` → `{challenge_id, options}`. |
+| `POST /passkeys/remove/finish` | `tasks.finish_passkey_removal` | Body `{challenge_id, credential}` (an assertion by any of the owner's passkeys) → `{status: "removed", id}`. |
 | `POST /tasks/{id}/reject` | `tasks.update_task_status(…, "rejected")` | Task must exist → 404. Must be `proposed` → 409. Optional body `{note?}`. History actor `"owner (dashboard)"`. Terminal — nothing exits `rejected`. |
 | `POST /tasks/{id}/assign` | `tasks.try_assign_task` | Body `{owner, model_route?}`. Owner is required text → 400 (mirrors the chat tool, which takes any owner text; the UI offers seats). Task must exist → 404. Status must be `approved`/`proposed` → 409; a task already `assigned` to the SAME owner returns 200 unchanged (idempotent re-assign); assigned to a DIFFERENT owner → 409, owner unchanged, no overwrite. History actor `"owner (dashboard)"`. |
 | `POST /runs/{id}/confirm` | `tasks.confirm_goal` | Goal intake (v0.7). Body `{confirm}`: the draft's confirm code (from `GET /approvals` → `goal_drafts[].confirm_code`). Unknown run → 404. Not a draft (already confirmed or discarded) → 409. Wrong code (the draft changed, or a typo) → 409. Creates every drafted task and its dependencies in one transaction; ordinary tasks are assigned to their seat's owner, Type 1 tasks stay `proposed` for approval. Returns `{run_id, task_ids, assigned, awaiting_approval}`. History actor `"owner (dashboard)"`. |
@@ -275,6 +281,14 @@ names the exact action it will execute (hash only, never argument
 values). The approve route accepts optional `tool_name` + `arguments`
 in the body and returns `token_minted` / `token_id` for the ticket it
 minted (Stage 1 gate, warn mode — see `GET /gate-decisions`).
+
+### `GET /passkeys` — the owner's approval passkeys (Stage 2)
+
+| Field | Meaning |
+|---|---|
+| `passkeys[]` | `{id, label, site, created_at, last_used_at}` for each trusted, active passkey. No key material. |
+| `count` | Number of trusted passkeys. |
+| `untrusted_count` | Passkey rows not on the trust chain (added without an existing passkey's sign-off). They are ignored; the page warns about them. |
 
 ### `GET /gate-decisions` — Type 1 gate audit log (Stage 1, warn/observe only)
 Query param: `limit` (integer 0–100, default 50). Returns the newest

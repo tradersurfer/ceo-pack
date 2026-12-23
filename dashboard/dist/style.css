@@ -1677,3 +1677,9 @@
   text-underline-offset: 3px;
   white-space: normal;
 }
+
+/* Stage 2 part 1: owner passkeys on the Approvals tab. */
+.ceo-pack .ceo-passkeys { margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--color-border, rgba(127,127,127,.25)); }
+.ceo-pack .ceo-passkey-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.ceo-pack .ceo-passkey-add input { min-width: 0; flex: 1 1 220px; max-width: 360px; }
+.ceo-pack .ceo-passkey-add .ceo-note { flex-basis: 100%; margin: 0; }

@@ -40,12 +40,13 @@ def _audit(
     approved_by: Optional[str] = None,
     reason: Optional[str] = None,
     args_preview: Optional[str] = None,
+    passkey: Optional[str] = None,
 ) -> None:
     """Best-effort audit write; never raises (log_gate_decision already
     swallows its own errors)."""
     _tasks.log_gate_decision(
         decision=decision, tool_name=tool_name, args_hash=args_hash,
-        args_preview=args_preview,
+        args_preview=args_preview, passkey=passkey,
         task_id=task_id, token_id=token_id, approved_by=approved_by,
         actor="gate", session_id=session_id, reason=reason, mode="warn",
         db_path=db_path,
@@ -86,7 +87,7 @@ _OWN_TOOLS = frozenset({
     "ceo_daily_check", "ceo_performance_check", "ceo_status_check",
     "ceo_roster", "ceo_task_create", "ceo_task_status", "ceo_task_list",
     "ceo_task_assign", "ceo_task_complete", "ceo_run_create",
-    "ceo_run_status", "ceo_board_plan", "ceo_board_start",
+    "ceo_run_status", "ceo_board_plan", "ceo_board_start", "ceo_goal_draft",
 })
 
 
@@ -241,21 +242,27 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
             use = _tasks.note_token_match(token.get("token_id"), session_id, db_path=db_path)
         except Exception:
             use = "first"   # cannot record the use: report the match as before
+        # Stage 2 part 1: record whether the owner's passkey signed this
+        # ticket (ok | none | invalid). Warn mode: nothing depends on it yet.
+        try:
+            passkey = _tasks.ticket_passkey_state(token, db_path)
+        except Exception:
+            passkey = "invalid"
         if use in ("repeat", "other_session"):
             reason = "token_used" if use == "repeat" else "token_session_mismatch"
             _audit(decision="would_block", tool_name=tool_name, args_hash=args_hash,
                    task_id=token.get("task_id"), token_id=token.get("token_id"),
                    approved_by=token.get("approved_by"), session_id=session_id,
-                   reason=reason, db_path=db_path)
+                   reason=reason, db_path=db_path, passkey=passkey)
             return {"decision": "would_block", "reason": reason, "token_id": token.get("token_id"),
-                    "task_id": token.get("task_id"), "mode": "warn"}
+                    "task_id": token.get("task_id"), "mode": "warn", "passkey": passkey}
         _audit(decision="would_allow", tool_name=tool_name, args_hash=args_hash,
                task_id=token.get("task_id"), token_id=token.get("token_id"),
                approved_by=token.get("approved_by"), session_id=session_id,
-               reason="token_match", db_path=db_path)
+               reason="token_match", db_path=db_path, passkey=passkey)
         return {"decision": "would_allow", "reason": "token_match",
                 "token_id": token.get("token_id"), "task_id": token.get("task_id"),
-                "mode": "warn"}
+                "mode": "warn", "passkey": passkey}
 
     # Step 2: Type 1 or not (narrow net; an unreadable payload is Type 1).
     is_type1, uncertain, strict_hit = _classify_ex(tool_name, args)

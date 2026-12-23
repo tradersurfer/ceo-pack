@@ -89,6 +89,8 @@ class ChatBinStaticGuards(unittest.TestCase):
             "/tasks/{task_id}/verify",   # owner-only, 0.6.2 (review #21)
             "/chat/turn",
             "/seats/{seat}/profile",
+            "/gate/settings/begin",   # owner-only, Stage 2 passkeys
+            "/gate/settings/finish",   # owner-only, Stage 2 passkeys
             "/org/mode",
             "/org/on",
             "/runs/{run_id}/confirm",    # owner-only, 0.7 goal intake

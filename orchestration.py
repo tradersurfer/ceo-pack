@@ -506,6 +506,9 @@ def roster_snapshot():
                      if seat in SEAT_BINDINGS},
         "business_name": INSTALL.get("business_name", ""),
         "owner_name": INSTALL.get("owner_name", ""),
+        # Shown on the dashboard only; the gate never reads these back.
+        "gate": {"policy": INSTALL.get("gate_policy", "narrow"),
+                 "allow_tools": list(INSTALL.get("gate_allow_tools") or ())},
     }
 
 
@@ -1583,6 +1586,15 @@ def apply_install_config(cfg):
         else:
             INSTALL["gate_allow_tools"] = tuple(sorted(set(names)))
             applied.append("gate_allow_tools")
+            try:
+                from .gate_paths import voids_gate
+            except ImportError:
+                from gate_paths import voids_gate
+            risky = [n for n in INSTALL["gate_allow_tools"] if voids_gate(n)]
+            if risky:
+                notes.append("gate_allow_tools lists %s: a tool that can run commands or write files can "
+                             "rewrite the gate itself. It still needs a ticket until the owner signs it "
+                             "with a passkey on the dashboard's Approvals tab." % ", ".join(risky))
     if cfg.get("approval_required") is False:
         notes.append("approval_required=false was NOT applied: Type 1 actions always stop for the owner.")
     aliases = {}

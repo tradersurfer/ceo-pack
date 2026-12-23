@@ -301,6 +301,49 @@ const STATUS_LABEL = {
               "You'll be asked twice: once to make the new passkey, then with a passkey you already have, to OK adding it.") : null));
   }
 
+  // Stage 2 part 2: tools on the allow list that could rewrite the safety
+  // check itself. Shown only when there is something to say.
+  function SafetyPanel(props) {
+    var s = props.settings;
+    if (props.error) return h("p", { className: "ceo-warn" }, "Couldn't load your safety settings: " + props.error);
+    if (!s) return null;
+    // The allow list only does anything under the strict policy.
+    var strict = s.policy === "strict" || s.signed_mode === "block";
+    var risky = strict ? (s.risky_tools || []) : [], signed = s.signed_allow || [];
+    var unsigned = risky.filter(function (t) { return !t.signed; }).map(function (t) { return t.tool; });
+    if (!risky.length && !signed.length && !s.invalid_count) return null;
+    var busy = props.busy === "gate:allow";
+    return h("div", { className: "ceo-passkeys" },
+      h("h3", null, "Tools that can get around the safety check"),
+      s.invalid_count
+        ? h("p", { className: "ceo-warn" }, "Some saved safety settings weren't signed by your passkey, so they're ignored. " +
+            "If you didn't expect this, something wrote to the task board directly.")
+        : null,
+      unsigned.length
+        ? h("div", null,
+            h("p", { className: "ceo-warn" }, "Your settings let the agent use " + unsigned.join(", ") + " without asking. " +
+              "A tool like that can run commands or change files, including the safety check's own files. " +
+              "If you allow it, the safety check can no longer protect you."),
+            h("p", { className: "ceo-note" }, props.canSign
+              ? "It still counts as needing your OK until you allow it with your passkey."
+              : "It still counts as needing your OK. To allow it, set up a passkey above first."),
+            props.canSign
+              ? h(Button, { className: "ceo-reject", disabled: busy,
+                  onClick: function () { props.onSign(signed.concat(unsigned)); } },
+                  busy ? "Waiting for your passkey…" : "Allow anyway, with my passkey")
+              : null)
+        : null,
+      signed.length
+        ? h("div", null,
+            h("p", { className: "ceo-warn" }, "You allowed " + signed.join(", ") + " without asking. " +
+              "While that stands, the safety check can't fully protect you."),
+            props.canSign
+              ? h(Button, { className: "ceo-approve", disabled: busy, onClick: function () { props.onSign([]); } },
+                  busy ? "Waiting for your passkey…" : "Stop allowing")
+              : h("p", { className: "ceo-note" }, "To stop, open the dashboard where your passkey works."))
+        : null);
+  }
+
   function timeOrUnknown(iso) {
     if (!iso) return "unknown";
     try { return isoTimeAgo(iso); } catch (_e) { return iso; }
@@ -2558,6 +2601,7 @@ function createCeoChatWire(deps) {
         activity: fetchJSON(API + "/activity"),
         brief: fetchJSON(API + "/brief/daily"),
         passkeys: fetchJSON(API + "/passkeys"),
+        gateSettings: fetchJSON(API + "/gate/settings"),
         approvals: fetchJSON(API + "/approvals"),
         runs: fetchJSON(API + "/runs?limit=20"),
         org: fetchJSON(API + "/org"),
@@ -2651,6 +2695,7 @@ function createCeoChatWire(deps) {
     var activity = (data && data.activity) || null;
     var dailyBrief = (data && data.brief) || null;
     var passkeys = (data && data.passkeys) || null;
+    var gateSettings = (data && data.gateSettings) || null;
     var approvals = (data && data.approvals) || null;
     var runs = ((data && data.runs) || {}).runs || [];
 
@@ -2916,6 +2961,14 @@ function createCeoChatWire(deps) {
       doWrite("passkey:remove:" + credId, postJSON("/passkeys/remove/begin", { credential_id: credId, origin: pageOrigin() }).then(function (b) {
         return pkGet(b.options).then(function (cred) {
           return postJSON("/passkeys/remove/finish", { challenge_id: b.challenge_id, credential: cred });
+        });
+      }));
+    }
+
+    function signAllowed(tools) {
+      doWrite("gate:allow", postJSON("/gate/settings/begin", { kind: "allow", value: tools, origin: pageOrigin() }).then(function (b) {
+        return pkGet(b.options).then(function (cred) {
+          return postJSON("/gate/settings/finish", { challenge_id: b.challenge_id, credential: cred });
         });
       }));
     }
@@ -3231,7 +3284,8 @@ function createCeoChatWire(deps) {
             }))
           : h(EmptyState, null, "Nothing approved or rejected yet."),
         h("p", { className: "ceo-note" }, approvals.decisions_note || ""),
-        h(PasskeyPanel, { passkeys: passkeys, error: errors.passkeys, busy: writeBusy, onAdd: addPasskey, onRemove: removePasskey }));
+        h(PasskeyPanel, { passkeys: passkeys, error: errors.passkeys, busy: writeBusy, onAdd: addPasskey, onRemove: removePasskey }),
+        h(SafetyPanel, { settings: gateSettings, error: errors.gateSettings, busy: writeBusy, canSign: canUsePasskey(passkeys), onSign: signAllowed }));
     }
 
     var pendingCount = approvals ? (approvals.pending_count || 0) : 0;

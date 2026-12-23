@@ -59,6 +59,8 @@ ever returned. A `POST`/`PUT`/`PATCH`/`DELETE` to any other path returns
 | `POST /passkeys/register/endorse` | `tasks.endorse_passkey_registration` | Body `{challenge_id, credential}` (an assertion by an existing passkey over the new key) → `{status: "enrolled", passkey}`. |
 | `POST /passkeys/remove/begin` | `tasks.begin_passkey_removal` | Body `{credential_id, origin}` → `{challenge_id, options}`. |
 | `POST /passkeys/remove/finish` | `tasks.finish_passkey_removal` | Body `{challenge_id, credential}` (an assertion by any of the owner's passkeys) → `{status: "removed", id}`. |
+| `POST /gate/settings/begin` | `tasks.begin_gate_setting` | Stage 2 part 2. Body `{kind: "allow", value: [tool names], origin}`; any other `kind` → 400. `value` is the full list of shell / file-write tools that may run without a ticket (at most 20; `[]` = none). A bad list, or no passkey for this origin's host → 409. Returns `{challenge_id, options}`. |
+| `POST /gate/settings/finish` | `tasks.finish_gate_setting` | Body `{challenge_id, credential}` → `{status: "saved", kind, value, seq}`. A bad or reused answer, or settings that changed meanwhile → 409 and nothing changes. |
 | `POST /tasks/{id}/reject` | `tasks.update_task_status(…, "rejected")` | Task must exist → 404. Must be `proposed` → 409. Optional body `{note?}`. History actor `"owner (dashboard)"`. Terminal — nothing exits `rejected`. |
 | `POST /tasks/{id}/assign` | `tasks.try_assign_task` | Body `{owner, model_route?}`. Owner is required text → 400 (mirrors the chat tool, which takes any owner text; the UI offers seats). Task must exist → 404. Status must be `approved`/`proposed` → 409; a task already `assigned` to the SAME owner returns 200 unchanged (idempotent re-assign); assigned to a DIFFERENT owner → 409, owner unchanged, no overwrite. History actor `"owner (dashboard)"`. |
 | `POST /runs/{id}/confirm` | `tasks.confirm_goal` | Goal intake (v0.7). Body `{confirm}`: the draft's confirm code (from `GET /approvals` → `goal_drafts[].confirm_code`). Unknown run → 404. Not a draft (already confirmed or discarded) → 409. Wrong code (the draft changed, or a typo) → 409. Creates every drafted task and its dependencies in one transaction; ordinary tasks are assigned to their seat's owner, Type 1 tasks stay `proposed` for approval. Returns `{run_id, task_ids, assigned, awaiting_approval}`. History actor `"owner (dashboard)"`. |
@@ -290,15 +292,27 @@ minted (Stage 1 gate, warn mode — see `GET /gate-decisions`).
 | `count` | Number of trusted passkeys. |
 | `untrusted_count` | Passkey rows not on the trust chain (added without an existing passkey's sign-off). They are ignored; the page warns about them. |
 
+### `GET /gate/settings` — safety settings the owner signed (Stage 2 part 2)
+
+| Field | Meaning |
+|---|---|
+| `policy` | `narrow` or `strict`, from the agent's install config (display only). |
+| `signed_mode` | `null`, `warn` or `block`: the last mode signed with a passkey. No page writes one yet. |
+| `signed_allow[]` | Shell / file-write tools the owner signed to run without a ticket. |
+| `risky_tools[]` | `{tool, signed}` for each such tool in the install config's `gate_allow_tools`. |
+| `invalid_count` | Rows with no valid passkey signature. They are ignored; the page warns about them. |
+
 ### `GET /gate-decisions` — Type 1 gate audit log (Stage 1, warn/observe only)
 Query param: `limit` (integer 0–100, default 50). Returns the newest
 `gate_audit` rows first: `at`, `decision` (`would_allow` | `would_block` |
-`token_minted` | `token_revoked` | `hook_error`), `tool_name`,
+`token_minted` | `token_revoked` | `hook_error` | `gate_setting` |
+`settings_rolled_back`), `tool_name`,
 `args_hash` (SHA-256 of the canonical arguments — never the values),
 `task_id`, `token_id`, `approved_by`, `actor`, `session_id`, `reason`
 (`token_match` | `no_token` | `token_expired` | `token_used` |
 `token_revoked` | `modified_arguments` | `registry_unavailable` |
-`hook_error` | `uncertain_classification`), `mode` (`"warn"` in Stage 1).
+`hook_error` | `uncertain_classification` | `strict_policy` |
+`protected_path` | `passkey_required` | `allow_list_unsigned`), `mode` (`"warn"` in Stage 1).
 Warn mode is NOT enforcement: `would_block` means the gate would have
 stopped the call under Stage 2 rules; nothing was actually blocked and
 no ticket was consumed.

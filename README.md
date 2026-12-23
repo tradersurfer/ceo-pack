@@ -64,6 +64,8 @@ CEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent wor
 
 **Coming next: approve with a passkey.** On the dashboard's Approvals tab you can set up a passkey (Face ID, Touch ID, Windows Hello or a security key). Approvals you make on the dashboard are then signed by your device, which the agent can't do even though it can read every file. For now this is recorded, not required: the safety check still warns and never blocks. Open the dashboard at `http://localhost:<port>` (not 127.0.0.1) to use passkeys.
 
+The safety check also watches its own files now: a call that names the plugin folder, the task board or Hermes' settings is always flagged, and letting a shell or file-writing tool run without asking takes your passkey, not just a line in the settings.
+
 **Get connected now shows versions.** Each seat's pill shows the CEO Pack version it runs. When a seat is behind, the card shows Hermes' own update command (`--force`, pinned) for you to run.
 
 ## What's new in v0.6.0

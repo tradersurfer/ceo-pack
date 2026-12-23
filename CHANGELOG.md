@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Stage 2, part 2: the safety check guards itself.** Still warn-only: nothing is blocked.
+  - Calls that name the gate's own files (plugin folder, registry, ticket key, seat map, Hermes' config) are always Type 1 (`protected_path`), even for allow-listed tools, and only a passkey-signed ticket covers them (`passkey_required`). New `gate_paths.py`.
+  - **Changed:** under `gate_policy: strict`, a shell or file-write tool in `gate_allow_tools` keeps needing a ticket (`allow_list_unsigned`) until the owner signs it with a passkey on the Approvals tab, after a plain warning. Other listed tools are unaffected.
+  - Registry schema v8: `gate_settings`, append-only passkey-signed records for the allow list and the warn/block mode (the mode switch itself comes with part 3). The running gate notices when they are rolled back.
+  - Every gate decision carries `stage2` (`allow` / `block`): what block mode would do. Anything the gate can't decide is `block`.
+  - New routes: `GET /gate/settings`, `POST /gate/settings/{begin,finish}`. Tests: `tests/test_stage2_hardening.py`.
 - **Stage 2, part 1: approve with a passkey.** The first step from a warn-only gate to one that blocks (design signed off Dec 22).
   - The dashboard's Approvals tab has "Approve with a passkey": set one up with Face ID, Touch ID, Windows Hello or a security key, name it, and remove it later (removing takes a passkey). Every passkey after the first must be OK'd with one you already have.
   - With a passkey set up, "Approve" on the dashboard asks for it. The passkey signs exactly that task's action and the ticket's expiry; the ticket keeps the signature. Plain approvals (chat, slash commands, the Desktop page, a browser without passkeys) still work: nothing requires a passkey yet.

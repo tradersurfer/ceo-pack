@@ -537,7 +537,7 @@ class TestMigration(GateBase):
         with _db(self.db) as conn:
             version = conn.execute(
                 "SELECT version FROM schema_version LIMIT 1").fetchone()[0]
-        self.assertEqual(version, 7)   # v1 -> v2 -> v3 (previews) -> v4 (ticket binding) -> v5 (signed tickets) -> v6 (kanban links) -> v7 (passkeys)
+        self.assertEqual(version, 8)   # v1 -> v2 -> v3 (previews) -> v4 (ticket binding) -> v5 (signed tickets) -> v6 (kanban links) -> v7 (passkeys) -> v8 (gate settings)
         self.assertTrue(self.approve_task(old_task))
         self.assertEqual(
             tasks_mod.get_task(old_task, db_path=self.db)["status"], "approved")
@@ -548,13 +548,13 @@ class TestMigration(GateBase):
             new_task, ACTION_TOOL,
             tasks_mod.canonical_args_hash(ACTION_ARGS), db_path=self.db))
 
-    def test_fresh_db_is_schema_v7(self):
+    def test_fresh_db_is_schema_v8(self):
         with _db(self.db) as conn:
             version = conn.execute(
                 "SELECT version FROM schema_version LIMIT 1").fetchone()[0]
             tables = {r[0] for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()}
-        self.assertEqual(version, 7)
+        self.assertEqual(version, 8)
         self.assertIn("approval_tokens", tables)
         self.assertIn("passkeys", tables)
         self.assertIn("gate_audit", tables)

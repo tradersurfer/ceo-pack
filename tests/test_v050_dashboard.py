@@ -458,6 +458,8 @@ class TestErrorsVisible(DashboardBase):
         posts = sorted(p for m, p in _routes() if m == {"POST"})
         self.assertEqual(posts, [
             "/chat/turn",
+            "/gate/settings/begin",   # owner-only, Stage 2 passkeys
+            "/gate/settings/finish",   # owner-only, Stage 2 passkeys
             "/org/mode",
             "/org/on",
             "/passkeys/register/begin",   # owner-only, Stage 2 passkeys
@@ -502,7 +504,7 @@ class TestErrorsVisible(DashboardBase):
         paths = {path for _methods, path in _routes()}
         for expected in ("/", "/summary", "/roster", "/tasks", "/tasks/{task_id}",
                          "/runs", "/runs/{run_id}", "/activity", "/approvals", "/brief/daily",
-                         "/passkeys"):
+                         "/passkeys", "/gate/settings"):
             self.assertIn(expected, paths, expected)
 
 

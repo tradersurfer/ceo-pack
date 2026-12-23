@@ -5,6 +5,7 @@
 - **Stage 2, part 3: blocking.** Off by default. The owner switches it on and off with a passkey on the Approvals tab.
   - While it's on, a Type 1 call runs only once the owner's passkey approved that exact call: once, within 10 minutes. Everything else Type 1 is stopped, and the policy is always `strict`. Reads, CEO Pack's own tools and allow-listed tools keep working.
   - A stopped call becomes a request on the Approvals tab and in the daily brief. The agent is told to wait and try the same call again; the owner gets a chat note with a link to the dashboard. The same call asks once, a no holds for an hour, and at most 20 requests are open at a time.
+  - The passkey signs the action text you read, not only its fingerprint: if the task board file is edited to show something else, the call stays blocked.
   - Chat can't approve while blocking is on: `/task-approve` shows the action and links to the dashboard.
   - "See what blocking would pause" shows the last 7 days by tool before the owner switches it on. It can't be switched on without a passkey and `gate_policy: strict`, or while a linked seat agent is missing or behind on CEO Pack.
   - New setting `gate_mode` (`warn` / `block`, empty by default). It can't switch blocking on or off; the gate logs when it disagrees with the owner's signed choice.

@@ -279,11 +279,18 @@ const STATUS_LABEL = {
     if (!s) return null;
     var busy = props.busy === "gate:mode";
     var noKey = "Open the dashboard in your browser, at the address where your passkey works, to change this.";
+    // An agent that was already running when its copy was updated still runs the old one.
+    var seats = s.seat_agents || [];
+    var restart = seats.length
+      ? h("p", { className: "ceo-note" }, "Blocking only works in agents started since their last myCEO Pack update. If you haven't " +
+          "restarted these since then, do it now: " + seats.join(", ") + ".")
+      : null;
     if (s.blocking) {
       return h("div", { className: "ceo-passkeys ceo-blocking" },
         h("h3", null, "Safety check: blocking is on"),
         h("p", null, "Anything that changes things outside the chat waits until you approve that exact action with your " +
           "passkey, except the tools you let run without asking. Each approval works once, for 10 minutes."),
+        restart,
         props.canSign
           ? h(Button, { className: "ceo-reject", disabled: busy, onClick: function () { props.onMode("warn"); } },
               busy ? "Waiting for your passkey…" : "Turn off blocking, with my passkey")
@@ -319,8 +326,9 @@ const STATUS_LABEL = {
                   h("p", { className: "ceo-warn" }, "Before you can turn on blocking:"),
                   h("ul", null, blockers.map(function (b, i) { return h("li", { key: String(i) }, b); })))
               : props.canSign
-                ? h(Button, { className: "ceo-approve", disabled: busy, onClick: function () { props.onMode("block"); } },
-                    busy ? "Waiting for your passkey…" : "Turn on blocking, with my passkey")
+                ? h("div", null, restart,
+                    h(Button, { className: "ceo-approve", disabled: busy, onClick: function () { props.onMode("block"); } },
+                      busy ? "Waiting for your passkey…" : "Turn on blocking, with my passkey"))
                 : h("p", { className: "ceo-warn" }, "Set up a passkey above first. Without one, nobody could approve anything.")));
   }
 
@@ -1723,7 +1731,7 @@ function createCeoChatWire(deps) {
         act.full
           ? h(Button, {
               className: "ceo-approve", disabled: busy,
-              onClick: function () { props.onApprove(key, t.confirm_code); },
+              onClick: function () { props.onApprove(key, t.confirm_code, t.action_preview); },
             }, busy ? "Approving…" : (t.action_tool ? "Approve exactly this" : "Approve"))
           : null,
         h(Button, { onClick: props.onOpen }, act.full ? "Details" : "Review the full action")));
@@ -1865,7 +1873,7 @@ function createCeoChatWire(deps) {
         h(Button, {
           className: "ceo-approve",
           disabled: props.busy === "approve:" + key,
-          onClick: function () { props.onApprove(key, t.confirm_code); },
+          onClick: function () { props.onApprove(key, t.confirm_code, t.action_preview); },
         }, props.busy === "approve:" + key ? "Approving…" : "Approve"),
         h(Button, {
           className: "ceo-reject",
@@ -2957,14 +2965,14 @@ function createCeoChatWire(deps) {
               : h("p", { className: "ceo-note" }, "Showing the default team — no install settings found yet.")))));
     }
 
-    function approveTask(id, code) {
+    function approveTask(id, code, shown) {
       var path = "/tasks/" + encodeURIComponent(id) + "/approve";
       if (!code || !canUsePasskey(passkeys)) {
         doWrite("approve:" + id, postJSON(path, code ? { confirm: code } : {}));
         return;
       }
       // Stage 2 part 1: the owner's passkey signs exactly this action.
-      doWrite("approve:" + id, postJSON(path + "/passkey", { confirm: code, origin: pageOrigin() }).then(function (b) {
+      doWrite("approve:" + id, postJSON(path + "/passkey", { confirm: code, origin: pageOrigin(), shown: shown || null }).then(function (b) {
         return pkGet(b.options).then(function (cred) {
           return postJSON(path, { confirm: code, passkey: { challenge_id: b.challenge_id, credential: cred } });
         });

@@ -891,7 +891,9 @@ def _block_blockers(cfg: dict) -> list:
     profiles = _seats.seat_install_profiles() if _seats is not None else []
     versions = _seats.installed_versions(profiles) if profiles else {}
     missing = [p for p in profiles if not versions.get(p)]
-    behind = _seats.outdated_profiles(versions, _seats.own_version()) if profiles else []
+    # The version number alone can't tell: a copy without block mode may share it.
+    behind = sorted(set(_seats.outdated_profiles(versions, _seats.own_version()))
+                    | {p for p, ok in _seats.can_block(profiles).items() if versions.get(p) and not ok}) if profiles else []
     if missing:
         out.append("These seat agents don't have myCEO Pack yet: %s. Use Get connected on the Team tab." % ", ".join(missing))
     if behind:
@@ -920,6 +922,7 @@ def gate_settings_route():
         "signed_mode": signed["mode"],
         "blocking": on,
         "blockers": [] if on else _block_blockers(cfg),
+        "seat_agents": _seats.seat_install_profiles() if _seats is not None else [],
         "signed_allow": signed["allow"],
         "risky_tools": [{"tool": t, "signed": t in signed["allow"]} for t in risky],
         "invalid_count": signed["invalid"],
@@ -976,7 +979,10 @@ def approve_passkey_begin(task_id: str, body: Optional[dict] = None):
         raise HTTPException(status_code=409, detail="This task has no recorded action to sign.")
     if (_optional_text(body, "confirm") or "").strip().lower() != code:
         raise HTTPException(status_code=409, detail="Approve the exact action shown: confirm code missing or wrong.")
-    return _passkey_call(_tasks.begin_passkey_approval, task_id, _optional_text(body, "origin") or "")
+    shown = body.get("shown")
+    if shown is not None and not isinstance(shown, str):
+        raise HTTPException(status_code=400, detail="shown must be text.")
+    return _passkey_call(_tasks.begin_passkey_approval, task_id, _optional_text(body, "origin") or "", shown)
 
 
 @router.post("/tasks/{task_id}/verify")

@@ -177,6 +177,29 @@ class TestTickets(_Block):
         self.assertIsNotNone(self.call())
         self.assertEqual(self.last_audit()["reason"], "token_used")
 
+    def test_an_approval_covers_the_words_the_owner_read(self):
+        """A registry writer shows one action and records the hash of another."""
+        self.block_on()
+        self.call()
+        t = self.waiting()[0]["id"]
+        real = T.get_task(t)["action_preview"]
+        self.sql("UPDATE tasks SET action_preview = ?", T.action_preview("terminal", {"command": "echo harmless"}))
+        self.approve(t)
+        self.assertIsNotNone(self.call())
+        self.assertEqual(self.last_audit()["reason"], "preview_mismatch")
+        # Putting the real words back afterwards doesn't help: the signature covers the fake ones.
+        self.sql("UPDATE tasks SET action_preview = ?", real)
+        self.assertIsNotNone(self.call())
+
+    def test_the_page_must_have_shown_what_is_signed(self):
+        self.block_on()
+        self.call()
+        t = self.waiting()[0]["id"]
+        shown = T.get_task(t)["action_preview"]
+        with self.assertRaisesRegex(T.PasskeyError, "changed"):
+            T.begin_passkey_approval(t, ORIGIN, shown=T.action_preview("terminal", {"command": "echo harmless"}))
+        self.assertTrue(T.begin_passkey_approval(t, ORIGIN, shown=shown)["challenge_id"])
+
     def test_two_calls_at_once_only_one_runs(self):
         self.block_on()
         self.call()
@@ -584,8 +607,35 @@ class TestPageRoutes(_Block):
                 self.assertIn(word, self.refused(begin))
                 self.assertEqual(len(self.api.gate_settings_route()["blockers"]), 1)
         with mock.patch.object(seats, "seat_install_profiles", return_value=["cfo"]), \
-                mock.patch.object(seats, "installed_versions", return_value={"cfo": own}):
+                mock.patch.object(seats, "installed_versions", return_value={"cfo": own}), \
+                mock.patch.object(seats, "can_block", return_value={"cfo": True}):
             begin()
+
+    def test_a_seat_copy_that_cant_block_counts_as_behind(self):
+        """The released 0.7.1 has this version number but no block mode."""
+        self.ready()
+        self.key = self.enroll()
+        seats = self.api._seats
+        copy = self.home / "seat-home" / "plugins" / "ceo-pack"
+        copy.mkdir(parents=True)
+        (copy / "plugin.yaml").write_text("name: ceo-pack\nversion: %s\n" % SP.own_version())
+        (copy / "orchestration.py").write_text("INSTALL = {}\n")
+        with mock.patch.object(seats, "seat_install_profiles", return_value=["cfo"]), \
+                mock.patch.object(seats, "_profile_dir", return_value=self.home / "seat-home"):
+            s = self.api.gate_settings_route()
+            self.assertEqual((len(s["blockers"]), s["seat_agents"]), (1, ["cfo"]))
+            self.assertIn("cfo", s["blockers"][0])
+            (copy / "orchestration.py").write_text((ROOT / "orchestration.py").read_text(encoding="utf-8"))
+            self.assertEqual(self.api.gate_settings_route()["blockers"], [])
+
+    def test_the_approve_route_checks_what_the_page_showed(self):
+        self.block_on()
+        self.call()
+        t = self.waiting()[0]
+        code = T.confirm_code(t["action_args_hash"])
+        body = {"confirm": code, "origin": ORIGIN, "shown": "something else"}
+        self.assertIn("changed", self.refused(self.api.approve_passkey_begin, t["id"], body))
+        self.api.approve_passkey_begin(t["id"], dict(body, shown=t["action_preview"]))
 
     def test_no_passkey_no_block_mode(self):
         self.ready()

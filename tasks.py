@@ -3106,10 +3106,20 @@ def finish_passkey_removal(challenge_id: Any, response: Any, db_path: Optional[s
     return {"status": "removed", "id": pl["credential_id"]}
 
 
-def begin_passkey_approval(task_id: str, origin: str, db_path: Optional[str] = None) -> dict:
+def preview_hash(preview: Optional[str]) -> str:
+    """Fingerprint of the redacted action text the owner reads."""
+    return hashlib.sha256((preview or "").encode("utf-8", "replace")).hexdigest()
+
+
+def begin_passkey_approval(task_id: str, origin: str, shown: Optional[str] = None,
+                           db_path: Optional[str] = None) -> dict:
     """WebAuthn request options for approving one task's recorded action.
     The passkey signs the task, the tool, the arguments hash, a nonce and
-    the ticket's expiry — the exact ticket that approval will mint."""
+    the ticket's expiry — the exact ticket that approval will mint — and
+    the fingerprint of the action text the owner reads. In block mode the
+    gate compares that text with the real call, so a registry edit can't
+    show one action and approve another. ``shown``: the text the page had
+    on screen; refused when the task has another one by now."""
     w = _wa()
     try:
         rp_id = w.origin_rp_id(origin)
@@ -3123,6 +3133,8 @@ def begin_passkey_approval(task_id: str, origin: str, db_path: Optional[str] = N
             raise PasskeyError("This task isn't waiting for your approval.")
         if not (task["action_tool"] and task["action_args_hash"]):
             raise PasskeyError("This task has no recorded action to sign.")
+        if shown is not None and shown != task["action_preview"]:
+            raise PasskeyError("This action changed since the page loaded. Reload the page and read it again.")
         keys = _keys_for(conn, rp_id)
         if not keys:
             raise PasskeyError("No approval passkey is set up for this address yet.")
@@ -3131,6 +3143,7 @@ def begin_passkey_approval(task_id: str, origin: str, db_path: Optional[str] = N
         cid, _p, ch = _issue_challenge(conn, "approve", {
             "task_id": task_id, "tool_name": task["action_tool"],
             "args_hash": task["action_args_hash"], "expires_at": expires,
+            "preview_sha256": preview_hash(task["action_preview"]),
         }, origin)
     return {"challenge_id": cid, "options": _assertion_options(ch, rp_id, keys)}
 

@@ -539,7 +539,13 @@ def _decide_block(tool_name: Any, args: Any, session_id: Optional[str], db_path:
     failed = None
     for token in tokens:
         state = _tasks.ticket_passkey_state(token, db_path)
-        why = _spend(token, session_id, db_path, seats) if state == "ok" else "passkey_required"
+        if state != "ok":
+            why = "passkey_required"
+        elif json.loads(token["passkey_payload"]).get("preview_sha256") != \
+                _tasks.preview_hash(_tasks.action_preview(tool_name, args)):
+            why = "preview_mismatch"   # the owner read something else than this call
+        else:
+            why = _spend(token, session_id, db_path, seats)
         if why is None:
             return done("allowed", "token_match", token, state)
         if failed is None or failed[0] == "passkey_required":

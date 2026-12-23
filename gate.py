@@ -8,6 +8,12 @@ directive here, behind an explicit config switch; until then, nothing
 in this module can stop a call, and warn mode is never described as
 enforcement.
 
+Stage 2 is being built in parts (docs/SECURITY.md), still warn-only: calls
+that name the gate's own files are Type 1 (gate_paths.py), the settings
+that could switch the gate off count only when a passkey signed them
+(signed_settings), and every decision says what block mode would do
+(``stage2``).
+
 The hook must never raise: the host ignores a raising hook, so every
 failure path here ends in None (Stage 2 will return block on internal
 error instead — fail closed — but Stage 1 cannot block, so it logs
@@ -18,6 +24,7 @@ of the canonical arguments, computed in tasks.py.
 """
 
 import logging
+import threading
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -25,8 +32,10 @@ logger = logging.getLogger(__name__)
 
 try:
     from . import tasks as _tasks
+    from . import gate_paths as _paths
 except ImportError:  # direct-module load (tests load files individually)
     import tasks as _tasks
+    import gate_paths as _paths
 
 
 def _audit(
@@ -111,8 +120,62 @@ def _is_type1(tool_name: str, args: Any) -> bool:
       planning fields infer_risk reads, so the old check saw nothing.
 
     No name-only rule for host tools in Stage 1. A classification failure
-    raises and becomes a hook_error decision upstream."""
-    return _classify(tool_name, args)[0]
+    raises and becomes a hook_error decision upstream.
+
+    A call that names one of the gate's own files is Type 1 too (gate_paths)."""
+    return _classify(tool_name, args)[0] or _protected(tool_name, args) is not None
+
+
+def _protected(tool_name: str, args: Any, db_path: Optional[str] = None) -> Optional[str]:
+    """Stage 2 part 2: does this call name a file that controls the gate?
+    CEO Pack's own tools only plan and record, so their text never counts."""
+    if tool_name in _OWN_TOOLS:
+        return None
+    return _paths.protected_hit(tool_name, args, db_path)
+
+
+# ---------- Settings the owner signed with a passkey (Stage 2 part 2) ----------
+#
+# What this process has already seen signed, per registry. An agent that
+# deletes the newest record, or swaps the passkey list, can't roll the gate
+# back while the gate runs. A restart forgets this (known limit).
+_SEEN: dict = {}
+_SEEN_LOCK = threading.Lock()
+
+
+def signed_settings(db_path: Optional[str] = None) -> dict:
+    """{"mode": None | "warn" | "block", "allow": frozenset, "state":
+    "ok" | "unreadable" | "rolled_back"}. Never raises.
+
+    When the registry can't be read, or its signed records went backwards,
+    the last mode this process saw stands and no shell / file-write tool is
+    allow-listed: both answers are the stricter one."""
+    try:
+        key = str(_tasks._resolve_db_path(db_path))
+    except Exception:
+        key = str(db_path)
+    with _SEEN_LOCK:
+        seen = _SEEN.get(key)
+        try:
+            cur = _tasks.signed_gate_settings(db_path)
+        except FileNotFoundError:
+            # No registry yet (or it was deleted): nothing signed to read.
+            cur = {"mode": None, "mode_seq": 0, "allow": [], "allow_seq": 0, "root": None}
+        except Exception:
+            return {"mode": seen["mode"] if seen else None, "allow": frozenset(), "state": "unreadable"}
+        if seen and ((seen["root"] and cur["root"] != seen["root"])
+                     or cur["mode_seq"] < seen["mode_seq"] or cur["allow_seq"] < seen["allow_seq"]):
+            first, seen["reported"] = not seen.get("reported"), True
+            result = {"mode": seen["mode"], "allow": frozenset(), "state": "rolled_back"}
+        else:
+            first = False
+            _SEEN[key] = dict(cur, reported=False)
+            result = {"mode": cur["mode"], "allow": frozenset(cur["allow"]), "state": "ok"}
+    if first:
+        logger.warning("CEO Pack gate: the signed safety settings went backwards; keeping the last ones seen.")
+        _audit(decision="settings_rolled_back", tool_name=None, args_hash=None, session_id=None,
+               reason="signed_settings_missing", db_path=db_path)
+    return result
 
 
 def _classify(tool_name: str, args: Any) -> tuple:
@@ -123,7 +186,10 @@ def _classify(tool_name: str, args: Any) -> tuple:
     return is_type1, uncertain
 
 
-def _policy() -> str:
+def _policy(signed: Optional[dict] = None) -> str:
+    # Signed block mode means strict: editing gate_policy can't loosen it.
+    if signed and signed.get("mode") == "block":
+        return "strict"
     try:
         p = _orch().INSTALL.get("gate_policy", "narrow")
     except Exception:
@@ -131,22 +197,34 @@ def _policy() -> str:
     return p if p in ("narrow", "strict") else "narrow"
 
 
-def _strict_type1(tool_name: str) -> bool:
+def _listed(tool_name: str) -> bool:
+    try:
+        return tool_name in set(_orch().INSTALL.get("gate_allow_tools") or ())
+    except Exception:
+        return False
+
+
+def _strict_type1(tool_name: str, signed: Optional[dict] = None) -> bool:
     """Strict policy (security review #15): default-deny. Any tool that
     can change something — effect-capable core tools and every connector,
     MCP or unknown tool — is Type 1 unless the owner listed it in
     gate_allow_tools. Read-only core tools and CEO Pack's own tools stay
-    Type 2."""
-    if _policy() != "strict" or _watch_reason(tool_name) is None:
+    Type 2. A call with no tool name can't be judged, so it is Type 1.
+
+    Stage 2 part 2: a shell or file-write tool also needs the owner's
+    passkey on the list (``signed["allow"]``); config alone isn't enough."""
+    if _policy(signed) != "strict":
         return False
-    try:
-        allowed = set(_orch().INSTALL.get("gate_allow_tools") or ())
-    except Exception:
-        allowed = set()
-    return tool_name not in allowed
+    if not tool_name:
+        return True
+    if _watch_reason(tool_name) is None:
+        return False
+    if not _listed(tool_name):
+        return True
+    return _paths.voids_gate(tool_name) and tool_name not in (signed or {}).get("allow", ())
 
 
-def _classify_ex(tool_name: str, args: Any) -> tuple:
+def _classify_ex(tool_name: str, args: Any, signed: Optional[dict] = None) -> tuple:
     """(is_type1, uncertain, strict_hit)."""
     o = _orch()
     if tool_name in o.APPROVAL_TOOLS or tool_name in o.SIDE_EFFECT_TOOLS:
@@ -157,7 +235,7 @@ def _classify_ex(tool_name: str, args: Any) -> tuple:
     uncertain = getattr(o, "UNCERTAIN_FLAG", None) in flags
     if flags:
         return True, uncertain, False
-    if _strict_type1(tool_name):
+    if _strict_type1(tool_name, signed):
         return True, False, True
     return False, False, False
 
@@ -230,24 +308,37 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
     # Review #29: in seats mode a seat profile only matches its own seat's
     # tickets (the head seat's profile matches all).
     seats = _tasks.caller_seats(db_path)
+    signed = signed_settings(db_path)
+    # Stage 2 part 2: does the call name one of the gate's own files?
+    protected = _protected(tool_name, args, db_path)
     if args_hash is not None and tool_name:
         try:
             token = _tasks.find_live_token(tool_name, args_hash, db_path=db_path, seats=seats)
         except Exception:
             registry_error = True
+    passkey = None
     if token is not None:
+        # Stage 2 part 1: record whether the owner's passkey signed this
+        # ticket (ok | none | invalid).
+        try:
+            passkey = _tasks.ticket_passkey_state(token, db_path)
+        except Exception:
+            passkey = "invalid"
+        if protected and passkey != "ok":
+            # Only the owner's passkey covers a change to the gate's own files.
+            _audit(decision="would_block", tool_name=tool_name, args_hash=args_hash,
+                   task_id=token.get("task_id"), token_id=token.get("token_id"),
+                   approved_by=token.get("approved_by"), session_id=session_id,
+                   reason="passkey_required", db_path=db_path, passkey=passkey)
+            return {"decision": "would_block", "reason": "passkey_required",
+                    "token_id": token.get("token_id"), "task_id": token.get("task_id"),
+                    "mode": "warn", "passkey": passkey, "protected": protected}
         # Review #19: single use, bound to the session of the first match.
         # Stage 1 records the binding and reports what Stage 2 would do.
         try:
             use = _tasks.note_token_match(token.get("token_id"), session_id, db_path=db_path)
         except Exception:
             use = "first"   # cannot record the use: report the match as before
-        # Stage 2 part 1: record whether the owner's passkey signed this
-        # ticket (ok | none | invalid). Warn mode: nothing depends on it yet.
-        try:
-            passkey = _tasks.ticket_passkey_state(token, db_path)
-        except Exception:
-            passkey = "invalid"
         if use in ("repeat", "other_session"):
             reason = "token_used" if use == "repeat" else "token_session_mismatch"
             _audit(decision="would_block", tool_name=tool_name, args_hash=args_hash,
@@ -265,8 +356,8 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
                 "mode": "warn", "passkey": passkey}
 
     # Step 2: Type 1 or not (narrow net; an unreadable payload is Type 1).
-    is_type1, uncertain, strict_hit = _classify_ex(tool_name, args)
-    if not is_type1:
+    is_type1, uncertain, strict_hit = _classify_ex(tool_name, args, signed)
+    if not is_type1 and not protected:
         # Watch data for answer #2: an unflagged call to a tool that can
         # change things gets an "observed" row (tool + args hash + session,
         # never the arguments) so the owner can open that session and judge
@@ -288,19 +379,30 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
             tool_name,
         )
         return {"decision": "would_block", "reason": "registry_unavailable",
-                "token_id": None, "task_id": None, "mode": "warn"}
+                "token_id": None, "task_id": None, "mode": "warn", "protected": protected}
 
     # Step 4: Type 1, registry readable, no live ticket — name the reason.
     reason = _no_token_reason(tool_name, args_hash, db_path, seats)
-    if uncertain and reason == "no_token":
+    if protected and reason == "no_token":
+        reason = "protected_path"
+    elif uncertain and reason == "no_token":
         reason = "uncertain_classification"
+    elif strict_hit and reason == "no_token" and tool_name and _listed(tool_name):
+        reason = "allow_list_unsigned"
     elif strict_hit and reason == "no_token":
         reason = "strict_policy"
     _audit(decision="would_block", tool_name=tool_name, args_hash=args_hash,
            session_id=session_id, reason=reason, db_path=db_path,
            args_preview=_preview(tool_name, args))
     return {"decision": "would_block", "reason": reason, "token_id": None,
-            "task_id": None, "mode": "warn"}
+            "task_id": None, "mode": "warn", "protected": protected}
+
+
+def stage2_outcome(decision: Any) -> str:
+    """What block mode does with a decision: ``allow`` only for a matched
+    ticket or a call that isn't Type 1. Everything else, including an
+    internal error or a decision this code doesn't know, is ``block``."""
+    return "allow" if decision in ("would_allow", "type2") else "block"
 
 
 def decide_pre_tool_call(
@@ -313,14 +415,18 @@ def decide_pre_tool_call(
 
     Returns {"decision": "would_allow" | "would_block" | "type2" |
     "hook_error", "reason": ..., "token_id": ..., "task_id": ...,
-    "mode": "warn"} and writes the matching gate_audit row when the
-    registry can be written. Never raises: any internal error becomes a
-    hook_error decision (logged best-effort) and the call proceeds —
-    warn mode cannot block.
+    "mode": "warn", "stage2": "allow" | "block"} and writes the matching
+    gate_audit row when the registry can be written. ``stage2`` is what
+    block mode would do. Never raises: any internal error becomes a
+    hook_error decision (logged best-effort), ``stage2`` "block" (fail
+    closed), and the call proceeds — warn mode cannot block.
     """
     try:
-        return _decide(tool_name, args, session_id, db_path)
+        out = _decide(tool_name, args, session_id, db_path)
+        out["stage2"] = stage2_outcome(out.get("decision"))
+        return out
     except Exception:
+        logger.exception("CEO Pack gate: could not decide %s; would block (warn mode).", tool_name)
         # The host ignores a raising hook, so the hook must never raise.
         # Stage 1: log hook_error (best effort) and allow. Stage 2 will
         # return {"action": "block", ...} here instead (fail closed).
@@ -332,7 +438,7 @@ def decide_pre_tool_call(
         except Exception:
             pass
         return {"decision": "hook_error", "reason": "hook_error",
-                "token_id": None, "task_id": None, "mode": "warn"}
+                "token_id": None, "task_id": None, "mode": "warn", "stage2": "block"}
 
 
 def _on_pre_tool_call(tool_name: str = "", args: Any = None, session_id: Optional[str] = None, **kwargs) -> None:

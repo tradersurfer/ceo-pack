@@ -24,7 +24,7 @@ DB_NAME = "ceo_pack_tasks.db"
 # Registry schema version. v2 adds the Type 1 gate tables (approval_tokens,
 # gate_audit, tool_intents) and the action_tool / action_args_hash columns
 # on tasks. Migrations are additive only; see _migrate().
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 SCHEMA = """
 PRAGMA journal_mode = WAL;
@@ -166,11 +166,23 @@ CREATE TABLE IF NOT EXISTS passkeys (
     removal TEXT                         -- JSON {payload, response} of the signed removal
 );
 
+-- v8 (Stage 2, part 2): gate settings the owner signed with a passkey.
+-- Append-only; the highest valid seq per kind wins, so an old record put
+-- back in never beats a newer one.
+CREATE TABLE IF NOT EXISTS gate_settings (
+    seq INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,                  -- mode | allow
+    payload TEXT NOT NULL,               -- JSON the passkey signed (kind, value, seq, ...)
+    credential_id TEXT NOT NULL,
+    proof TEXT NOT NULL,                 -- the WebAuthn assertion (JSON, base64url)
+    created_at TEXT NOT NULL
+);
+
 -- v7: one-time WebAuthn challenges (registration, endorsement, approval,
--- removal). The challenge is SHA-256 of payload's canonical JSON.
+-- removal, gate settings). The challenge is SHA-256 of payload's canonical JSON.
 CREATE TABLE IF NOT EXISTS passkey_challenges (
     challenge_id TEXT PRIMARY KEY,
-    purpose TEXT NOT NULL,               -- register | endorse | approve | remove
+    purpose TEXT NOT NULL,               -- register | endorse | approve | remove | gate_setting
     payload TEXT NOT NULL,               -- JSON the passkey will sign
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
@@ -522,6 +534,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE gate_audit ADD COLUMN passkey TEXT")
         conn.execute("DELETE FROM schema_version")
         conn.execute("INSERT INTO schema_version (version) VALUES (7)")
+        version = 7
+    if version < 8:
+        # v8 (Stage 2, part 2): gate_settings comes from SCHEMA above.
+        conn.execute("DELETE FROM schema_version")
+        conn.execute("INSERT INTO schema_version (version) VALUES (8)")
 
 
 def _ensure_unique_keys(conn: sqlite3.Connection) -> None:
@@ -2691,7 +2708,6 @@ def kanban_links_for_run(run_id: str, db_path: Optional[str] = None) -> list:
 
 PASSKEY_CHALLENGE_MINUTES = 5
 PASSKEY_LABEL_MAX = 60
-_PASSKEY_PURPOSES = ("register", "endorse", "approve", "remove")
 
 
 class PasskeyError(ValueError):
@@ -3055,3 +3071,152 @@ def ticket_passkey_state(row: dict, db_path: Optional[str] = None, keys: Optiona
         return "ok"
     except Exception:
         return "invalid"
+
+
+# ---------- Passkey-signed gate settings (Stage 2, part 2) ----------
+#
+# Config files can be edited by the agent, so the two settings that could
+# switch the gate off count only when an owner passkey signed them:
+#
+# - ``mode``: "block" or "warn". The last signed record wins over config.
+# - ``allow``: shell / file-write tools (gate_paths.voids_gate) that may run
+#   without a ticket. Listing one in gate_allow_tools isn't enough.
+#
+# Part 2 records and reads them; nothing blocks yet. The dashboard offers
+# ``allow`` now; ``mode`` gets its switch with block mode itself (part 3).
+
+GATE_MODES = ("warn", "block")
+GATE_SETTING_KINDS = ("mode", "allow")
+GATE_ALLOW_MAX = 20
+_GATE_TOOL_RE = re.compile(r"[A-Za-z0-9_.:\-]{1,128}")
+
+
+def _gate_setting_value(kind: Any, value: Any):
+    if kind == "mode":
+        if value not in GATE_MODES:
+            raise PasskeyError("The safety check is either warn or block.")
+        return value
+    if kind == "allow":
+        if not isinstance(value, (list, tuple)) or len(value) > GATE_ALLOW_MAX \
+                or not all(isinstance(v, str) and _GATE_TOOL_RE.fullmatch(v) for v in value):
+            raise PasskeyError("That isn't a list of tool names.")
+        return sorted(set(value))
+    raise PasskeyError("That setting can't be signed.")
+
+
+def _signed_before_removal(pl: dict, key: dict) -> bool:
+    if key.get("status") == "active":
+        return True
+    # A record signed before its passkey was removed still stands; otherwise
+    # removing a passkey could quietly switch block mode off.
+    try:
+        return datetime.fromisoformat(pl["issued_at"]) < datetime.fromisoformat(key["removed_at"])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _gate_setting_ok(row: dict, trusted: dict) -> Optional[dict]:
+    """The signed payload of a gate_settings row, or None when it isn't a
+    valid passkey signature over exactly this row."""
+    w = _wa()
+    try:
+        pl, resp = json.loads(row["payload"]), json.loads(row["proof"])
+        key = trusted.get(row["credential_id"])
+        if key is None or resp.get("id") != row["credential_id"] or not _signed_before_removal(pl, key):
+            return None
+        if pl.get("purpose") != "gate_setting" or pl.get("kind") != row["kind"] or pl.get("seq") != row["seq"]:
+            return None
+        if _gate_setting_value(pl["kind"], pl["value"]) != pl["value"]:
+            return None
+        if w.origin_rp_id(pl.get("origin")) != key["rp_id"]:
+            return None
+        w.verify_assertion(resp, w.challenge_for(pl), pl["origin"], key["public_x"], key["public_y"])
+        return pl
+    except Exception:
+        return None
+
+
+_GATE_SETTINGS_MAX = 500          # far past real use; more means someone is flooding the table
+_GATE_SETTINGS_CACHE: dict = {}   # one entry: exact rows -> verified answer
+
+
+def _gate_settings_conn(conn) -> dict:
+    rows = [dict(r) for r in conn.execute(
+        "SELECT * FROM gate_settings ORDER BY seq DESC LIMIT ?", (_GATE_SETTINGS_MAX + 1,)).fetchall()]
+    if len(rows) > _GATE_SETTINGS_MAX:
+        raise sqlite3.DatabaseError("too many gate_settings rows")
+    # The answer depends only on these rows, and the gate asks on every tool
+    # call: re-check the signatures only when a row changed.
+    keys = [tuple(r) for r in conn.execute("SELECT * FROM passkeys ORDER BY created_at, rowid").fetchall()]
+    ident = hashlib.sha256(repr((keys, [tuple(r.values()) for r in rows])).encode("utf-8", "replace")).hexdigest()
+    hit = _GATE_SETTINGS_CACHE.get(ident)
+    if hit is None:
+        hit = _verify_gate_settings(rows, _trusted_passkeys_conn(conn))
+        _GATE_SETTINGS_CACHE.clear()
+        _GATE_SETTINGS_CACHE[ident] = hit
+    return dict(hit, allow=list(hit["allow"]))
+
+
+def _verify_gate_settings(rows: list, trusted: dict) -> dict:
+    out = {"mode": None, "mode_seq": 0, "allow": [], "allow_seq": 0, "invalid": 0,
+           "root": next(iter(trusted), None)}
+    for row in rows:
+        if row["kind"] in GATE_SETTING_KINDS and out[row["kind"] + "_seq"]:
+            continue   # a newer valid record already decided this one
+        pl = _gate_setting_ok(row, trusted)
+        if pl is None:
+            out["invalid"] += 1
+            continue
+        out[pl["kind"]] = pl["value"]
+        out[pl["kind"] + "_seq"] = pl["seq"]
+    return out
+
+
+def signed_gate_settings(db_path: Optional[str] = None, timeout: float = 1.0) -> dict:
+    """The settings the owner signed: {"mode": None | "warn" | "block",
+    "mode_seq", "allow": [tool names], "allow_seq", "invalid": rows that
+    don't check out, "root": the first passkey's id}. Raises
+    FileNotFoundError / sqlite3.Error when the registry can't be read, so
+    the gate can tell "never signed" from "can't tell"."""
+    with _read_connect(db_path, timeout=timeout) as conn:
+        return _gate_settings_conn(conn)
+
+
+def begin_gate_setting(kind: str, value: Any, origin: str, db_path: Optional[str] = None) -> dict:
+    """WebAuthn request options for signing one gate setting."""
+    w = _wa()
+    value = _gate_setting_value(kind, value)
+    try:
+        rp_id = w.origin_rp_id(origin)
+    except w.WebAuthnError as e:
+        raise PasskeyError(str(e))
+    with _connect(db_path, immediate=True) as conn:
+        keys = _keys_for(conn, rp_id)
+        if not keys:
+            raise PasskeyError("Set up a passkey on this address first.")
+        cur = _gate_settings_conn(conn)
+        seq = max(cur["mode_seq"], cur["allow_seq"]) + 1
+        cid, _p, ch = _issue_challenge(conn, "gate_setting", {"kind": kind, "value": value, "seq": seq}, origin)
+    return {"challenge_id": cid, "options": _assertion_options(ch, rp_id, keys)}
+
+
+def finish_gate_setting(challenge_id: Any, response: Any, kind: str, db_path: Optional[str] = None) -> dict:
+    """Check the owner's passkey and record the setting."""
+    with _connect(db_path, immediate=True) as conn:
+        pl = _take_challenge(conn, challenge_id, "gate_setting")
+        if pl.get("kind") != kind:
+            raise PasskeyError("That passkey request was for a different setting. Start again.")
+        cur = _gate_settings_conn(conn)
+        if pl["seq"] != max(cur["mode_seq"], cur["allow_seq"]) + 1:
+            raise PasskeyError("The safety settings changed meanwhile. Start again.")
+        key = _check_assertion_conn(conn, pl, response)
+        # Any row already at this seq failed its signature check above.
+        conn.execute(
+            "INSERT OR REPLACE INTO gate_settings (seq, kind, payload, credential_id, proof, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (pl["seq"], kind, _canon(pl), key["credential_id"], _canon(_clean_response(response)),
+             datetime.now(timezone.utc).isoformat()))
+        shown = pl["value"] if kind == "mode" else (", ".join(pl["value"]) or "none")
+        _log_gate_decision_conn(conn, decision="gate_setting", actor="owner (dashboard, passkey)",
+                                reason=("%s: %s" % (kind, shown))[:200], passkey="ok")
+    return {"status": "saved", "kind": kind, "value": pl["value"], "seq": pl["seq"]}

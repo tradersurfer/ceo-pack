@@ -84,6 +84,10 @@ try:
             import gate as _gate
         except Exception:
             _gate = None
+        try:
+            import gate_paths as _gate_paths
+        except Exception:
+            _gate_paths = None
     finally:
         sys.path.remove(str(_PLUGIN_ROOT))
 except Exception:
@@ -92,6 +96,7 @@ except Exception:
     _tasks = None  # type: ignore[assignment]
     _seats = None  # type: ignore[assignment]
     _org = None  # type: ignore[assignment]
+    _gate_paths = None  # type: ignore[assignment]
 
 router = APIRouter()
 
@@ -866,6 +871,47 @@ def passkey_remove_finish(body: Optional[dict] = None):
     _require_db()
     body = _body_obj(body)
     return _passkey_call(_tasks.finish_passkey_removal, body.get("challenge_id"), body.get("credential"))
+
+
+# Stage 2 part 2: settings that could switch the gate off count only when a
+# passkey signed them. Only the shell / file-write allow list is offered
+# here; the warn/block switch arrives with block mode itself (part 3).
+
+@router.get("/gate/settings")
+def gate_settings_route():
+    """What the install config lists, and what the owner signed. The config
+    part comes from the agent's roster snapshot: for display only."""
+    _require_db()
+    signed = _passkey_call(_tasks.signed_gate_settings)
+    snap = _orch.read_roster_snapshot(_tasks.roster_snapshot_path()) or {}
+    cfg = snap.get("gate") if isinstance(snap.get("gate"), dict) else {}
+    listed = [t for t in (cfg.get("allow_tools") if isinstance(cfg.get("allow_tools"), list) else [])
+              if isinstance(t, str)][:200]
+    risky = sorted({t for t in listed if _gate_paths is None or _gate_paths.voids_gate(t)})
+    return {
+        "generated_at": _now_iso(),
+        "policy": "strict" if cfg.get("policy") == "strict" else "narrow",
+        "signed_mode": signed["mode"],
+        "signed_allow": signed["allow"],
+        "risky_tools": [{"tool": t, "signed": t in signed["allow"]} for t in risky],
+        "invalid_count": signed["invalid"],
+    }
+
+
+@router.post("/gate/settings/begin")
+def gate_setting_begin(body: Optional[dict] = None):
+    _require_db()
+    body = _body_obj(body)
+    if body.get("kind") != "allow":
+        raise HTTPException(status_code=400, detail="Only the list of tools allowed without asking can be signed for now.")
+    return _passkey_call(_tasks.begin_gate_setting, "allow", body.get("value"), _optional_text(body, "origin") or "")
+
+
+@router.post("/gate/settings/finish")
+def gate_setting_finish(body: Optional[dict] = None):
+    _require_db()
+    body = _body_obj(body)
+    return _passkey_call(_tasks.finish_gate_setting, body.get("challenge_id"), body.get("credential"), "allow")
 
 
 @router.post("/tasks/{task_id}/approve/passkey")

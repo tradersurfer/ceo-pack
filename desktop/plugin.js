@@ -269,8 +269,8 @@ const STATUS_LABEL = {
       h("h3", null, "Approve with a passkey"),
       h("p", { className: "ceo-note" },
         "A passkey (Face ID, Touch ID, Windows Hello or a security key) proves an approval came from you. " +
-        "The agent can't make one, even though it can read every file on this computer. For now approvals work " +
-        "with or without one. When blocking is switched on, only passkey approvals will count."),
+        "The agent can't make one, even though it can read every file on this computer. While the safety check " +
+        "only warns, approvals work with or without one. When blocking is on, only passkey approvals count."),
       props.error ? h("p", { className: "ceo-warn" }, "Couldn't load your passkeys: " + props.error)
         : !pk ? h("p", { className: "ceo-note" }, "Loading your passkeys…") : null,
       pk && pk.untrusted_count
@@ -303,6 +303,68 @@ const STATUS_LABEL = {
 
   // Stage 2 part 2: tools on the allow list that could rewrite the safety
   // check itself. Shown only when there is something to say.
+  // Stage 2 part 3: warn or block. Only the owner's passkey switches it.
+  function BlockingPanel(props) {
+    var s = props.settings;
+    var _o = useState(false), open = _o[0], setOpen = _o[1];
+    var _d = useState(null), dry = _d[0], setDry = _d[1];
+    var _e = useState(null), err = _e[0], setErr = _e[1];
+    if (!s) return null;
+    var busy = props.busy === "gate:mode";
+    var noKey = "Open the dashboard in your browser, at the address where your passkey works, to change this.";
+    // An agent that was already running when its copy was updated still runs the old one.
+    var seats = s.seat_agents || [];
+    var restart = seats.length
+      ? h("p", { className: "ceo-note" }, "Blocking only works in agents started since their last myCEO Pack update. If you haven't " +
+          "restarted these since then, do it now: " + seats.join(", ") + ".")
+      : null;
+    if (s.blocking) {
+      return h("div", { className: "ceo-passkeys ceo-blocking" },
+        h("h3", null, "Safety check: blocking is on"),
+        h("p", null, "Anything that changes things outside the chat waits until you approve that exact action with your " +
+          "passkey, except the tools you let run without asking. Each approval works once, for 10 minutes."),
+        restart,
+        props.canSign
+          ? h(Button, { className: "ceo-reject", disabled: busy, onClick: function () { props.onMode("warn"); } },
+              busy ? "Waiting for your passkey…" : "Turn off blocking, with my passkey")
+          : h("p", { className: "ceo-note" }, noKey));
+    }
+    function look() {
+      setOpen(true); setErr(null);
+      fetchJSON(API + "/gate/dry-run").then(setDry, function (e) { setErr(parseApiErrorMessage(e)); });
+    }
+    var blockers = s.blockers || [];
+    return h("div", { className: "ceo-passkeys ceo-blocking" },
+      h("h3", null, "Safety check: warns only"),
+      h("p", null, "Right now myCEO Pack notes risky actions but doesn't stop them. With blocking on, anything that changes " +
+        "things outside the chat waits until you approve it here with your passkey."),
+      !open
+        ? h(Button, { onClick: look }, "See what blocking would pause")
+        : h("div", null,
+            err ? h("p", { className: "ceo-warn" }, "Couldn't load the last 7 days: " + err)
+              : !dry ? h("p", { className: "ceo-note" }, "Looking at the last 7 days…")
+              : dry.tools.length
+                ? h("div", null,
+                    h("p", null, "In the last 7 days, blocking would have paused " + dry.total + (dry.total === 1 ? " action:" : " actions:")),
+                    h("ul", { className: "ceo-history ceo-dry-run" }, dry.tools.map(function (t) {
+                      return h("li", { key: t.tool }, h("span", null, t.tool),
+                        h("span", { className: "ceo-history-meta" }, " · " + t.count + (t.count === 1 ? " time" : " times")));
+                    })),
+                    h("p", { className: "ceo-note" }, "To let one of these run without asking, add its name to gate_allow_tools in your " +
+                      "myCEO Pack settings. Leave out anything that can send, spend, delete or run commands."))
+                : h("p", null, "Nothing would have been paused in the last 7 days." +
+                    (s.policy === "strict" ? "" : " That can change once your gate policy is strict, because strict checks many more tools.")),
+            blockers.length
+              ? h("div", null,
+                  h("p", { className: "ceo-warn" }, "Before you can turn on blocking:"),
+                  h("ul", null, blockers.map(function (b, i) { return h("li", { key: String(i) }, b); })))
+              : props.canSign
+                ? h("div", null, restart,
+                    h(Button, { className: "ceo-approve", disabled: busy, onClick: function () { props.onMode("block"); } },
+                      busy ? "Waiting for your passkey…" : "Turn on blocking, with my passkey"))
+                : h("p", { className: "ceo-warn" }, "Set up a passkey above first. Without one, nobody could approve anything.")));
+  }
+
   function SafetyPanel(props) {
     var s = props.settings;
     if (props.error) return h("p", { className: "ceo-warn" }, "Couldn't load your safety settings: " + props.error);
@@ -1702,7 +1764,7 @@ function createCeoChatWire(deps) {
         act.full
           ? h(Button, {
               className: "ceo-approve", disabled: busy,
-              onClick: function () { props.onApprove(key, t.confirm_code); },
+              onClick: function () { props.onApprove(key, t.confirm_code, t.action_preview); },
             }, busy ? "Approving…" : (t.action_tool ? "Approve exactly this" : "Approve"))
           : null,
         h(Button, { onClick: props.onOpen }, act.full ? "Details" : "Review the full action")));
@@ -1779,7 +1841,7 @@ function createCeoChatWire(deps) {
       args && hasHiddenValue(args)
         ? h("p", { className: "ceo-note" }, "Anything that looks like a password, key or card number shows as (hidden).")
         : null,
-      t.confirm_code
+      t.confirm_code && !props.blocking
         ? h("p", { className: "ceo-note" }, "Approving by typing or voice in chat? Say this code with it: " + t.confirm_code)
         : null);
   }
@@ -1829,19 +1891,22 @@ function createCeoChatWire(deps) {
     var key = t.task_id;
     var assignable = t.status === "proposed" || t.status === "approved";
     var gateNote = t.action_tool
-      ? "If you approve, the agent can do this once, in the next 30 minutes. For now myCEO Pack warns but doesn't block anything."
-      : "This task doesn't name one exact action, so approving it records your OK and nothing more. For now myCEO Pack warns but doesn't block anything.";
+      ? props.blocking
+        ? "If you approve with your passkey, the agent can do this once, in the next 10 minutes. Until then it's blocked."
+        : "If you approve, the agent can do this once, in the next 30 minutes. For now myCEO Pack warns but doesn't block anything."
+      : "This task doesn't name one exact action, so approving it records your OK and nothing more. " +
+        (props.blocking ? "Each action it leads to still waits for its own approval." : "For now myCEO Pack warns but doesn't block anything.");
     return h("div", { className: "ceo-approval-card" },
       h("div", { className: "ceo-task-meta" },
         h("span", { className: "ceo-pending-badge" }, "Pending"),
         t.approval_required ? h(Badge, { className: "ceo-type1" }, "Type 1") : null),
       h(TaskCard, { task: t, selected: props.selected, onSelect: props.onSelect, changed: props.changed }),
-      h(ActionPreview, { task: t }),
+      h(ActionPreview, { task: t, blocking: props.blocking }),
       h("div", { className: "ceo-approval-actions" },
         h(Button, {
           className: "ceo-approve",
           disabled: props.busy === "approve:" + key,
-          onClick: function () { props.onApprove(key, t.confirm_code); },
+          onClick: function () { props.onApprove(key, t.confirm_code, t.action_preview); },
         }, props.busy === "approve:" + key ? "Approving…" : "Approve"),
         h(Button, {
           className: "ceo-reject",
@@ -2123,11 +2188,13 @@ function createCeoChatWire(deps) {
       : installedMap[seatProfile] === false ? false
       : null;
     var ceoOn = props.ceoOn !== false;
-    var gate = hasPack === true ? (ceoOn ? "on" : "paused") : hasPack === false ? "off" : null;
+    var gate = hasPack === true ? (ceoOn || props.blocking ? "on" : "paused") : hasPack === false ? "off" : null;
     var gateClass = gate === "on" ? "ceo-chat-gate-on" : gate === "off" ? "ceo-chat-gate-off" : "ceo-chat-gate-unknown";
     var gateWord = gate === "on" ? "on" : gate === "paused" ? "paused" : gate === "off" ? "off" : "?";
     var gateTitle = gate === "on"
-      ? "Safety check: on. myCEO Pack watches this agent's actions and flags risky ones (it warns, it doesn't block yet)."
+      ? props.blocking
+        ? "Safety check: on. This agent's risky actions are blocked until you approve them with your passkey."
+        : "Safety check: on. myCEO Pack watches this agent's actions and flags risky ones (it warns, it doesn't block)."
       : gate === "paused"
         ? "Safety check: paused, because myCEO Pack is turned off for your whole team. Turn it on at the top right."
         : gate === "off"
@@ -2545,7 +2612,8 @@ function createCeoChatWire(deps) {
     var errors = _e[0], setErrors = _e[1];
     var _l = useState(true);
     var loading = _l[0], setLoading = _l[1];
-    var _t = useState("org");
+    // The gate's chat note links straight to the approvals (#approvals).
+    var _t = useState(window.location && window.location.hash === "#approvals" ? "approvals" : "org");
     var tab = _t[0], setTab = _t[1];
     var _ss = useState(null);
     var selectedSeat = _ss[0], setSelectedSeat = _ss[1];
@@ -2930,14 +2998,14 @@ function createCeoChatWire(deps) {
               : h("p", { className: "ceo-note" }, "Showing the default team — no install settings found yet.")))));
     }
 
-    function approveTask(id, code) {
+    function approveTask(id, code, shown) {
       var path = "/tasks/" + encodeURIComponent(id) + "/approve";
       if (!code || !canUsePasskey(passkeys)) {
         doWrite("approve:" + id, postJSON(path, code ? { confirm: code } : {}));
         return;
       }
       // Stage 2 part 1: the owner's passkey signs exactly this action.
-      doWrite("approve:" + id, postJSON(path + "/passkey", { confirm: code, origin: pageOrigin() }).then(function (b) {
+      doWrite("approve:" + id, postJSON(path + "/passkey", { confirm: code, origin: pageOrigin(), shown: shown || null }).then(function (b) {
         return pkGet(b.options).then(function (cred) {
           return postJSON(path, { confirm: code, passkey: { challenge_id: b.challenge_id, credential: cred } });
         });
@@ -2965,13 +3033,15 @@ function createCeoChatWire(deps) {
       }));
     }
 
-    function signAllowed(tools) {
-      doWrite("gate:allow", postJSON("/gate/settings/begin", { kind: "allow", value: tools, origin: pageOrigin() }).then(function (b) {
+    function signSetting(kind, value) {
+      doWrite("gate:" + kind, postJSON("/gate/settings/begin", { kind: kind, value: value, origin: pageOrigin() }).then(function (b) {
         return pkGet(b.options).then(function (cred) {
-          return postJSON("/gate/settings/finish", { challenge_id: b.challenge_id, credential: cred });
+          return postJSON("/gate/settings/finish", { kind: kind, challenge_id: b.challenge_id, credential: cred });
         });
       }));
     }
+    function signAllowed(tools) { signSetting("allow", tools); }
+    function signMode(mode) { signSetting("mode", mode); }
 
     function hideYes(id) {
       var next = hiddenYes.indexOf(id) === -1 ? hiddenYes.concat([id]) : hiddenYes;
@@ -3268,6 +3338,7 @@ function createCeoChatWire(deps) {
                 changed: changed.tasks[t.task_id],
                 seats: roster ? roster.seats : [],
                 busy: writeBusy,
+                blocking: !!(gateSettings && gateSettings.blocking),
                 onApprove: approveTask,
                 onReject: function (id) { doWrite("reject:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/reject", {})); },
                 onAssign: function (id, seat) { doWrite("assign:" + id, postJSON("/tasks/" + encodeURIComponent(id) + "/assign", { owner: seat })); },
@@ -3285,6 +3356,7 @@ function createCeoChatWire(deps) {
           : h(EmptyState, null, "Nothing approved or rejected yet."),
         h("p", { className: "ceo-note" }, approvals.decisions_note || ""),
         h(PasskeyPanel, { passkeys: passkeys, error: errors.passkeys, busy: writeBusy, onAdd: addPasskey, onRemove: removePasskey }),
+        h(BlockingPanel, { settings: gateSettings, busy: writeBusy, canSign: canUsePasskey(passkeys), onMode: signMode }),
         h(SafetyPanel, { settings: gateSettings, error: errors.gateSettings, busy: writeBusy, canSign: canUsePasskey(passkeys), onSign: signAllowed }));
     }
 
@@ -3415,6 +3487,7 @@ function createCeoChatWire(deps) {
         fade: chatFade,
         installed: install ? install.installed : null,
         ceoOn: org ? org.ceo_on : true,
+        blocking: !!(gateSettings && gateSettings.blocking),
         onClose: function () { setChatOpen(false); },
       }));
   }

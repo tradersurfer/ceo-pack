@@ -507,7 +507,8 @@ def roster_snapshot():
         "business_name": INSTALL.get("business_name", ""),
         "owner_name": INSTALL.get("owner_name", ""),
         # Shown on the dashboard only; the gate never reads these back.
-        "gate": {"policy": INSTALL.get("gate_policy", "narrow"),
+        # can_block: the running agent has block mode (Stage 2 part 3).
+        "gate": {"policy": INSTALL.get("gate_policy", "narrow"), "can_block": True,
                  "allow_tools": list(INSTALL.get("gate_allow_tools") or ())},
     }
 
@@ -1472,22 +1473,24 @@ def verify_result(tool_name, result, expect=None, retries_used=0):
 # ---------------------------------------------------------------------------
 INSTALL = {"business_name": "", "owner_name": "", "model_choice": "free_default",
            "model_provider": "auto", "cost_mode": "free",
-           "gate_policy": "narrow", "gate_allow_tools": (), "gate_audit_previews": False}
+           "gate_policy": "narrow", "gate_mode": "", "gate_allow_tools": (), "gate_audit_previews": False}
 CONFIG_KEYS = ("business_name", "owner_name", "approval_required", "model_choice", "model_provider",
-               "cost_mode", "head_seat", "head_profile", "gate_policy", "gate_allow_tools", "gate_audit_previews") + tuple(
+               "cost_mode", "head_seat", "head_profile", "gate_policy", "gate_mode", "gate_allow_tools",
+               "gate_audit_previews") + tuple(
     "alias_" + s.lower().replace(" ", "_") for s in SEATS)
 _COST_MODES = ("free", "paid_value", "paid_flagship")
 _PROVIDER_RE = re.compile(r"[a-z0-9][a-z0-9._\-]{0,39}")
 
 
 GATE_POLICIES = ("narrow", "strict")
+GATE_MODES = ("warn", "block")
 _TOOL_NAME_RE = re.compile(r"[A-Za-z0-9_.:\-]{1,128}")
 
 
 def reset_install_config():
     INSTALL.update({"business_name": "", "owner_name": "", "model_choice": "free_default",
                     "model_provider": "auto", "cost_mode": "free",
-                    "gate_policy": "narrow", "gate_allow_tools": (), "gate_audit_previews": False})
+                    "gate_policy": "narrow", "gate_mode": "", "gate_allow_tools": (), "gate_audit_previews": False})
 
 
 def apply_install_config(cfg):
@@ -1569,6 +1572,16 @@ def apply_install_config(cfg):
             applied.append("gate_policy")
         else:
             notes.append("gate_policy %r refused. Valid: %s." % (val, ", ".join(GATE_POLICIES)))
+    val = cfg.get("gate_mode")
+    if isinstance(val, str) and val.strip():
+        # Only the owner's passkey switches blocking on or off (dashboard,
+        # Approvals tab). The config value is compared with that record at
+        # startup, and decides only when the record can't be read (gate.py).
+        if val.strip().lower() in GATE_MODES:
+            INSTALL["gate_mode"] = val.strip().lower()
+            applied.append("gate_mode")
+        else:
+            notes.append("gate_mode %r refused. Valid: %s." % (val, ", ".join(GATE_MODES)))
     val = cfg.get("gate_audit_previews")
     if isinstance(val, bool):
         INSTALL["gate_audit_previews"] = val

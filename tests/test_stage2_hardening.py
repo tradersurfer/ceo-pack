@@ -1,4 +1,4 @@
-"""Stage 2, part 2: gate hardening, still warn-only.
+"""Stage 2, part 2: gate hardening (seen in warn mode).
 
 - calls that name the gate's own files are Type 1, allow-listed or not, and
   only a passkey-signed ticket covers them;
@@ -49,7 +49,9 @@ class _Hard(_Reg):
 
     def decide(self, tool, args):
         out = gate.decide_pre_tool_call(tool, args, session_id="s")
-        self.assertIsNone(gate._on_pre_tool_call(tool_name=tool, args=args, session_id="s"))   # warn: never blocks
+        hook = gate._on_pre_tool_call(tool_name=tool, args=args, session_id="s")
+        if out["mode"] == "warn":   # warn never blocks; block mode is tested in test_stage2_block.py
+            self.assertIsNone(hook)
         return out
 
     def sign(self, key, kind, value):
@@ -103,7 +105,7 @@ class TestProtectedPaths(_Hard):
 
     def test_ordinary_calls_are_left_alone(self):
         for cmd in ("ls %s/logs/today.txt" % self.home,
-                    "cat ~/projects/config.yaml", "cat app/.env", "echo hermes is great",
+                    "ls ~/projects/config.yaml", "ls app/.env", "echo hermes is great",
                     "hermes chat -q hello", "git clone https://github.com/fictional/ceo-pack-demo",
                     "cat %s-other/x" % ROOT, "cat myticket.keys", "ls ~", "ls -la"):
             self.assertIsNone(self.hit(cmd), cmd)
@@ -306,7 +308,7 @@ class TestSignedSettings(_Hard):
         for _ in range(3):
             s = gate.signed_settings()
             self.assertEqual((s["mode"], s["state"], s["allow"]), ("block", "rolled_back", frozenset()))
-        self.assertEqual(self.decide("terminal", ARGS)["reason"], "allow_list_unsigned")
+        self.assertEqual(self.decide("terminal", ARGS)["reason"], "settings_unverifiable")
         self.assertEqual(self.audit().count(("settings_rolled_back", "signed_settings_missing")), 1)
         # Swapping the whole passkey list, or deleting the registry, is seen too.
         self.sql("DELETE FROM passkeys")
@@ -392,7 +394,7 @@ class TestRoutes(_Hard):
         self.api.gate_setting_finish({"challenge_id": b["challenge_id"], "credential": key.get(b["options"])})
         self.assertEqual(self.api.gate_settings_route()["risky_tools"], [{"tool": "terminal", "signed": True}])
 
-    def test_block_mode_cant_be_signed_from_the_page_yet(self):
+    def test_block_under_narrow_and_malformed_requests_are_refused(self):
         self.enroll()
         for body in ({"kind": "mode", "value": "block", "origin": ORIGIN}, {}, {"kind": "allow"}):
             with self.assertRaises(self.api.HTTPException, msg=body):

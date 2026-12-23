@@ -1118,6 +1118,8 @@ def approve_task(task_id: str, approved_by: str, note: Optional[str] = None, too
             if not (action_tool and pl.get("task_id") == task_id and pl.get("tool_name") == action_tool
                     and pl.get("args_hash") == action_hash):
                 return False
+        elif action_tool and action_hash and _gate_settings_conn(conn)["mode"] == "block":
+            return False   # block mode: only the owner's passkey approves an action
         cur = conn.execute(
             "UPDATE tasks SET status = 'approved', approved_at = ?, approved_by = ?, updated_at = ?, action_tool = COALESCE(?, action_tool), action_args_hash = COALESCE(?, action_args_hash), action_preview = COALESCE(?, action_preview) WHERE id = ? AND status = 'proposed'",
             (now, approved_by, now, action_tool, action_hash, preview, task_id)
@@ -1832,6 +1834,7 @@ def render_daily_brief(b: dict) -> str:
 # exact (tool, arguments) pair; anything else is a different call.
 
 TOKEN_TTL_MINUTES = 30
+BLOCK_TTL_MINUTES = 10   # Stage 2: a passkey approval in block mode
 
 _GATE_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -2334,16 +2337,28 @@ def find_live_token(
     timeout: float = 1.0,
     seats: Optional[frozenset] = ALL_SEATS,
 ) -> Optional[dict]:
-    """The live token matching one exact (tool, args) call, or None.
+    """The first live token matching one exact (tool, args) call, or None.
+    See find_live_tokens."""
+    return next(iter(find_live_tokens(tool_name, args_hash, db_path, timeout, seats)), None)
+
+
+def find_live_tokens(
+    tool_name: str,
+    args_hash: str,
+    db_path: Optional[str] = None,
+    timeout: float = 1.0,
+    seats: Optional[frozenset] = ALL_SEATS,
+) -> list[dict]:
+    """Every live token matching one exact (tool, args) call.
 
     Used by the gate hook. Raises sqlite3.Error / FileNotFoundError when
     the registry cannot be read, so the caller can tell "no ticket" apart
     from "registry unavailable". Malformed rows are skipped, never treated
     as authorization."""
     if not isinstance(tool_name, str) or not tool_name.strip():
-        return None
+        return []
     if not isinstance(args_hash, str) or not _GATE_HASH_RE.fullmatch(args_hash):
-        return None
+        return []
     # A ticket only authorizes while its task is still in an executable
     # state (approved / assigned / running). A task that failed, completed,
     # was verified or rejected never lends its ticket to a later call.
@@ -2360,12 +2375,9 @@ def find_live_token(
         ).fetchall()
     now = datetime.now(timezone.utc).isoformat()
     key = _load_ticket_key(db_path) if rows else None
-    for row in rows:
-        d = dict(row)
-        # Review #14: only a ticket signed with the owner's key counts.
-        if token_row_is_live(d, now) and ticket_signature_state(d, db_path, key) == "ok":
-            return d
-    return None
+    # Review #14: only a ticket signed with the owner's key counts.
+    return [d for d in map(dict, rows)
+            if token_row_is_live(d, now) and ticket_signature_state(d, db_path, key) == "ok"]
 
 
 def list_tokens_for_tool(
@@ -2510,7 +2522,16 @@ def record_observation(tool_name: str, args_hash: str, status: str,
             "VALUES (?,?,?,?,?,?)",
             (datetime.now(timezone.utc).isoformat(), row["id"], tool_name, args_hash,
              str(session_id)[:200] if session_id else None, status))
-        return row["id"]
+        task_id = row["id"]
+    # A request the gate made exists only for this call: it ends with it.
+    t = get_task(task_id, db_path=db_path) or {}
+    if t.get("status") == "running" and _from_gate(t):
+        ok = status in ("success", "unknown")
+        update_task_status(task_id, "completed" if ok else "failed", actor="gate", db_path=db_path,
+                           note="The approved call ran." if status == "success" else
+                           "The approved call ran; its outcome couldn't be read." if ok else
+                           "The approved call ran and reported: %s." % status)
+    return task_id
 
 
 def get_observations(task_id: str, db_path: Optional[str] = None) -> list[dict]:
@@ -2578,7 +2599,7 @@ def note_token_match(token_id: str, session_id: Optional[str], db_path: Optional
       is bound to;
     - ``gone``: the ticket is no longer live.
 
-    Stage 1 never blocks; the gate reports the last three as would_block.
+    Warn mode only; the gate reports the last three as would_block.
     A host that passes no session id is one "no session" session."""
     sess = str(session_id)[:200] if session_id else _NO_SESSION
     now = datetime.now(timezone.utc).isoformat()
@@ -2602,7 +2623,7 @@ def consume_token(token_id: str, session_id: Optional[str] = None, db_path: Opti
 
     One compare-and-set UPDATE in an IMMEDIATE transaction; True only for
     the caller whose UPDATE changed the row. A ticket bound to a session
-    can only be spent from that session. Not called in Stage 1 (warn mode)."""
+    can only be spent from that session. Only block mode calls it."""
     sess = str(session_id)[:200] if session_id else _NO_SESSION
     now = datetime.now(timezone.utc).isoformat()
     with _connect(db_path, immediate=True) as conn:
@@ -2622,6 +2643,87 @@ def consume_token(token_id: str, session_id: Optional[str] = None, db_path: Opti
             % ",".join("?" * len(_TICKET_USABLE_STATUSES)),
             (now, sess, now, token_id, now, sess, *_TICKET_USABLE_STATUSES))
         return cur.rowcount == 1
+
+
+# ---------- Requests the gate makes for the owner (Stage 2, part 3) ----------
+
+GATE_REQUESTS_MAX = 20          # open at once: a looping agent can't flood the owner
+GATE_REASK_MINUTES = 60         # after a no, the same call isn't asked again for this long
+GATE_RUN_GOAL = "Calls the safety check paused"
+
+
+def _from_gate(task: dict) -> bool:
+    meta = task.get("metadata")
+    return isinstance(meta, dict) and meta.get("source") == "gate"
+
+
+def request_gate_approval(tool_name: str, arguments: Any, seat: str, title: str,
+                          seats: Optional[frozenset] = ALL_SEATS, db_path: Optional[str] = None) -> dict:
+    """Record one blocked call as a Type 1 task waiting for the owner.
+    ``seats``: whose approvals the caller can use (caller_seats).
+    Returns {"state", "task_id"}; state is
+
+    - ``asked``: a new request;
+    - ``waiting``: this exact call is already waiting for the owner;
+    - ``rejected``: the owner said no to this exact call recently;
+    - ``full``: too many gate requests are open;
+    - ``unrecordable``: no tool name, or arguments that can't be hashed."""
+    tool, args_hash = _action_pair(tool_name, arguments)
+    if tool is None:
+        return {"state": "unrecordable", "task_id": None}
+    since = (datetime.now(timezone.utc) - timedelta(minutes=GATE_REASK_MINUTES)).isoformat()
+    mine = "metadata LIKE '%\"source\": \"gate\"%'"
+    names = [] if seats is None else sorted(seats)
+    whose = "1" if seats is None else "seat IN (%s)" % ", ".join("?" * len(names))
+    with _connect(db_path, immediate=True) as conn:
+        row = conn.execute(
+            "SELECT id FROM tasks WHERE action_tool = ? AND action_args_hash = ? AND %s "
+            "AND status = 'proposed' AND approval_required = 1" % whose, (tool, args_hash, *names)).fetchone()
+        if row:
+            return {"state": "waiting", "task_id": row["id"]}
+        row = conn.execute(
+            "SELECT id FROM tasks WHERE action_tool = ? AND action_args_hash = ? AND %s "
+            "AND status = 'rejected' AND updated_at > ?" % whose, (tool, args_hash, *names, since)).fetchone()
+        if row:
+            return {"state": "rejected", "task_id": row["id"]}
+        if conn.execute("SELECT COUNT(*) FROM tasks WHERE status = 'proposed' AND " + mine).fetchone()[0] \
+                >= GATE_REQUESTS_MAX:
+            return {"state": "full", "task_id": None}
+        run = conn.execute("SELECT run_id FROM task_runs WHERE goal = ? ORDER BY created_at LIMIT 1",
+                           (GATE_RUN_GOAL,)).fetchone()
+        run_id = run["run_id"] if run else _insert_run_conn(conn, GATE_RUN_GOAL, seat)
+        task_id = _insert_task_conn(
+            conn, run_id, seat, title, description="The safety check paused this call. Approve it with your "
+            "passkey and the agent can do it once, or reject it.", approval_required=True,
+            metadata={"source": "gate"}, tool_name=tool, arguments=arguments)
+    return {"state": "asked", "task_id": task_id}
+
+
+def gate_request_started(task_id: str, owner: str, db_path: Optional[str] = None) -> None:
+    """The gate let the approved call run. A request the gate made moves to
+    running; any other task keeps the status its own workflow gave it."""
+    t = get_task(task_id, db_path=db_path) or {}
+    if t.get("status") == "approved" and _from_gate(t):
+        if try_assign_task(task_id, owner, actor="gate", db_path=db_path)[0] == "assigned":
+            update_task_status(task_id, "running", actor="gate", note="The approved call is running.", db_path=db_path)
+
+
+def gate_dry_run(days: int = 7, db_path: Optional[str] = None) -> dict:
+    """What block mode would have paused: the last *days* of warn-mode
+    ``would_block`` rows, grouped by tool. CEO Pack's own tools are left
+    out, because block mode never pauses them."""
+    try:
+        from .gate import _OWN_TOOLS as own
+    except ImportError:
+        from gate import _OWN_TOOLS as own
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    with _read_connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT tool_name AS tool, COUNT(*) AS count, MAX(at) AS last_at FROM gate_audit "
+            "WHERE decision = 'would_block' AND at >= ? AND tool_name IS NOT NULL AND tool_name != '' "
+            "GROUP BY tool_name ORDER BY count DESC, tool_name", (since,)).fetchall()
+    tools = [dict(r) for r in rows if r["tool"] not in own]
+    return {"days": days, "total": sum(t["count"] for t in tools), "tools": tools}
 
 
 # ---------- Hermes Kanban links (v0.7 phase 1) ----------
@@ -3004,10 +3106,20 @@ def finish_passkey_removal(challenge_id: Any, response: Any, db_path: Optional[s
     return {"status": "removed", "id": pl["credential_id"]}
 
 
-def begin_passkey_approval(task_id: str, origin: str, db_path: Optional[str] = None) -> dict:
+def preview_hash(preview: Optional[str]) -> str:
+    """Fingerprint of the redacted action text the owner reads."""
+    return hashlib.sha256((preview or "").encode("utf-8", "replace")).hexdigest()
+
+
+def begin_passkey_approval(task_id: str, origin: str, shown: Optional[str] = None,
+                           db_path: Optional[str] = None) -> dict:
     """WebAuthn request options for approving one task's recorded action.
     The passkey signs the task, the tool, the arguments hash, a nonce and
-    the ticket's expiry — the exact ticket that approval will mint."""
+    the ticket's expiry — the exact ticket that approval will mint — and
+    the fingerprint of the action text the owner reads. In block mode the
+    gate compares that text with the real call, so a registry edit can't
+    show one action and approve another. ``shown``: the text the page had
+    on screen; refused when the task has another one by now."""
     w = _wa()
     try:
         rp_id = w.origin_rp_id(origin)
@@ -3021,13 +3133,17 @@ def begin_passkey_approval(task_id: str, origin: str, db_path: Optional[str] = N
             raise PasskeyError("This task isn't waiting for your approval.")
         if not (task["action_tool"] and task["action_args_hash"]):
             raise PasskeyError("This task has no recorded action to sign.")
+        if shown is not None and shown != task["action_preview"]:
+            raise PasskeyError("This action changed since the page loaded. Reload the page and read it again.")
         keys = _keys_for(conn, rp_id)
         if not keys:
             raise PasskeyError("No approval passkey is set up for this address yet.")
-        expires = (datetime.now(timezone.utc) + timedelta(minutes=TOKEN_TTL_MINUTES)).isoformat()
+        ttl = BLOCK_TTL_MINUTES if _gate_settings_conn(conn)["mode"] == "block" else TOKEN_TTL_MINUTES
+        expires = (datetime.now(timezone.utc) + timedelta(minutes=ttl)).isoformat()
         cid, _p, ch = _issue_challenge(conn, "approve", {
             "task_id": task_id, "tool_name": task["action_tool"],
             "args_hash": task["action_args_hash"], "expires_at": expires,
+            "preview_sha256": preview_hash(task["action_preview"]),
         }, origin)
     return {"challenge_id": cid, "options": _assertion_options(ch, rp_id, keys)}
 
@@ -3082,8 +3198,8 @@ def ticket_passkey_state(row: dict, db_path: Optional[str] = None, keys: Optiona
 # - ``allow``: shell / file-write tools (gate_paths.voids_gate) that may run
 #   without a ticket. Listing one in gate_allow_tools isn't enough.
 #
-# Part 2 records and reads them; nothing blocks yet. The dashboard offers
-# ``allow`` now; ``mode`` gets its switch with block mode itself (part 3).
+# The dashboard's Approvals tab signs both. ``mode`` is what makes the gate
+# block (part 3, gate.py).
 
 GATE_MODES = ("warn", "block")
 GATE_SETTING_KINDS = ("mode", "allow")
@@ -3158,7 +3274,7 @@ def _gate_settings_conn(conn) -> dict:
 
 
 def _verify_gate_settings(rows: list, trusted: dict) -> dict:
-    out = {"mode": None, "mode_seq": 0, "allow": [], "allow_seq": 0, "invalid": 0,
+    out = {"mode": None, "mode_seq": 0, "mode_origin": None, "allow": [], "allow_seq": 0, "invalid": 0,
            "root": next(iter(trusted), None)}
     for row in rows:
         if row["kind"] in GATE_SETTING_KINDS and out[row["kind"] + "_seq"]:
@@ -3169,12 +3285,14 @@ def _verify_gate_settings(rows: list, trusted: dict) -> dict:
             continue
         out[pl["kind"]] = pl["value"]
         out[pl["kind"] + "_seq"] = pl["seq"]
+        if pl["kind"] == "mode":
+            out["mode_origin"] = pl["origin"]   # where the owner's passkey works
     return out
 
 
 def signed_gate_settings(db_path: Optional[str] = None, timeout: float = 1.0) -> dict:
     """The settings the owner signed: {"mode": None | "warn" | "block",
-    "mode_seq", "allow": [tool names], "allow_seq", "invalid": rows that
+    "mode_seq", "mode_origin": the dashboard address it was signed on, "allow": [tool names], "allow_seq", "invalid": rows that
     don't check out, "root": the first passkey's id}. Raises
     FileNotFoundError / sqlite3.Error when the registry can't be read, so
     the gate can tell "never signed" from "can't tell"."""

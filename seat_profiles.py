@@ -556,29 +556,44 @@ def own_version() -> Optional[str]:
         return None
 
 
+def _installed_copy(profile: str) -> tuple:
+    """(folder, manifest text) of CEO Pack in one profile's plugins, or
+    (None, None) when not installed or unreadable. Read-only."""
+    home = _profile_dir(profile)
+    root = home / "plugins" if home is not None else None
+    try:
+        children = list(root.iterdir()) if root is not None and root.is_dir() else []
+    except OSError:
+        children = []
+    for child in children:
+        manifest = child / "plugin.yaml"
+        try:
+            if child.is_dir() and manifest.is_file():
+                text = manifest.read_text(encoding="utf-8")
+                if re.search(r"^name:\s*ceo-pack\s*$", text, re.M):
+                    return child, text
+        except OSError:
+            continue
+    return None, None
+
+
 def installed_versions(profiles: list) -> dict:
     """{profile: version string | None}: the CEO Pack version in each
     profile's plugins (None when not installed or unreadable). Read-only."""
+    return {p: _manifest_version(text) if text else None
+            for p, text in ((p, _installed_copy(p)[1]) for p in profiles)}
+
+
+def can_block(profiles: list) -> dict:
+    """{profile: bool}: does the copy installed there have block mode? Reads
+    the same marker the running agent puts in its roster snapshot."""
     out = {}
     for p in profiles:
-        home = _profile_dir(p)
-        ver = None
-        root = home / "plugins" if home is not None else None
+        folder = _installed_copy(p)[0]
         try:
-            children = list(root.iterdir()) if root is not None and root.is_dir() else []
-        except OSError:
-            children = []
-        for child in children:
-            manifest = child / "plugin.yaml"
-            try:
-                if child.is_dir() and manifest.is_file():
-                    text = manifest.read_text(encoding="utf-8")
-                    if re.search(r"^name:\s*ceo-pack\s*$", text, re.M):
-                        ver = _manifest_version(text)
-                        break
-            except OSError:
-                continue
-        out[p] = ver
+            out[p] = folder is not None and '"can_block": True' in (folder / "orchestration.py").read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            out[p] = False
     return out
 
 

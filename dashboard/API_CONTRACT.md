@@ -53,7 +53,7 @@ ever returned. A `POST`/`PUT`/`PATCH`/`DELETE` to any other path returns
 |---|---|---|
 | `POST /tasks` | `tasks.create_task` | Body `{seat, title, run_id?, due_date?, description?, task_key?, owner?, model_route?, approval_required?, risk_flags?, parent_task_id?, metadata?}`. Missing/invalid required text → 400; unknown seat → 400; unknown `run_id` → 400; no `run_id` → a run is opened for the task (goal = title); bad `due_date` → 400. `task_key` is idempotent per run: a repeat returns the existing task. Seat is canonicalized (`cfo` → `CFO`). |
 | `POST /tasks/{id}/approve` | `tasks.approve_task` | Task must exist → 404. Must be Type 1 (`approval_required`) → 409. Must be `proposed` → 409. `approved_by` is `"owner"`; the history note records the dashboard origin. Stage 2: optional `passkey: {challenge_id, credential}` (the WebAuthn assertion for `POST /tasks/{id}/approve/passkey`); a bad or reused answer → 409 and nothing is approved. The response adds `passkey_signed`. |
-| `POST /tasks/{id}/approve/passkey` | `tasks.begin_passkey_approval` | Stage 2. Body `{origin, confirm}`. Same confirm-code check as `/approve` → 409. Task must be a proposed Type 1 task with a recorded action, and a passkey must exist for this origin's host → 409. Returns `{challenge_id, options}` (WebAuthn request options; challenge = SHA-256 of the signed payload). Challenges are single use and expire in 5 minutes. |
+| `POST /tasks/{id}/approve/passkey` | `tasks.begin_passkey_approval` | Stage 2. Body `{origin, confirm, shown}`; `shown` is the `action_preview` the page had on screen, and a different one on the task by now → 409. Same confirm-code check as `/approve` → 409. Task must be a proposed Type 1 task with a recorded action, and a passkey must exist for this origin's host → 409. Returns `{challenge_id, options}` (WebAuthn request options; challenge = SHA-256 of the signed payload). Challenges are single use and expire in 5 minutes. |
 | `POST /passkeys/register/begin` | `tasks.begin_passkey_registration` | Stage 2. Body `{origin, label?}`. The origin must be https, or http on localhost (no IP addresses) → 409. Returns `{challenge_id, needs_endorsement, options}` (WebAuthn creation options, ES256, user verification required). |
 | `POST /passkeys/register/finish` | `tasks.finish_passkey_registration` | Body `{challenge_id, credential}`. The first passkey → `{status: "enrolled", passkey}`. Later ones → `{status: "needs_endorsement", challenge_id, options}`: an existing passkey must sign off. |
 | `POST /passkeys/register/endorse` | `tasks.endorse_passkey_registration` | Body `{challenge_id, credential}` (an assertion by an existing passkey over the new key) → `{status: "enrolled", passkey}`. |
@@ -297,25 +297,37 @@ minted (Stage 1 gate, warn mode — see `GET /gate-decisions`).
 | Field | Meaning |
 |---|---|
 | `policy` | `narrow` or `strict`, from the agent's install config (display only). |
-| `signed_mode` | `null`, `warn` or `block`: the last mode signed with a passkey. No page writes one yet. |
+| `signed_mode` | `null`, `warn` or `block`: the last mode signed with a passkey. |
+| `blocking` | `true` while block mode is on. |
+| `blockers[]` | Plain sentences: what stops block mode from being switched on. Empty while it's on. |
+| `seat_agents[]` | Linked seat profiles, for the reminder to restart them. |
 | `signed_allow[]` | Shell / file-write tools the owner signed to run without a ticket. |
 | `risky_tools[]` | `{tool, signed}` for each such tool in the install config's `gate_allow_tools`. |
 | `invalid_count` | Rows with no valid passkey signature. They are ignored; the page warns about them. |
 
-### `GET /gate-decisions` — Type 1 gate audit log (Stage 1, warn/observe only)
+`POST /gate/settings/begin` takes `{kind: "mode" | "allow", value, origin}` and `POST /gate/settings/finish`
+takes `{kind, challenge_id, credential}`. Switching to `block` is refused (409) while there are blockers.
+While blocking is on, `POST /tasks/{id}/approve` refuses (409) an exact action without a `passkey`.
+
+### `GET /gate/dry-run` — what blocking would have paused
+`{days: 7, total, tools: [{tool, count, last_at}]}` from the last 7 days of `would_block` rows, most first.
+CEO Pack's own tools are left out, because block mode never pauses them.
+
+### `GET /gate-decisions` — Type 1 gate audit log
 Query param: `limit` (integer 0–100, default 50). Returns the newest
 `gate_audit` rows first: `at`, `decision` (`would_allow` | `would_block` |
-`token_minted` | `token_revoked` | `hook_error` | `gate_setting` |
+`allowed` | `blocked` | `token_minted` | `token_revoked` | `hook_error` |
+`gate_setting` | `gate_mode_refused` | `gate_mode_mismatch` |
 `settings_rolled_back`), `tool_name`,
 `args_hash` (SHA-256 of the canonical arguments — never the values),
 `task_id`, `token_id`, `approved_by`, `actor`, `session_id`, `reason`
 (`token_match` | `no_token` | `token_expired` | `token_used` |
 `token_revoked` | `modified_arguments` | `registry_unavailable` |
 `hook_error` | `uncertain_classification` | `strict_policy` |
-`protected_path` | `passkey_required` | `allow_list_unsigned`), `mode` (`"warn"` in Stage 1).
-Warn mode is NOT enforcement: `would_block` means the gate would have
-stopped the call under Stage 2 rules; nothing was actually blocked and
-no ticket was consumed.
+`protected_path` | `passkey_required` | `allow_list_unsigned` | `settings_unverifiable` | `preview_mismatch`), `mode` (`"warn"` or `"block"`).
+Warn mode is NOT enforcement: `would_block` means block mode would have
+stopped the call; nothing was actually blocked and no ticket was consumed.
+`allowed` and `blocked` rows come from block mode and did happen.
 
 ## Known limitations
 

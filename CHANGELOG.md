@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Install fixes.** The README's direct-install command used `#main`, which current Hermes reads as a subfolder; it now pins the release with `--ref`. A made-up command in a test made Hermes' install scanner reject `main` without `--force`; it's reworded.
+- **Stage 2, part 3: blocking.** Off by default. The owner switches it on and off with a passkey on the Approvals tab.
+  - While it's on, a Type 1 call runs only once the owner's passkey approved that exact call: once, within 10 minutes. Everything else Type 1 is stopped, and the policy is always `strict`. Reads, CEO Pack's own tools and allow-listed tools keep working.
+  - A stopped call becomes a request on the Approvals tab and in the daily brief. The agent is told to wait and try the same call again; the owner gets a chat note with a link to the dashboard. The same call asks once, a no holds for an hour, and at most 20 requests are open at a time.
+  - The passkey signs the action text you read, not only its fingerprint: if the task board file is edited to show something else, the call stays blocked.
+  - Chat can't approve while blocking is on: `/task-approve` shows the action and links to the dashboard.
+  - "See what blocking would pause" shows the last 7 days by tool before the owner switches it on. It can't be switched on without a passkey and `gate_policy: strict`, or while a linked seat agent is missing or behind on CEO Pack.
+  - New setting `gate_mode` (`warn` / `block`, empty by default). It can't switch blocking on or off; the gate logs when it disagrees with the owner's signed choice.
+  - Fails closed: an internal error, an unreadable task board or tampered safety settings stop Type 1 calls and say what to do.
+  - New routes: `GET /gate/dry-run`; `GET /gate/settings` adds `blocking` and `blockers`; `/gate/settings/{begin,finish}` accept `kind: "mode"`. New `plain_words.py` (moved out of `__init__.py`). Tests: `tests/test_stage2_block.py`.
 - **Stage 2, part 2: the safety check guards itself.** Still warn-only: nothing is blocked.
   - Calls that name the gate's own files (plugin folder, registry, ticket key, seat map, Hermes' config) are always Type 1 (`protected_path`), even for allow-listed tools, and only a passkey-signed ticket covers them (`passkey_required`). New `gate_paths.py`.
   - **Changed:** under `gate_policy: strict`, a shell or file-write tool in `gate_allow_tools` keeps needing a ticket (`allow_list_unsigned`) until the owner signs it with a passkey on the Approvals tab, after a plain warning. Other listed tools are unaffected.

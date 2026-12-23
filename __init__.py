@@ -60,9 +60,9 @@ def _on_pre_tool_call(tool_name=None, args=None, **kwargs):
     1. Owner-only approval guard: the model can never approve a Type 1 task.
        Approval is not a tool any more; if a stale schema or a hand-written
        call names an approval tool anyway, block it.
-    2. Type 1 gate, Stage 1 (warn/observe only): log what the gate WOULD
-       have stopped. The observer always returns None — it never blocks.
-       It runs whether CEO Pack is on or off: the org switch puts the
+    2. Type 1 gate (gate.py). Warn mode logs what it WOULD have stopped and
+       returns None. Block mode, which only the owner's passkey switches
+       on, returns the block. It runs whether CEO Pack is on or off: the org switch puts the
        C-suite features to sleep, never the safety gate (review #22).
     """
     name = str(tool_name or "").lower()
@@ -71,72 +71,16 @@ def _on_pre_tool_call(tool_name=None, args=None, **kwargs):
                 "message": "Type 1 approval is owner-only. Ask the owner to approve in the CEO dashboard or with /task-approve."}
     if _GATE_OBSERVER is not None:
         try:
-            _GATE_OBSERVER(tool_name=tool_name, args=args, **kwargs)
+            return _GATE_OBSERVER(tool_name=tool_name, args=args, **kwargs)
         except Exception:
             logger.exception("CEO Pack gate observer failed for %s", tool_name)
     return None
 
 
-# v0.7: the owner reads every action in plain words, never a tool name or
-# JSON. Values still show exactly as recorded (secrets already hidden).
-_ACTION_VERBS = {"update", "create", "add", "delete", "remove", "send", "pay", "post", "publish", "cancel",
-                 "change", "set", "issue", "refund", "transfer", "book", "buy", "order", "sign", "submit", "share",
-                 "email", "charge", "approve", "close", "open", "start", "stop", "run", "schedule", "invite",
-                 "upload", "move", "edit"}
-_MONEY_VERBS = {"pay", "charge", "refund", "transfer"}
-_HIDDEN = "[redacted]"
-
-
-def _plain_words(name):
-    import re as _re
-    text = _re.sub(r"^mcp__[^_]+__", "", str(name or ""))
-    text = _re.sub(r"([a-z])([A-Z])", r"\1 \2", text)
-    return " ".join(_re.sub(r"[_\-.]+", " ", text).split()).lower()
-
-
-_COMMAND_TOOLS = {"terminal", "shell", "bash", "run command", "execute command", "execute code", "code execution",
-                  "run code", "python"}
-
-
-def _action_verb_phrase(tool):
-    words = _plain_words(tool).split()
-    if not words:
-        return "Do something"
-    if " ".join(words) in _COMMAND_TOOLS:
-        return "Run this on the computer"
-    if words[0] in _ACTION_VERBS:
-        phrase = " ".join(words)
-    elif len(words) > 1 and words[-1] in _ACTION_VERBS:
-        verb, rest = words[-1], " ".join(words[:-1])
-        phrase = verb + (" through " if verb in _MONEY_VERBS else " the ") + rest
-    else:
-        phrase = "use " + " ".join(words)
-    return phrase[0].upper() + phrase[1:]
-
-
-def _plain_value(v):
-    if v == _HIDDEN:
-        return "(hidden)"
-    if v is True:
-        return "yes"
-    if v is False:
-        return "no"
-    if v is None or v == "":
-        return "(blank)"
-    if isinstance(v, list):
-        return ", ".join(_plain_value(x) for x in v)
-    if isinstance(v, dict):
-        return ", ".join("%s %s" % (_plain_words(k), _plain_value(x)) for k, x in v.items())
-    return str(v)
-
-
-def plain_action(tool, args):
-    """'price_list_update', {'change': '+5%', 'tier': 'wholesale'} ->
-    'Update the price list: change +5%; tier wholesale.'"""
-    head = _action_verb_phrase(tool)
-    if not isinstance(args, dict) or not args:
-        return head + "."
-    return head + ": " + "; ".join("%s %s" % (_plain_words(k), _plain_value(v)) for k, v in args.items()) + "."
+try:
+    from .plain_words import HIDDEN as _HIDDEN, action_verb_phrase as _action_verb_phrase, plain_action
+except ImportError:
+    from plain_words import HIDDEN as _HIDDEN, action_verb_phrase as _action_verb_phrase, plain_action
 
 
 def _has_hidden(v):
@@ -171,6 +115,36 @@ def _unshown_action(tool):
             "so reject this and ask the agent again." % _action_verb_phrase(tool))
 
 
+def _blocking_link():
+    """The dashboard's approval page while block mode is on, else None."""
+    try:
+        from . import gate
+    except ImportError:
+        import gate
+    signed = gate.signed_settings()
+    return gate.dashboard_link(signed) if gate.blocking(signed) else None
+
+
+def _approve_on_dashboard(tasks, task_id, link):
+    """Block mode: chat runs in the agent's own process, so it can only show
+    what waits and link to the page where the owner's passkey approves it."""
+    how = "Blocking is on, so approving takes your passkey. Finish it on the dashboard: %s" % link
+    if not task_id:
+        waiting = [t for t in tasks.list_tasks(limit=50, status="proposed") if t.get("approval_required")]
+        if not waiting:
+            return "Nothing is waiting for your approval."
+        return "Waiting for your approval:\n%s\n\n%s" % (
+            "\n".join("- %s" % (t.get("title") or t["id"]) for t in waiting[:10]), how)
+    task = tasks.get_task(task_id)
+    if not task:
+        return f"No task with id {task_id}."
+    if not task.get("approval_required") or task.get("status") != "proposed":
+        return "That task isn't waiting for your approval."
+    shown = (_render_preview(task.get("action_preview")) or _unshown_action(task.get("action_tool"))
+             if task.get("action_tool") else "It doesn't name one exact action.")
+    return "Task (the agent wrote this title): %s\n\n%s\n\n%s" % (task.get("title"), shown, how)
+
+
 def _task_approve_command(raw_args):
     """/task-approve <task_id> [code] — typed by the user, handled here, never by the model.
 
@@ -186,6 +160,9 @@ def _task_approve_command(raw_args):
     except ImportError:
         import tasks
     usage = "Usage: /task-approve <task_id>  (owner only; moves a Type 1 task from proposed to approved)"
+    link = _blocking_link()
+    if link:
+        return _approve_on_dashboard(tasks, task_id, link)
     if not task_id:
         # Hermes Olympus: the chat asks the owner which task, as a choice card
         # (buttons on Telegram/Discord/Slack, a picker in the CLI, TUI and Desktop).
@@ -391,7 +368,8 @@ def _on_post_tool_call(tool_name=None, args=None, result=None, task_id=None, **k
     logger.debug("CEO Pack: tool called: %s (session %s)", tool_name, task_id)
     if not isinstance(tool_name, str):
         return
-    _observe_recorded_action(tool_name, args, result, kwargs.get("session_id") or task_id)
+    if kwargs.get("error_type") != "plugin_block":   # a blocked call never ran: no evidence
+        _observe_recorded_action(tool_name, args, result, kwargs.get("session_id") or task_id)
     if tool_name == "kanban_create":
         try:
             try:
@@ -947,16 +925,18 @@ def register(ctx):
     ctx.register_hook("kanban_task_completed", _kb.on_kanban_task_completed)
     ctx.register_hook("kanban_task_blocked", _kb.on_kanban_task_blocked)
 
-    # --- Type 1 gate, Stage 1 (warn/observe only) ---
-    # pre_tool_call observes every tool call and logs what the gate WOULD
-    # have stopped. It never blocks and never consumes a ticket in Stage 1.
+    # --- Type 1 gate ---
+    # Warn mode (default) logs what it WOULD have stopped. Block mode is
+    # switched on only by the owner's passkey (gate.py).
     # Registration failure must not break the rest of the plugin.
     # It runs inside _on_pre_tool_call (one hook per event for this plugin).
     global _GATE_OBSERVER
     try:
         from . import gate as _gate
         _GATE_OBSERVER = _gate._on_pre_tool_call
-        logger.info("CEO Pack Type 1 gate registered (Stage 1, warn/observe only)")
+        _gate.set_notifier(getattr(ctx, "post_message", None))
+        _gate.check_config_mode()
+        logger.info("CEO Pack Type 1 gate registered")
     except Exception:
         logger.exception("CEO Pack: Type 1 gate observer failed to load")
 

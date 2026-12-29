@@ -178,7 +178,7 @@ Do not claim that an action occurred unless there is evidence it occurred.
 
 ## Operating Limits
 
-CEO Pack skills provide a conversational operating framework. They do not independently create separate employees, persistent task databases, background execution, or technical enforcement of approvals.
+CEO Pack skills provide a conversational operating framework. On their own they do not create separate employees, saved task boards, background execution, or technical enforcement of approvals. When the CEO Pack tools are connected, tasks put on the board are saved in the owner's CEO Pack account, and the board refuses to assign a task that needs approval until the owner approves it.
 
 The assistant must not claim that work was assigned to another agent, saved to a system, sent, published, deployed, or completed externally unless that action actually occurred and can be confirmed.
 

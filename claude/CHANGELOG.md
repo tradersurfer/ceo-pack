@@ -1,5 +1,15 @@
 # Changelog: CEO Pack for Claude
 
+## 1.0.6
+
+- Reviews and testimonials: the CMO and CRO seats now carry a plain rule against fake or misleading reviews, ratings and testimonials. No earlier version asked for them. These lines differ from the ChatGPT copy.
+- Privacy: the README links the privacy policy and says what stays in the conversation, what goes to the CEO Pack server and what is saved there. Before, it said the skills "send nothing anywhere", although some of them tell Claude to use the CEO Pack tools.
+- Privacy policy: now also covers the sign-in attempt records, the approval page cookie, the account email kept with an approval, the extra task details, and the tools that work something out and save nothing. No change to what the server stores.
+- Daily check, Decision log and Orchestrate say when something is saved and when it isn't.
+- The description covers the skills, the seat subagents, the hosted tools and the approval step.
+- README: three example prompts and a short troubleshooting section.
+- No change to the hosted tools, the eight seat subagents or the nine skills beyond the lines above.
+
 ## 1.0.5
 
 - Directory policy fixes only. No change to what the skills, seat subagents or CEO Pack tools do.

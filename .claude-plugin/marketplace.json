@@ -1,6 +1,6 @@
 {
   "name": "tradersurfer-plugins",
-  "description": "CEO Pack: an AI C-suite for business owners, as Claude skills",
+  "description": "CEO Pack: an AI C-suite for business owners, as a Claude plugin",
   "owner": {
     "name": "tradersurfer"
   },
@@ -8,7 +8,7 @@
     {
       "name": "ceo-pack",
       "source": "./claude",
-      "description": "An AI C-suite for business owners: plan, route work to executive seats, verify, and stop for the owner's OK."
+      "description": "An AI C-suite for business owners: nine skills, eight executive seat subagents and hosted tools that save a task board to your CEO Pack account. Plans, routes and checks work, and stops for the owner's approval."
     }
   ]
 }

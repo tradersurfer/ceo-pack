@@ -1,5 +1,9 @@
 # Changelog: CEO Pack for Claude
 
+## 1.0.7
+
+- Removed the network host list from the plugin settings file, because the directory accepts only certain fields there. The plugin still connects to one server, the hosted CEO Pack server, named in the plugin's MCP settings and the README. No other change.
+
 ## 1.0.6
 
 - Reviews and testimonials: the CMO and CRO seats now carry a plain rule against fake or misleading reviews, ratings and testimonials. No earlier version asked for them. These lines differ from the ChatGPT copy.

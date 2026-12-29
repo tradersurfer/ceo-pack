@@ -5,7 +5,7 @@ Your AI C-suite inside Hermes. Say what your business needs in plain words — t
 > Created by **tradersurfer93**. Community plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) by [Nous Research](https://nousresearch.com). MIT licensed.
 
 <p align="center">
-  <img src="./assets/ceo-pack-cover-v060.webp" alt="CEO Pack cover — an AI C-suite inside Hermes" width="100%" />
+  <img src="./assets/ceo-pack-cover-v072.webp" alt="CEO Pack cover — an AI C-suite inside Hermes" width="100%" />
 </p>
 
 <p align="center">

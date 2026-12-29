@@ -5,7 +5,7 @@ description: CEO Pack gives you an AI C-suite inside Hermes. You say what your b
 author: tradersurfer93
 license: MIT
 requires_hermes: ">=1.0.0"
-thumbnail: assets/ceo-pack-cover-v060.webp
+thumbnail: assets/ceo-pack-cover-v072.webp
 provides_tools:
   - ceo_brief
   - ceo_assign

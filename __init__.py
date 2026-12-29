@@ -213,14 +213,69 @@ def _task_approve_command(raw_args):
     return "Could not approve (the task may have just moved). Check its status."
 
 
-def _goal_owner_for(seat):
-    """The profile a confirmed Type 2 task is assigned to: the seat's
-    bound profile in one-profile-per-seat mode, else this agent's."""
+def _kanban_bridge():
     try:
         from . import kanban_bridge
     except ImportError:
         import kanban_bridge
-    return kanban_bridge.profile_for(seat)
+    return kanban_bridge
+
+
+def _goal_owner_for(seat):
+    """The profile a confirmed Type 2 task is assigned to: the seat's
+    bound profile in one-profile-per-seat mode, else this agent's."""
+    return _kanban_bridge().profile_for(seat)
+
+
+def _card_tag(type1, due_date, after):
+    tag = " — Type 1, needs your approval" if type1 else " — Type 2"
+    if due_date:
+        tag += f", due {due_date}"
+    if after:
+        tag += " (after %s)" % ", ".join(str(a) for a in after)
+    return tag
+
+
+def _board_confirm_command(raw_args):
+    """/board-confirm <run_id> [code] [board=<slug>] — typed by the owner,
+    never model-routed (v0.7.2). Without the code it shows every card of the
+    run the owner hasn't confirmed, in full, and the code; with it, those
+    cards are confirmed and the run goes on the board."""
+    usage = "Usage: /board-confirm <run_id>  (owner only; read what each agent will be told, then confirm it)"
+    parts = (raw_args or "").strip().split()
+    board = next((p[6:] for p in parts if p.startswith("board=")), "") or None
+    parts = [p for p in parts if not p.startswith("board=")]
+    if not parts:
+        return usage
+    if not _org_is_on():
+        return _org().OFF_MESSAGE
+    run_id, given = parts[0], (parts[1].lower() if len(parts) > 1 else None)
+    kb = _kanban_bridge()
+    view = kb.confirm_view(run_id, board)
+    if view is None:
+        return f"No run with id {run_id} to confirm. A goal draft is confirmed with /goal-confirm."
+    if not view["code"]:
+        return f"Nothing to confirm: you've already confirmed this run's cards. Put them on the board with /ceo-board {run_id}."
+    out = kb.confirm_cards(run_id, given, "owner (/board-confirm)", board) if given else {"ok": False}
+    if not out["ok"]:
+        number = {c["for_task"]: c["item"] for c in view["cards"]}
+        tags = {}
+        for c in view["cards"]:
+            # Prerequisites confirmed or placed earlier have no number here, so name them.
+            after = [number.get(d) or '"%s"' % title for d, title in zip(c["after_ids"], c["before"])]
+            tags[c["item"]] = _card_tag(c["approval_required"], c["due_date"], after)
+            if c.get("later"):
+                tags[c["item"]] += f". Not yet: {c['later']}"
+        head = "That code does not match these cards.\n\n" if given else ""
+        where = f" board={view['board']}" if view["board"] else ""
+        return (f"{head}Goal (written by the agent): {view['goal']}\n"
+                f"Board: {view['board'] or 'the default Hermes Kanban board'}\n\n"
+                + kb.render_confirmation(view["cards"], view["brief"], tags) +
+                f"\n\n{kb.ASSIGNMENT_ONLY}\n\n"
+                f"Confirm exactly these cards and start them: /board-confirm {run_id} {view['code']}{where}")
+    started = kb.start_on_board(run_id, board=out["board"])
+    n = out["count"]
+    return f"Confirmed {n} card{'' if n == 1 else 's'}. {started.get('said') or started.get('error')}"
 
 
 def _goal_confirm_command(raw_args):
@@ -245,15 +300,17 @@ def _goal_confirm_command(raw_args):
     if not plan or not code:
         return "That draft cannot be read. Discard it with /goal-discard and ask for a new draft."
     if given != code:
-        lines = []
+        # The owner reads everything a confirm hands out: each card's full
+        # worker instructions, who it runs as and its order, nothing summarized.
+        kb = _kanban_bridge()
+        cards, tags = kb.goal_cards(run), {}
         for it in plan["items"]:
-            after = " (after %s)" % ", ".join(str(d) for d in it.get("depends_on") or []) if it.get("depends_on") else ""
-            kind = "Type 1, needs your approval" if it.get("approval_required") else "Type 2"
-            due = f", due {it['due_date']}" if it.get("due_date") else ""
-            lines.append(f"{it['n']}. [{it['seat']}] {it['title']} — {kind}{due}{after}")
+            tags[it["n"]] = _card_tag(it.get("approval_required"), it.get("due_date"), it.get("depends_on"))
         head = "That code does not match this draft.\n\n" if given else ""
-        return (f"{head}Goal (written by the agent): {run.get('goal')}\n\n" + "\n".join(lines) +
-                f"\n\nConfirm exactly this breakdown: /goal-confirm {run_id} {code}\n"
+        return (f"{head}Goal (written by the agent): {run.get('goal')}\n\n"
+                + kb.render_confirmation(cards["cards"], cards["brief"], tags) +
+                f"\n\n{kb.ASSIGNMENT_ONLY}\n\n"
+                f"Confirm exactly this breakdown: /goal-confirm {run_id} {code}\n"
                 f"Or drop it: /goal-discard {run_id}")
     out = tasks.confirm_goal(run_id, given, "owner (/goal-confirm)", owner_for=_goal_owner_for)
     if not out["ok"]:
@@ -1033,6 +1090,7 @@ def register(ctx):
          "job, each owned by one seat, with any order between them as depends_on, and show the owner the draft"),
         ("ceo-board", "ceo_board_start", "Put a run on Hermes Kanban",
          "first read the user's words below and work out which run, by its id or goal; the tool creates the cards itself. "
+         "If it says cards need the owner's OK, show them those cards in full and ask them to type the /board-confirm command it gives. "
          "If it says Kanban is off, tell the owner how to turn it on and do not create cards another way"),
     ]
     for _name, _tool, _desc, _instruction in _task_commands:
@@ -1050,6 +1108,10 @@ def register(ctx):
     ctx.register_command(
         "goal-confirm", _goal_confirm_command,
         description="Confirm a drafted goal into seat tasks (owner only): /goal-confirm <run_id>",
+    )
+    ctx.register_command(
+        "board-confirm", _board_confirm_command,
+        description="Read what each agent will be told, then confirm and start a run (owner only): /board-confirm <run_id>",
     )
     ctx.register_command(
         "goal-discard", _goal_discard_command,

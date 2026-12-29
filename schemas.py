@@ -403,11 +403,14 @@ CEO_BOARD_START = {
     "name": "ceo_board_start",
     "description": (
         "Put a run's work on Hermes Kanban now (v0.7). Creates one card per assigned seat task with Hermes' own "
-        "kanban_create, each assigned to that seat's Hermes profile, plus a brief card that waits for all of them. "
-        "myCEO Pack then follows the cards (running, blocked, done). Only assigned tasks go on the board, so a Type 1 "
-        "task needs the owner's approval first. Finished cards make tasks completed, never verified. If Kanban is "
-        "off, nothing is created and the reply says how to turn it on. Use this when the owner says to put work on "
-        "the board or to start a run."
+        "kanban_create, each assigned to that seat's Hermes profile and held until the tasks it depends on are done, "
+        "plus a brief card that waits for all of them. Only cards the owner confirmed go on: needs_confirmation lists "
+        "the others in full, so show those to the owner and ask them to type the /board-confirm command in the reply. "
+        "Only assigned tasks go on the board, so a Type 1 task needs the owner's approval first, and so does anything "
+        "that waits for it. Call it again to add what failed or had to wait; cards already on the board are kept. "
+        "Confirming or creating a card approves no tool call. Finished cards make tasks completed, never verified. If "
+        "Kanban is off, nothing is created and the reply says how to turn it on. Use this when the owner says to put "
+        "work on the board or to start a run."
     ),
     "parameters": {
         "type": "object",
@@ -422,11 +425,11 @@ CEO_BOARD_START = {
 CEO_BOARD_PLAN = {
     "name": "ceo_board_plan",
     "description": (
-        "Preview a run's Hermes Kanban cards without creating them (v0.7); ceo_board_start creates them. Returns one card per assigned seat task (title, body, the seat's "
-        "Hermes profile as assignee, an idempotency key) plus a brief card that waits for all of them. "
-        "Changes nothing itself: create the cards with Hermes' kanban_create, and CEO Pack follows them "
-        "(running, blocked, done). Only assigned tasks are listed, so a Type 1 task needs the owner's "
-        "approval first. Finished cards make tasks completed, never verified."
+        "Preview a run's Hermes Kanban cards without creating them (v0.7); ceo_board_start creates them. Returns one "
+        "card per assigned seat task, in order: the full worker instructions (body), the Hermes profile it runs as and "
+        "whether that is a fallback, what it waits for, and whether the owner confirmed it; plus the brief card that "
+        "waits for all of them, and every task that can't go on yet with the reason. Changes nothing. Show the owner "
+        "the instructions in full, not a summary."
     ),
     "parameters": {
         "type": "object",

@@ -1816,6 +1816,15 @@ function createCeoChatWire(deps) {
   // v0.7 goal intake: a drafted goal waits here until the owner confirms
   // the exact breakdown shown (the confirm code names this version).
   // Confirm creates the tasks; Type 2 ones are assigned to their seats.
+  // Everything a confirm hands out is on the card in full: what each agent is
+  // told, who it runs as and its order. Confirming assigns; it approves no action.
+  function WorkerText(props) {
+    return h("div", { className: "ceo-worker" },
+      h("div", { className: props.fallback ? "ceo-note ceo-worker-fallback" : "ceo-note" }, props.note),
+      h("div", { className: "ceo-note" }, props.label || "What the agent is told:"),
+      h("pre", { className: "ceo-worker-text" }, props.text));
+  }
+
   function GoalDraftCard(props) {
     var d = props.draft;
     var key = d.run_id;
@@ -1836,8 +1845,17 @@ function createCeoChatWire(deps) {
         return h("li", { key: String(it.item) },
           h("span", null, "[" + it.seat + "] " + it.title),
           bits.length ? h("span", { className: "ceo-history-meta" }, " · " + bits.join(" · ")) : null,
-          it.description ? h("div", { className: "ceo-note" }, it.description) : null);
+          h(WorkerText, { note: it.runs_as_note, fallback: it.runs_as_fallback, text: it.worker_instructions }));
       })),
+      h("div", { className: "ceo-note" }, "Every card above also ends with:"),
+      h("pre", { className: "ceo-worker-text" }, d.every_card_ends_with),
+      d.brief_card
+        ? h("div", null,
+            h("p", null, "Last, after every card above: " + d.brief_card.title),
+            h(WorkerText, { note: d.brief_card.runs_as_note, fallback: d.brief_card.runs_as_fallback,
+              text: d.brief_card.worker_instructions }))
+        : null,
+      h("p", { className: "ceo-note" }, d.assignment_only),
       h("div", { className: "ceo-approval-actions" },
         h(Button, {
           className: "ceo-approve",

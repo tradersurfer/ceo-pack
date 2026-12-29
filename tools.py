@@ -1125,8 +1125,13 @@ def ceo_run_status(args, **kwargs):
 
 
 def _render_goal_items(items):
+    try:
+        from . import kanban_bridge
+    except ImportError:
+        import kanban_bridge
     out = []
     for it in items:
+        who = kanban_bridge.assignee_for(it.get("seat"))
         out.append({
             "item": it.get("n"),
             "seat": it.get("seat"),
@@ -1134,6 +1139,8 @@ def _render_goal_items(items):
             "description": it.get("description") or None,
             "due_date": it.get("due_date"),
             "depends_on": it.get("depends_on") or [],
+            "runs_as": who["profile"],
+            "runs_as_fallback": who["fallback"],
             "type": "Type 1 (waits for the owner's approval)" if it.get("approval_required") else "Type 2",
         })
     return out
@@ -1215,14 +1222,15 @@ def ceo_goal_draft(args, **kwargs):
         "items": _render_goal_items(plan["items"]),
         "type1_count": type1,
         "note": ("Draft saved; no task exists yet. Show the owner this breakdown and ask them to confirm it by typing "
-                 "/goal-confirm %s (or with Confirm in the dashboard's Approvals tab). You cannot confirm it. "
+                 "/goal-confirm %s (or with Confirm in the dashboard's Approvals tab), which shows them each agent's full "
+                 "instructions first. You cannot confirm it. Confirming assigns the work; it approves no tool call. "
                  "Once confirmed, Type 2 tasks are assigned to their seats and /ceo-board can put the run on Hermes Kanban; "
                  "Type 1 tasks wait for the owner's approval first. To change the breakdown, draft it again." % run_id),
     }, ignored=_ignored("ceo_goal_draft", args))
 
 
 def ceo_board_plan(args, **kwargs):
-    """v0.7 phase 1: card specs for putting a run on Hermes Kanban."""
+    """v0.7: preview a run's Hermes Kanban cards, in full. Changes nothing."""
     args, bad = _prep(args)
     if bad:
         return bad
@@ -1245,7 +1253,8 @@ def ceo_board_plan(args, **kwargs):
 
 
 def ceo_board_start(args, **kwargs):
-    """v0.7: put a run's assigned work on Hermes Kanban, using Hermes' own kanban_create."""
+    """v0.7: put a run's assigned, owner-confirmed work on Hermes Kanban,
+    using Hermes' own kanban_create. Again = only what's still missing."""
     args, bad = _prep(args)
     if bad:
         return bad

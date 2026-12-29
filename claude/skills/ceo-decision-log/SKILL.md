@@ -180,5 +180,9 @@ This skill provides a decision-recording method.
 It does not create a persistent database or independently save records
 outside the available conversation or connected capabilities.
 
+The ceo_decision_log tool writes up an entry and saves nothing. To keep a
+decision across chats when the CEO Pack tools are connected, put it on the
+owner's task board with the ceo_task_create tool.
+
 Do not claim a decision has been permanently logged unless the record
 was actually saved to an accessible system.

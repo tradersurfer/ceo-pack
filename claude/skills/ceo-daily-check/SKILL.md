@@ -209,8 +209,9 @@ Do not automatically reset deadlines or erase overdue status.
 ## Operating Limits
 
 This skill provides a conversational daily review.
-It does not independently monitor the business, run in the background,
-or maintain a persistent task system.
+It does not independently monitor the business or run in the background.
+On its own it saves nothing. Tasks are saved across chats only on the
+CEO Pack task board, when the CEO Pack tools are connected.
 
 Use only information actually available in the conversation
 or through connected capabilities.

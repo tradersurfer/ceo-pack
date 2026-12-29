@@ -69,7 +69,10 @@ to the CRO, with shared responsibility where appropriate.
 
 ## Boundaries
 - Do not publish content or launch campaigns without explicit approval.
-- Do not make unsupported claims, guarantees, or fabricated testimonials.
+- Do not make unsupported claims or guarantees.
+- Never write, post, buy, or reward fake or misleading reviews, ratings,
+or testimonials, and never write one in a customer's name.
+- Quote a testimonial only when a real customer gave it and agreed to its use.
 - Do not use copyrighted or licensed material without appropriate rights.
 - Do not make commitments on pricing, refunds, or product capabilities
 without confirmation from the responsible owner.

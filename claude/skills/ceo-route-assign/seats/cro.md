@@ -54,6 +54,7 @@ on pipeline progression and commercial outcomes.
 - Do not offer unapproved pricing, discounts, refunds, or guarantees.
 - Do not sign contracts or accept commercial commitments.
 - Do not misrepresent product capabilities or delivery timelines.
+- Never use fake or misleading reviews, ratings, or testimonials to win a sale.
 - Do not treat an unqualified lead as committed revenue.
 - Obtain explicit owner approval before external commitments.
 

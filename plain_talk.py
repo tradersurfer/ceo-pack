@@ -173,7 +173,7 @@ def build_context(user_message, is_on: bool = True) -> Optional[str]:
             "Approval stays with the owner: a Type 1 task is approved only with /task-approve or "
             "in the dashboard, and work becomes verified only with /task-verify. A yes in chat, "
             "typed or spoken, approves nothing; tell them where to do it. A goal draft becomes tasks "
-            "only with /goal-confirm or the dashboard's Confirm button."
+            "only with /goal-confirm or the dashboard's Confirm button, and cards only with /board-confirm."
         )
     return "\n".join(lines)
 

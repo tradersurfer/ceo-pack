@@ -232,6 +232,20 @@ CREATE TABLE IF NOT EXISTS kanban_links (
 
 CREATE INDEX IF NOT EXISTS idx_kanban_ceo_task ON kanban_links(ceo_task_id);
 CREATE INDEX IF NOT EXISTS idx_kanban_run ON kanban_links(run_id);
+
+-- v0.7.2: the exact Kanban card (title, worker instructions, profile, order)
+-- the owner confirmed, as a hash per card. Written only by the owner surfaces
+-- (/goal-confirm, /board-confirm, the dashboard). It records an assignment and
+-- nothing else: no ticket, no approval. A new table only, so schema_version stays.
+CREATE TABLE IF NOT EXISTS board_confirmations (
+    card_key TEXT PRIMARY KEY,           -- the card's idempotency key
+    run_id TEXT NOT NULL,
+    digest TEXT NOT NULL,                -- SHA-256 of the card as shown to the owner
+    confirmed_by TEXT NOT NULL,
+    confirmed_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_board_confirmations_run ON board_confirmations(run_id);
 """
 
 def _hermes_home() -> Path:
@@ -694,13 +708,32 @@ def goal_draft(run: Optional[dict]) -> Optional[dict]:
     return plan
 
 
-def goal_confirm_code(run: Optional[dict]) -> Optional[str]:
-    """Short code for the exact breakdown (goal + items) the owner was
-    shown. A breakdown changed after the owner looked gets a new code."""
+def goal_task_id(run_id: str, n: int) -> str:
+    """The id item *n* of a goal draft gets once confirmed. Fixed in advance,
+    so the worker instructions the owner reads are the ones the card carries."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, "ceo-pack:goal:%s:%d" % (run_id, int(n))))
+
+
+def _bridge():
+    try:
+        from . import kanban_bridge
+    except ImportError:
+        import kanban_bridge
+    return kanban_bridge
+
+
+def goal_confirm_code(run: Optional[dict], db_path: Optional[str] = None) -> Optional[str]:
+    """Short code for exactly what the owner was shown: the goal, the items,
+    and every card they become (full worker instructions, the profile it runs
+    as, its order). Anything changed after the owner looked gets a new code."""
     if not goal_draft(run):
         return None
-    digest = hashlib.sha256(("%s\n%s" % (run.get("goal") or "", run["plan_json"])).encode("utf-8")).hexdigest()
-    return confirm_code(digest)
+    return _goal_code(run, _bridge().goal_cards(run, db_path)["digests"])
+
+
+def _goal_code(run: dict, digests: dict) -> Optional[str]:
+    return confirm_code(hashlib.sha256(json.dumps(
+        [run.get("goal") or "", run["plan_json"], digests], sort_keys=True).encode("utf-8")).hexdigest())
 
 
 def confirm_goal(run_id: str, code: Optional[str], actor: str, owner_for=None,
@@ -722,7 +755,8 @@ def confirm_goal(run_id: str, code: Optional[str], actor: str, owner_for=None,
         plan = goal_draft(run)
         if plan is None:
             return {"ok": False, "reason": "not_draft", "run_status": run.get("status")}
-        expected = goal_confirm_code(run)
+        digests = _bridge().goal_cards(run, db_path)["digests"]
+        expected = _goal_code(run, digests)
         if not given or given != expected:
             return {"ok": False, "reason": "code_mismatch"}
         ids, assigned, waiting = {}, [], []
@@ -732,7 +766,7 @@ def confirm_goal(run_id: str, code: Optional[str], actor: str, owner_for=None,
                 conn, run_id, it["seat"], it["title"], description=it.get("description") or "",
                 task_key="goal:%d" % n, due_date=it.get("due_date"),
                 approval_required=bool(it.get("approval_required")), risk_flags=it.get("risk_flags") or [],
-                metadata={"goal_item": n})
+                metadata={"goal_item": n}, task_id=goal_task_id(run_id, n))
             ids[n] = tid
             for d in it.get("depends_on") or []:
                 conn.execute("INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES (?, ?)",
@@ -746,6 +780,9 @@ def confirm_goal(run_id: str, code: Optional[str], actor: str, owner_for=None,
                          (owner, now, tid))
             _log_history(conn, tid, "proposed", "assigned", actor, "Assigned to %s when the owner confirmed the goal" % owner)
             assigned.append(tid)
+        # The owner has now read and confirmed these exact cards. That lets the
+        # board take them; it approves no action and mints no ticket.
+        _confirm_cards_conn(conn, run_id, digests, actor)
         conn.execute("UPDATE task_runs SET status = 'planned', updated_at = ? WHERE run_id = ? AND status = ?",
                      (datetime.now(timezone.utc).isoformat(), run_id, GOAL_DRAFT))
     return {"ok": True, "reason": None, "run_id": run_id, "task_ids": [ids[k] for k in sorted(ids)],
@@ -845,9 +882,10 @@ def _insert_task_conn(conn: sqlite3.Connection, run_id: str, seat: str, title: s
                       model_route: Optional[str] = None, approval_required: bool = False,
                       risk_flags: Optional[list] = None, parent_task_id: Optional[str] = None,
                       metadata: Optional[dict] = None, tool_name: Optional[str] = None,
-                      arguments: Optional[dict] = None, status: str = "proposed") -> str:
+                      arguments: Optional[dict] = None, status: str = "proposed",
+                      task_id: Optional[str] = None) -> str:
     title, description = _redact(title), _redact(description)
-    task_id = str(uuid.uuid4())
+    task_id = task_id or str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
     action_tool, action_hash = _action_pair(tool_name, arguments)
     conn.execute(
@@ -2785,6 +2823,30 @@ def kanban_links_for_tasks(task_ids, db_path: Optional[str] = None) -> dict:
             for r in rows:
                 out[r["ceo_task_id"]] = dict(r)
     return out
+
+
+def _confirm_cards_conn(conn: sqlite3.Connection, run_id: str, digests: dict, actor: str) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    for key, digest in digests.items():
+        conn.execute(
+            "INSERT INTO board_confirmations (card_key, run_id, digest, confirmed_by, confirmed_at) VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT(card_key) DO UPDATE SET run_id = excluded.run_id, digest = excluded.digest,"
+            " confirmed_by = excluded.confirmed_by, confirmed_at = excluded.confirmed_at",
+            (key, run_id, digest, actor, now))
+
+
+def confirm_cards(run_id: str, digests: dict, actor: str, db_path: Optional[str] = None) -> None:
+    """Owner surfaces only: record that the owner read and confirmed these
+    exact cards ({card key: digest}). Assignment only; approves no action."""
+    with _connect(db_path, immediate=True) as conn:
+        _confirm_cards_conn(conn, run_id, digests, actor)
+
+
+def confirmed_cards(run_id: str, db_path: Optional[str] = None) -> dict:
+    """{card key: digest} the owner confirmed for a run."""
+    with _connect(db_path) as conn:
+        rows = conn.execute("SELECT card_key, digest FROM board_confirmations WHERE run_id = ?", (run_id,)).fetchall()
+    return {r["card_key"]: r["digest"] for r in rows}
 
 
 def kanban_links_for_run(run_id: str, db_path: Optional[str] = None) -> list:

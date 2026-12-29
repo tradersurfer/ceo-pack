@@ -1106,6 +1106,11 @@
 /* CEO Pack in each seat profile: ticks + ready-to-paste Hermes commands. */
 .ceo-install-cmd { white-space: pre-wrap; word-break: break-all; margin: 0; }
 
+/* Goal drafts: each agent's instructions in full. Never cut, never scrolled out of sight. */
+.ceo-worker { margin: 4px 0 10px; }
+.ceo-worker-text { margin: 4px 0; padding: 8px; white-space: pre-wrap; word-break: break-word; font-size: 12px; background: color-mix(in srgb, var(--ceo-fg) 6%, transparent); border-radius: 4px; }
+.ceo-worker-fallback { color: var(--color-warning, #d4a017); }
+
 
 /* =====================================================================
  * v0.6.0 compact pass (owner markups, Nov 30): smaller type and buttons,

@@ -152,7 +152,7 @@ chat client.
 ### `GET /` — health
 | | |
 |---|---|
-| Output | `{"plugin": "ceo-pack", "version": "0.7.1", "status": "ok"}` |
+| Output | `{"plugin": "ceo-pack", "version": "0.7.2", "status": "ok"}` |
 | Source | Static. |
 
 ### `GET /summary` — headline counts
@@ -275,7 +275,7 @@ Each list holds at most 25 entries `{task_id, title, seat, seat_label, status, d
 |---|---|
 | `pending[]` / `pending_count` | `tasks.get_pending_approvals()` (Type 1 tasks in `proposed`). |
 | `history[]` | `tasks.get_approval_history(50)` — history events where a task moved to `approved` or `rejected` (`to_status`, actor, timestamp). |
-| `goal_drafts[]` / `goal_draft_count` | `tasks.get_goal_drafts()` (v0.7 goal intake). Each draft: `run_id`, `goal`, `head_seat`, `created_at`, `items[]` (`item`, `seat`, `title`, `description`, `due_date`, `depends_on`, `approval_required`; text stored redacted) and `confirm_code`. Confirm with `POST /runs/{id}/confirm`. |
+| `goal_drafts[]` / `goal_draft_count` | `tasks.get_goal_drafts()` (v0.7 goal intake). Each draft: `run_id`, `goal`, `head_seat`, `created_at`, `items[]` (`item`, `seat`, `title`, `description`, `due_date`, `depends_on`, `approval_required`, `runs_as`, `runs_as_fallback`, `runs_as_note`, `worker_instructions`; text stored redacted), `every_card_ends_with`, `brief_card` (`title`, `worker_instructions`, `runs_as`, `runs_as_fallback`, `runs_as_note`), `assignment_only` and `confirm_code`. `worker_instructions` + a blank line + `every_card_ends_with` is exactly the Kanban card's body; show all of it. The code covers all of this, so relinking a seat changes it (v0.7.2). Confirm with `POST /runs/{id}/confirm`. |
 | `decisions_note` | Plain words: this list is the task board's own record of approvals and rejections; notes logged in chat with `ceo_decision_log` aren't saved here yet. |
 
 Pending tasks carry `action_tool` / `action_args_hash` when the task

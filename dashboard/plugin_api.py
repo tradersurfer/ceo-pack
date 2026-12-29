@@ -80,6 +80,7 @@ try:
         import tasks as _tasks
         import seat_profiles as _seats
         import org_state as _org
+        import kanban_bridge as _kanban  # the exact cards a goal draft becomes
         try:
             import gate as _gate
         except Exception:
@@ -92,6 +93,7 @@ except Exception:
     _tasks = None  # type: ignore[assignment]
     _seats = None  # type: ignore[assignment]
     _org = None  # type: ignore[assignment]
+    _kanban = None  # type: ignore[assignment]
 
 router = APIRouter()
 
@@ -280,7 +282,7 @@ def _now_iso() -> str:
 
 @router.get("/")
 def health():
-    return {"plugin": "ceo-pack", "version": "0.7.1", "status": "ok"}
+    return {"plugin": "ceo-pack", "version": "0.7.2", "status": "ok"}
 
 
 @router.get("/summary")
@@ -514,12 +516,16 @@ def approvals():
 
 def _public_goal_draft(run: dict) -> Optional[dict]:
     """A drafted goal for the owner's review (v0.7 phase 2): the breakdown
-    exactly as stored, and the code that confirms exactly this version."""
+    exactly as stored, each card's full worker instructions and the profile it
+    runs as, and the code that confirms exactly this version."""
     plan = _tasks.goal_draft(run)
     if not plan:
         return None
+    built = _kanban.goal_cards(run)
+    cards = {c["item"]: c for c in built["cards"]}
     items = []
     for it in plan["items"]:
+        card = cards[int(it["n"])]
         items.append({
             "item": it.get("n"),
             "seat": it.get("seat"),
@@ -528,10 +534,19 @@ def _public_goal_draft(run: dict) -> Optional[dict]:
             "due_date": it.get("due_date"),
             "depends_on": it.get("depends_on") or [],
             "approval_required": bool(it.get("approval_required")),
+            "runs_as": card["assignee"],
+            "runs_as_fallback": card["assignee_is_fallback"],
+            "runs_as_note": card["assignee_note"],
+            "worker_instructions": card["instructions"],
         })
+    brief = built["brief"]
     return {
         "run_id": run.get("run_id"),
         "goal": run.get("goal"),
+        "every_card_ends_with": _kanban.CARD_FOOTER,
+        "brief_card": {"title": brief["title"], "worker_instructions": brief["body"], "runs_as": brief["assignee"],
+                       "runs_as_fallback": brief["assignee_is_fallback"], "runs_as_note": brief["assignee_note"]},
+        "assignment_only": _kanban.ASSIGNMENT_ONLY,
         "head_seat": run.get("head_seat"),
         "created_at": run.get("created_at"),
         "items": items,

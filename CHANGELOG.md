@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.7.2: read it before it runs, and hold the order
+
+Changes asked for in the Nous catalog review of 0.7.1 (`2555d743`, hermes-agent PR 174980). Nothing else changed: this is 0.7.1 plus these fixes.
+
+- **The owner reads the complete worker instructions before confirming.** `/goal-confirm <run_id>` and the dashboard's goal card show each Kanban card's whole text, never cut, including the lines every card ends with and the CEO brief card. The confirm code covers all of it.
+- **Nothing goes on the board unread.** `ceo_board_start` creates only cards the owner confirmed as they stand. Runs built in chat, and anything added or changed after confirming, come back in `needs_confirmation`; the owner confirms them with the new owner-only command `/board-confirm <run_id>`, which shows the same full text and a code, then starts the run. **Changed:** in 0.7.1 the agent could put a chat-built run on the board with no owner step.
+- **Order is enforced on Hermes' board.** A task's unfinished prerequisites (`depends_on`) are now its card's `parents`, so Hermes' dispatcher can't start it early. Prerequisites are created first. The order is read back from Hermes, and added with `kanban_link` when Hermes returned a card it already had. Order Hermes won't take is reported in `order_problems`.
+- **Mixed approvals.** Work behind a task that is unapproved, unassigned, unconfirmed, refused or on another board stays off the board and is listed with the reason. The CEO brief card waits until every task of the run has a card, or is done or rejected; before, it could go out covering only part of the run.
+- **Partial creation.** Starting a run again creates only what failed or had to wait. Linked cards are never made twice, replaced or reassigned, and stay on the board the run started on. A brief card that failed alone can now be retried. Cards made by 0.7.1 that haven't started get the prerequisites they were missing, in place.
+- **The fallback profile is named.** Where no agent is linked to a seat, the preview, both confirm screens, the dashboard and the reply after starting say the card runs as this agent's own profile. Linking a different agent after confirming needs a new OK.
+- **Confirming an assignment is not authorizing a tool.** Every confirm screen and every card says so, and the card text no longer says a risky step can go ahead on an "OK in chat". Confirming mints no ticket and changes no gate verdict.
+- `ceo_board_plan` is a preview only; it no longer tells the agent to create the cards itself. New table `board_confirmations` (additive; the registry's schema version is unchanged).
+- README: the direct-install command used `#main`, which current Hermes reads as a subfolder.
+- Tests: `tests/test_v072_board_order.py`, including the same flows on Hermes' own kanban tools and claim rules (set `HERMES_AGENT_SRC`).
+
 ## 0.7.1: goal intake and the daily CEO brief
 
 v0.7 phase 2. No changes to the gate, tickets or approvals beyond the confirm guard below.

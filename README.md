@@ -9,7 +9,7 @@ Your AI C-suite inside Hermes. Say what your business needs in plain words — t
 </p>
 
 <p align="center">
-  <strong>v0.7.1 · Hermes 1.0+ (Olympus) · Dashboard + chat bin + Desktop page · 24 tools</strong>
+  <strong>v0.7.2 · Hermes 1.0+ (Olympus) · Dashboard + chat bin + Desktop page · 24 tools</strong>
 </p>
 
 <p align="center">
@@ -45,14 +45,16 @@ The full list of changes per version lives in the [changelog](./CHANGELOG.md).
 CEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent work board) runs it.
 
 - **`/ceo-board` (tool `ceo_board_start`)**, or just "put this on the board", turns a run's assigned tasks into Hermes Kanban cards: one per seat task, assigned to that seat's Hermes profile (or your main agent in one-agent mode), plus a **CEO brief** card that waits until every seat is done. It calls Hermes' own `kanban_create` through Hermes' public tool registry, so Hermes' handler writes the board; CEO Pack never opens Hermes' database. `ceo_board_plan` previews the cards without creating them.
-- **Hermes' dispatcher does the running.** Each card runs as its seat's agent, in parallel, and the brief starts the moment the last one finishes.
+- **You read it before it runs (v0.7.2).** A card goes on the board only after you confirmed exactly that card: everything the agent is told, which agent runs it (and when that's a fallback because no agent is linked to the seat), and what it waits for. Confirming a goal covers its cards. For a run built in chat, type `/board-confirm <run_id>`. Confirming hands out the work; it approves no tool call or risky action.
+- **Order holds (v0.7.2).** A card waits on Hermes' board until the work it depends on is done. Work behind a task you haven't approved stays off the board. Start the run again to add what failed or had to wait; cards already there are never made twice.
+- **Hermes' dispatcher does the running.** Each card runs as its seat's agent, in parallel where the order allows. The brief goes on once every task has a card (or is done or rejected), and starts the moment the last one finishes.
 - **CEO Pack follows along.** When a card starts, finishes or gets stuck, its task moves to running, completed or blocked on the CEO board, with the card's summary in the history. Task cards show a "Kanban · working / needs input / done" chip.
 - **The same rules hold.** Only *assigned* tasks go on the board, so a Type 1 task waits for your approval first. A finished card makes a task *completed*, never *verified*: you still verify.
 - You need Hermes' kanban tools turned on where you chat (`hermes tools enable kanban --platform <platform>`) and the gateway running (it hosts the dispatcher).
 
 **New in v0.7.1 — goal intake: one goal in, a checked task list out.** Say "turn our Q1 goal into tasks" (or type `/goal`). The head seat drafts the breakdown: one task per job, each with one seat, an optional due date, the order between them, and which ones are Type 1. Nothing exists yet.
 
-- **You check it before it's real.** `/goal-confirm <run_id>` shows the numbered draft and a confirm code; `/goal-confirm <run_id> <code>` creates exactly those tasks. The dashboard's Approvals tab shows the same draft under "Goals waiting for you" with "Confirm exactly these tasks" and "Discard". The agent never sees the code and has no confirm tool.
+- **You check it before it's real.** `/goal-confirm <run_id>` shows the numbered draft with each agent's full instructions and a confirm code; `/goal-confirm <run_id> <code>` creates exactly those tasks. The dashboard's Approvals tab shows the same draft under "Goals waiting for you" with "Confirm exactly these tasks" and "Discard". The agent never sees the code and has no confirm tool.
 - **The rules don't change.** Ordinary tasks are assigned to their seat on confirm, ready for `/ceo-board`. Type 1 tasks wait for `/task-approve` as always. `/goal-discard <run_id>` drops a draft.
 
 **New in v0.7.1 — the daily brief: your morning read of the board.** Say "give me the daily brief" or "what's late?", or type `/daily-brief` (no model call, so it answers instantly). It reads the CEO board only and leads with your top 3: anything stuck or late, Type 1 work waiting for your yes, goal drafts waiting for you to confirm, what's due today, and finished work waiting for you to verify. Below that: what shipped today, what's running, what's blocked, and the Type 1 calls you made today.
@@ -116,10 +118,10 @@ From the Hermes catalog (it may lag behind the latest release):
 hermes plugins install ceo-pack --enable
 ```
 
-v0.6.0 is on `main`. Install it with:
+Or install a release straight from GitHub. `--ref` takes the full commit shown on the [release](https://github.com/tradersurfer/ceo-pack/releases):
 
 ```bash
-hermes plugins install https://github.com/tradersurfer/ceo-pack.git#main --enable
+hermes plugins install https://github.com/tradersurfer/ceo-pack.git --ref <commit> --enable
 hermes gateway restart
 ```
 
@@ -206,7 +208,7 @@ Each seat runs on a model route or a Hermes profile route, configured with `/ceo
 | Hermes Kanban (v0.7) | `ceo_board_start`, `ceo_board_plan` |
 | Goal intake (v0.7) | `ceo_goal_draft` |
 
-Slash commands: `/ceo`, `/q4`, `/orchestrate`, plus `/brief`, `/assign`, `/verify`, `/log`, `/decision`, `/route`, `/models`, `/weekly-pulse`, `/closeout`, `/q1`, `/q2`, `/q3`, `/monthly-closeout`, `/daily-checks`, `/eod-checks`, `/performance-checks`, `/status-check`, `/roster`, `/task-create`, `/task-status`, `/task-list`, `/task-approve`, `/task-assign`, `/task-complete`, `/run-create`, `/run-status`, `/ceo-board`, `/goal`, `/goal-confirm`, `/goal-discard`, `/daily-brief`, and `/ceo delegation`.
+Slash commands: `/ceo`, `/q4`, `/orchestrate`, plus `/brief`, `/assign`, `/verify`, `/log`, `/decision`, `/route`, `/models`, `/weekly-pulse`, `/closeout`, `/q1`, `/q2`, `/q3`, `/monthly-closeout`, `/daily-checks`, `/eod-checks`, `/performance-checks`, `/status-check`, `/roster`, `/task-create`, `/task-status`, `/task-list`, `/task-approve`, `/task-assign`, `/task-complete`, `/run-create`, `/run-status`, `/ceo-board`, `/goal`, `/goal-confirm`, `/board-confirm`, `/goal-discard`, `/daily-brief`, and `/ceo delegation`.
 
 Every slash command is analyze-first: it reads your words and works out the tool's inputs before calling it, asking ONE short question when something required is missing — never a bare pointer. The `ceo-pack-usage` skill ships in the plugin with the whole flow in plain words.
 

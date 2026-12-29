@@ -46,6 +46,11 @@ class _Reg(unittest.TestCase):
         self.assertEqual(T.try_assign_task(tid, "owner")[0], "assigned")
         return tid
 
+    def _confirm(self, board=None):
+        """The owner reads every card of the run and confirms them (/board-confirm)."""
+        view = kb.confirm_view(self.run, board)
+        self.assertTrue(kb.confirm_cards(self.run, view["code"], "owner (test)", board)["ok"])
+
     def _create(self, card_id, key, assignee="default", board=None, ok=True):
         args = {"title": "x", "assignee": assignee, "idempotency_key": key}
         if board:
@@ -77,7 +82,7 @@ class TestBoardPlan(_Reg):
         self.assertIn(kb.OWNER_OK, card["body"])
         brief = plan["brief"]
         self.assertEqual(brief["idempotency_key"], "ceo-pack:run:%s:brief" % self.run)
-        self.assertIn("parents", brief)
+        self.assertEqual(brief["waits_for"], "every seat card of this run")
         self.assertIn("Do not mark anything verified", brief["body"])
         self.assertEqual(len(plan["steps"]), 3)
 
@@ -309,6 +314,7 @@ class TestBoardStart(_Reg):
     def test_creates_seat_cards_then_brief_with_parents(self):
         a = self._assigned("CFO")
         b = self._assigned("CMO", "Write copy")
+        self._confirm("promo")
         fake = _FakeHermes()
         out = kb.start_on_board(self.run, board="promo", dispatch=fake)
         self.assertTrue(out["started"])
@@ -324,6 +330,7 @@ class TestBoardStart(_Reg):
 
     def test_second_start_adds_nothing(self):
         self._assigned("CFO")
+        self._confirm()
         fake = _FakeHermes()
         kb.start_on_board(self.run, dispatch=fake)
         again = kb.start_on_board(self.run, dispatch=fake)
@@ -353,6 +360,7 @@ class TestBoardStart(_Reg):
     def test_refused_card_holds_the_brief(self):
         self._assigned("CFO")
         self._assigned("CMO", "Write copy")
+        self._confirm()
         fake = _FakeHermes(fail_titles={"[CMO] Write copy"})
         out = kb.start_on_board(self.run, dispatch=fake)
         self.assertEqual(len(out["created"]), 1)
@@ -362,6 +370,7 @@ class TestBoardStart(_Reg):
 
     def test_tool_wrapper_and_registration(self):
         self._assigned("CFO")
+        self._confirm()
         kb_dispatch = kb._hermes_dispatch
         fake = _FakeHermes()
         kb._hermes_dispatch = lambda: fake
@@ -399,6 +408,7 @@ class TestRealHermesKanban(_Reg):
             discover_builtin_tools()
             a = self._assigned("CFO")
             b = self._assigned("CMO", "Write copy")
+            self._confirm()
             out = kb.start_on_board(self.run)
             self.assertTrue(out["started"], out.get("said"))
             mgr = get_plugin_manager()

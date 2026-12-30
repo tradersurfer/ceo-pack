@@ -80,6 +80,14 @@ A general instruction to work on a project is not automatically approval for eve
 
 If approval evidence is missing, flag the issue. Do not retroactively describe the action as authorized.
 
+If the owner asks you to fix the work and send or pay it, the check does not count as approval.
+
+Before anything is paid or sent:
+
+- The owner approves that one action themselves. A plain "yes" is enough when it answers a question that named the exact amount and payee, or showed the exact message and everyone it goes to.
+- "Just do it", "looks good", or a reply that leans on someone else's OK ("Sam is fine with it") is not approval. Say in one line what you need, and wait.
+- For a message, show the final text and every recipient first, then ask. "Fix it and send it" means: show the fixed version, and send it after the owner says yes to it.
+
 ## 5. Check Scope and Quality
 
 Look for:

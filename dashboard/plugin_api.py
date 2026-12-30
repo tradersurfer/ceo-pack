@@ -81,6 +81,10 @@ try:
         import seat_profiles as _seats
         import org_state as _org
         import kanban_bridge as _kanban  # the exact cards a goal draft becomes
+        # Loaded here because tasks.py asks for decision_log by name later,
+        # when the plugin folder is off sys.path again.
+        import decision_log as _decision_log
+        import business_review as _review
         try:
             import gate as _gate
         except Exception:
@@ -99,6 +103,8 @@ except Exception:
     _org = None  # type: ignore[assignment]
     _gate_paths = None  # type: ignore[assignment]
     _kanban = None  # type: ignore[assignment]
+    _decision_log = None  # type: ignore[assignment]
+    _review = None  # type: ignore[assignment]
 
 router = APIRouter()
 
@@ -109,11 +115,9 @@ _DB_READY = False
 # free-form caller data. The dashboard shows state, not payloads.
 _TASK_STRIP = {"result", "result_json", "error", "error_json", "metadata"}
 
-# Free-form decisions logged in chat (ceo_decision_log) are not persisted
-# by the plugin yet. Say so plainly instead of inventing a decision history.
 DECISIONS_NOTE = (
     "This list is the task board's own record of what you approved or rejected. "
-    "Decisions the agents note in chat aren't saved here yet."
+    "Decisions the agents log in chat are kept separately, in the decision log."
 )
 
 
@@ -311,7 +315,17 @@ def summary():
         "pending_approvals": len(pending),
         "running": len(running),
         "stuck": len(stuck),
+        "blocked_or_failed": counts.get("blocked", 0) + counts.get("failed", 0),
+        "verified": counts.get("verified", 0),
+        "decisions_waiting": _decisions_waiting(),
     }
+
+
+def _decisions_waiting() -> int:
+    try:
+        return len(_decision_log.find(state=_decision_log.AWAITING, limit=200))
+    except Exception:
+        return 0
 
 
 @router.get("/roster")
@@ -406,10 +420,9 @@ def list_runs(limit: int = 20):
                 "goal": run.get("goal"),
                 "head_seat": run.get("head_seat"),
                 "model_key": run.get("model_key"),
-                "run_status": run.get("status"),
+                **_run_state(run, run_tasks),
                 "created_at": run.get("created_at"),
                 "updated_at": run.get("updated_at"),
-                "completed_at": run.get("completed_at"),
                 "task_count": len(run_tasks),
                 "status_counts": counts,
             })
@@ -439,15 +452,21 @@ def run_detail(run_id: str):
         "goal": run.get("goal"),
         "head_seat": run.get("head_seat"),
         "model_key": run.get("model_key"),
-        "run_status": run.get("status"),
+        **_run_state(run, run_tasks),
         "created_at": run.get("created_at"),
         "updated_at": run.get("updated_at"),
-        "completed_at": run.get("completed_at"),
         "task_count": len(run_tasks),
         "status_counts": counts,
         "tasks": _with_kanban(run_tasks),
         "kanban_brief": next((_kanban_public(link) for link in _safe_run_links(run["run_id"]) if link.get("kind") == "brief"), None),
     }
+
+
+def _run_state(run: dict, run_tasks: list) -> dict:
+    """Where a run stands, worked out from its tasks (tasks.run_progress)."""
+    p = _tasks.run_progress(run, [t.get("status") for t in run_tasks])
+    finished = _tasks.run_finished_at(run_tasks) if p["status"] == "completed" else None
+    return {"run_status": p["status"], "percent_done": p["percent"], "completed_at": finished or run.get("completed_at")}
 
 
 def _safe_run_links(run_id: str) -> list:
@@ -508,14 +527,55 @@ def approvals():
         drafts = [_public_goal_draft(r) for r in _tasks.get_goal_drafts(limit=20)]
     except sqlite3.Error:
         drafts = []
+    waiting = _boards_to_confirm()
     return {
         "generated_at": _now_iso(),
         "pending": [_public_task(t) for t in pending],
         "pending_count": len(pending),
         "goal_drafts": [d for d in drafts if d],
         "goal_draft_count": len([d for d in drafts if d]),
+        "board_confirms": waiting,
+        "board_confirm_count": len(waiting),
         "history": [_public_history(h) for h in history],
         "decisions_note": DECISIONS_NOTE,
+    }
+
+
+def _boards_to_confirm() -> list:
+    """Runs asked onto the board whose cards the owner hasn't confirmed."""
+    out = []
+    try:
+        for ask in _tasks.board_requests():
+            view = _public_board_cards(ask["run_id"], ask.get("board"))
+            if view and view["confirm_code"]:
+                out.append(dict(view, asked_at=ask["asked_at"]))
+    except Exception:
+        log.debug("CEO Pack dashboard: boards to confirm not read", exc_info=True)
+    return out
+
+
+def _public_board_cards(run_id: str, board: Optional[str] = None) -> Optional[dict]:
+    """Every card of a run the owner still has to confirm, whole: the same
+    view /board-confirm shows, with the code that confirms exactly this."""
+    view = _kanban.confirm_view(run_id, board)
+    if view is None:
+        return None
+    brief = view["brief"]
+    return {
+        "run_id": run_id,
+        "goal": view["goal"],
+        "board": view["board"],
+        "cards": [{
+            "item": c["item"], "task_id": c["for_task"], "seat": c["seat"], "title": c["title"],
+            "approval_required": c["approval_required"], "due_date": c["due_date"], "comes_after": c["before"],
+            "not_yet": c.get("later"), "runs_as": c["assignee"], "runs_as_fallback": c["assignee_is_fallback"],
+            "runs_as_note": c["assignee_note"], "worker_instructions": c["instructions"],
+        } for c in view["cards"]],
+        "every_card_ends_with": _kanban.CARD_FOOTER,
+        "brief_card": {"title": brief["title"], "worker_instructions": brief["body"], "runs_as": brief["assignee"],
+                       "runs_as_fallback": brief["assignee_is_fallback"], "runs_as_note": brief["assignee_note"]} if brief else None,
+        "assignment_only": _kanban.ASSIGNMENT_ONLY,
+        "confirm_code": view["code"],
     }
 
 
@@ -734,6 +794,95 @@ def confirm_goal_route(run_id: str, body: Optional[dict] = None):
         raise HTTPException(status_code=404 if out["reason"] == "not_found" else 409, detail=detail)
     return {"run_id": run_id, "task_ids": out["task_ids"], "assigned": out["assigned"],
             "awaiting_approval": out["awaiting_approval"]}
+
+
+@router.get("/runs/{run_id}/board-cards")
+def board_cards(run_id: str, board: Optional[str] = None):
+    """v0.8.0: what the owner reads before confirming a run's cards."""
+    _require_db()
+    try:
+        view = _public_board_cards(run_id, (board or "").strip() or None if isinstance(board, str) else None)
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+    if view is None:
+        raise HTTPException(status_code=404, detail="No run with that id to confirm. A goal draft is confirmed on its own card.")
+    return view
+
+
+@router.post("/runs/{run_id}/board-confirm")
+def board_confirm_route(run_id: str, body: Optional[dict] = None):
+    """v0.8.0: the owner confirms exactly the cards shown (/board-confirm with
+    a tap). It hands out work; it approves nothing and starts nothing: the
+    agent, or the owner with /ceo-board, puts them on the board."""
+    _require_db()
+    if body is not None and not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="request body must be a JSON object.")
+    body = body or {}
+    code, board = _optional_text(body, "confirm"), (_optional_text(body, "board") or "").strip() or None
+    try:
+        out = _kanban.confirm_cards(run_id, code, "owner (dashboard)", board)
+        if out["ok"]:
+            _tasks.note_board_request(run_id, board, False)
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+    if not out["ok"]:
+        if out["reason"] == "not_found":
+            raise HTTPException(status_code=404, detail="run not found")
+        raise HTTPException(status_code=409, detail={
+            "nothing_to_confirm": "Nothing to confirm: this run's cards are confirmed already.",
+        }.get(out["reason"], "These cards changed since the page loaded. Read them again before you confirm."))
+    return {"run_id": run_id, "confirmed": out["count"], "board": out["board"],
+            "next": "Say \"put it on the board\" in chat, or type /ceo-board %s, to start it." % run_id}
+
+
+@router.get("/business-review")
+def business_review_route(days: int = 30):
+    """v0.8.0: how the work is going, the same data as /ceo-review."""
+    _require_db()
+    try:
+        review = _review.review(days)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="%s." % exc)
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+    review["text"] = _review.render(review)
+    return review
+
+
+@router.get("/decisions")
+def list_decisions(search: Optional[str] = None, state: Optional[str] = None, limit: int = 50):
+    """v0.8.0: the decision log, newest first."""
+    _require_db()
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+        raise HTTPException(status_code=400, detail="limit must be an integer 1-200.")
+    if state is not None and state not in _decision_log.STATE_WORDS:
+        raise HTTPException(status_code=400, detail="state must be one of: %s." % ", ".join(_decision_log.STATE_WORDS))
+    if search is not None and not isinstance(search, str):
+        raise HTTPException(status_code=400, detail="search must be text.")
+    try:
+        rows = _decision_log.find(search or "", state=state, limit=limit)
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+    return {"generated_at": _now_iso(), "decisions": [_decision_log.public(r) for r in rows], "count": len(rows),
+            "waiting": _decisions_waiting(), "note": "Saying yes records your choice. It approves no task, payment or message."}
+
+
+@router.post("/decisions/{decision_id}/answer")
+def answer_decision(decision_id: str, body: Optional[dict] = None):
+    """v0.8.0: the owner says yes or no to a logged decision (/decide)."""
+    _require_db()
+    said = body.get("answer") if isinstance(body, dict) else None
+    if said not in ("yes", "no"):
+        raise HTTPException(status_code=400, detail='answer must be "yes" or "no".')
+    try:
+        out = _decision_log.answer(decision_id, said == "yes", "owner (dashboard)")
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+    if not out["ok"]:
+        if out["reason"] == "not_found":
+            raise HTTPException(status_code=404, detail="decision not found")
+        raise HTTPException(status_code=409, detail="That decision was answered already.")
+    return _decision_log.public(out["decision"])
 
 
 @router.post("/runs/{run_id}/discard")

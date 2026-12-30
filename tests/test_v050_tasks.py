@@ -183,7 +183,8 @@ class TestLifecycle(TaskRegistryBase):
     def test_retry_path_failed_to_running(self):
         tid = self.walk_to("failed")
         self.assertTrue(tasks.update_task_status(tid, "running", db_path=self.db))
-        self.assertEqual(tasks.increment_retry(tid, db_path=self.db), 1)
+        # Running again after a failure is a retry, and it is counted (v0.8.0).
+        self.assertEqual(tasks.get_task(tid, db_path=self.db)["retry_count"], 1)
         self.assertEqual(tasks.increment_retry(tid, db_path=self.db), 2)
 
 

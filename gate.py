@@ -103,6 +103,7 @@ _OWN_TOOLS = frozenset({
     "ceo_roster", "ceo_task_create", "ceo_task_status", "ceo_task_list",
     "ceo_task_assign", "ceo_task_complete", "ceo_run_create",
     "ceo_run_status", "ceo_board_plan", "ceo_board_start", "ceo_goal_draft",
+    "ceo_task_start", "ceo_task_block", "ceo_decisions", "ceo_business_review",
 })
 
 

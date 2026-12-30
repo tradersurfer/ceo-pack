@@ -9,11 +9,11 @@ Your AI C-suite inside Hermes. Say what your business needs in plain words — t
 </p>
 
 <p align="center">
-  <strong>v0.7.2 · Hermes 1.0+ (Olympus) · Dashboard + chat bin + Desktop page · 24 tools</strong>
+  <strong>v0.7.2 · Hermes 1.0+ (Olympus) · Dashboard + chat bin + Desktop page · 28 tools</strong>
 </p>
 
 <p align="center">
-  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.7.1-orange" alt="Version 0.7.1" /></a>
+  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.7.2-orange" alt="Version 0.7.2" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license" /></a>
   <a href="https://github.com/NousResearch/hermes-agent"><img src="https://img.shields.io/badge/built%20for-Hermes%20Agent-yellow" alt="Built for Hermes Agent" /></a>
   <a href="https://github.com/tradersurfer/ceo-pack"><img src="https://img.shields.io/badge/tier-community-blue" alt="Community tier" /></a>
@@ -63,6 +63,12 @@ CEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent wor
 - `ceo_daily_check` now returns the live brief with its checklist, so the agent leads with real counts and never makes up a number. In seat-profile mode a seat's agent sees only its own seat's work.
 - "Today" is your computer's date. `/daily-brief 2026-12-01` shows another day.
 - To get it every morning, ask your agent to schedule it with Hermes' own scheduled jobs, if they're on where you chat. CEO Pack never creates a schedule itself.
+
+**Coming next: a business review, and work that can't go missing.** (On the v0.8.0 branch, not released.)
+
+- Say "give me the monthly review" or "what's slowing us down?", or type `/ceo-review` (`week`, `month`, `quarter` or a number of days). It counts what got delivered and how much was on time against the period before, where the time went, which seat is carrying too much, and what is about to be late and why. It is the work on your CEO board, not sales or cash, and it makes no model call.
+- Decisions are kept. "We decided to raise prices 5%" is saved, `/decisions` finds it again, and one that needs you waits for your `/decide <id> yes` or `no`.
+- A failed task now leads your daily brief. If an agent crashes on Hermes Kanban, its task says so instead of staying "running".
 
 **Coming next: blocking, with your passkey.** On the dashboard's Approvals tab you can set up a passkey (Face ID, Touch ID, Windows Hello or a security key). Approvals you make on the dashboard are then signed by your device, which the agent can't do even though it can read every file. The same tab can then turn **blocking** on (it's off by default). While it's on, anything that changes things outside the chat waits until you approve that exact action with your passkey; each approval works once, for 10 minutes, and typing or voice in chat can't approve. Before you turn it on, the page shows what it would have paused in the last 7 days. It needs `gate_policy: strict` in your settings. Open the dashboard at `http://localhost:<port>` (not 127.0.0.1) to use passkeys.
 
@@ -183,7 +189,7 @@ Path `/ceo-pack`, position after Kanban. Four views, one registry behind them:
 - **Org chart** — a generic tree from the roster (departments plug in later). Click a seat to see its assignments. A seat active in the last 2 minutes shows a pulsing green dot and a bold **● LIVE** label; seats with no recorded activity show "Last active: unknown", never an invented time.
 - **Activity center** — the feed of what moved, newest first, with task history events. Rows that changed since the last poll flash once.
 - **Task board** — tasks grouped by status, with a create form (title, seat, run, Type 1 checkbox), seat/status/search filters, and expandable cards. Create, approve, reject, and assign work from here — the same `tasks.py` functions the chat tools call, with the same lifecycle and permission checks. A contended write surfaces as a 503, not a silent failure.
-- **Approval center** — pending Type 1 tasks with Approve / Reject, plus history. Free-form `ceo_decision_log` entries are not persisted in v0.5.0 — the UI says so plainly.
+- **Approval center** — pending Type 1 tasks with Approve / Reject, plus history. Decisions logged in chat are kept in the decision log (`/decisions`).
 
 The tab polls every 30 seconds. The API contract is in [`dashboard/API_CONTRACT.md`](dashboard/API_CONTRACT.md).
 
@@ -202,17 +208,18 @@ Each seat runs on a model route or a Hermes profile route, configured with `/ceo
 
 ## Tools
 
-24 tools. The chat tools:
+28 tools. The chat tools:
 
 | Group | Tools |
 |---|---|
 | Orchestrate | `ceo_orchestrate`, `ceo_brief`, `ceo_route`, `ceo_assign`, `ceo_tool_call`, `ceo_verify`, `ceo_decision_log`, `ceo_choose_model`, `ceo_roster` |
 | Closeout & checks | `q4_closeout_checklist`, `ceo_closeout_checklist`, `ceo_daily_check`, `ceo_performance_check`, `ceo_status_check` |
-| Tasks & runs (v0.5.0) | `ceo_task_create`, `ceo_task_status`, `ceo_task_list`, `ceo_task_assign`, `ceo_task_complete`, `ceo_run_create`, `ceo_run_status` |
+| Tasks & runs | `ceo_task_create`, `ceo_task_status`, `ceo_task_list`, `ceo_task_assign`, `ceo_task_start`, `ceo_task_block`, `ceo_task_complete`, `ceo_run_create`, `ceo_run_status` |
 | Hermes Kanban (v0.7) | `ceo_board_start`, `ceo_board_plan` |
 | Goal intake (v0.7) | `ceo_goal_draft` |
+| Review & decisions (next release) | `ceo_business_review`, `ceo_decisions` |
 
-Slash commands: `/ceo`, `/q4`, `/orchestrate`, plus `/brief`, `/assign`, `/verify`, `/log`, `/decision`, `/route`, `/models`, `/weekly-pulse`, `/closeout`, `/q1`, `/q2`, `/q3`, `/monthly-closeout`, `/daily-checks`, `/eod-checks`, `/performance-checks`, `/status-check`, `/roster`, `/task-create`, `/task-status`, `/task-list`, `/task-approve`, `/task-assign`, `/task-complete`, `/run-create`, `/run-status`, `/ceo-board`, `/goal`, `/goal-confirm`, `/board-confirm`, `/goal-discard`, `/daily-brief`, and `/ceo delegation`.
+Slash commands: `/ceo`, `/q4`, `/orchestrate`, plus `/brief`, `/assign`, `/verify`, `/log`, `/decision`, `/route`, `/models`, `/weekly-pulse`, `/closeout`, `/q1`, `/q2`, `/q3`, `/monthly-closeout`, `/daily-checks`, `/eod-checks`, `/performance-checks`, `/status-check`, `/roster`, `/task-create`, `/task-status`, `/task-list`, `/task-approve`, `/task-assign`, `/task-complete`, `/run-create`, `/run-status`, `/ceo-board`, `/goal`, `/goal-confirm`, `/board-confirm`, `/goal-discard`, `/daily-brief`, `/ceo-review`, `/decisions`, `/decide`, and `/ceo delegation`.
 
 Every slash command is analyze-first: it reads your words and works out the tool's inputs before calling it, asking ONE short question when something required is missing — never a bare pointer. The `ceo-pack-usage` skill ships in the plugin with the whole flow in plain words.
 
@@ -281,7 +288,7 @@ The goal comes from your words. Say what you are trying to achieve in one senten
 ## Development
 
 ```bash
-python -m unittest discover -s tests   # 433 tests
+python -m unittest discover -s tests   # 964 tests
 python demo/demo_flow.py                # demo, expect rc=0
 ```
 
@@ -289,6 +296,8 @@ python demo/demo_flow.py                # demo, expect rc=0
 __init__.py          plugin registration, slash commands, /ceo session mode
 orchestration.py     router, verifier, orchestration engine
 tasks.py             persistent task/run registry (SQLite, WAL)
+business_review.py   the business review, counted from the board's history
+decision_log.py      saved decisions and the owner's yes or no
 schemas.py           tool schemas
 models.py            model recommendations (no model calls)
 dashboard/           web Dashboard tab: manifest, API, dist/

@@ -396,20 +396,107 @@ def _task_verify_command(raw_args):
 
 def _daily_brief_command(raw_args):
     """/daily-brief [YYYY-MM-DD] — owner-typed, no model call: the day's
-    brief read straight from the CEO board (v0.7 phase 2). Read-only, so
-    it is safe to run on a schedule."""
+    brief read straight from the CEO board (v0.7 phase 2). It approves and
+    starts nothing, so it is safe to run on a schedule. Since v0.8.0 it first
+    asks Hermes Kanban how the live cards stand."""
     day = (raw_args or "").strip() or None
     try:
         from . import tasks
     except ImportError:
         import tasks
     try:
+        _kanban_bridge().refresh()   # what finished or stopped while nobody was listening
         brief = tasks.daily_brief(day)
     except ValueError:
         return "Usage: /daily-brief [YYYY-MM-DD]  (today if left out)"
     except Exception:
         return "The CEO board couldn't be read right now, so there's no brief. Try again in a moment."
     return tasks.render_daily_brief(brief)
+
+
+_REVIEW_WORDS = {"week": 7, "weekly": 7, "month": 30, "monthly": 30, "quarter": 90, "quarterly": 90, "year": 365}
+
+
+def _business_review_command(raw_args):
+    """/ceo-review [week|month|quarter|days] — owner-typed, no model call
+    (v0.8.0): how the work is going, counted from the CEO board."""
+    usage = "Usage: /ceo-review [week | month | quarter | a number of days]  (a month if left out)"
+    word = (raw_args or "").strip().lower().split()[0] if (raw_args or "").strip() else "month"
+    days = _REVIEW_WORDS.get(word) or (int(word) if word.isascii() and word.isdigit() and len(word) < 5 else None)
+    try:
+        from . import business_review
+    except ImportError:
+        import business_review
+    if days is None:
+        return usage
+    try:
+        _kanban_bridge().refresh()
+        return business_review.render(business_review.review(days))
+    except ValueError:
+        return usage
+    except Exception:
+        logger.exception("CEO Pack: business review failed")
+        return "The CEO board couldn't be read right now, so there's no review. Try again in a moment."
+
+
+def _decision_log():
+    try:
+        from . import decision_log
+    except ImportError:
+        import decision_log
+    return decision_log
+
+
+def _decisions_command(raw_args):
+    """/decisions [words] — owner-typed, no model call (v0.8.0)."""
+    dl, words = _decision_log(), (raw_args or "").strip()
+    try:
+        rows = dl.find(words, limit=15)
+        waiting = [] if words else dl.find(state=dl.AWAITING, limit=15)
+    except Exception:
+        return "The decision log couldn't be read right now. Try again in a moment."
+    if not rows:
+        return "No saved decision has those words." if words else "No decisions saved yet. Say \"log that we decided...\" to add one."
+    lines = ["Decisions%s:" % (' with "%s"' % words if words else ", newest first")] + [dl.render(r) for r in rows]
+    if waiting:
+        lines.append("\nWaiting for you: type /decide and the code at the end of the line.")
+    return "\n".join(lines)
+
+
+def _decide_command(raw_args):
+    """/decide <id> [yes|no] — typed by the owner, never model-routed
+    (v0.8.0). Shows the decision in full, then records the owner's answer."""
+    dl, parts = _decision_log(), (raw_args or "").strip().split()
+    only = "This records your choice. It approves no task, payment or message."
+    try:
+        if not parts:
+            waiting = dl.find(state=dl.AWAITING, limit=15)
+            if not waiting:
+                return "No decision is waiting for you."
+            return "Waiting for your yes or no:\n%s\n\nType /decide and the code at the end of the line to read one in full." % (
+                "\n".join(dl.render(r) for r in waiting))
+        row = dl.get(parts[0])
+        if row is None:
+            return "No decision with the code %s. /decisions lists them." % parts[0][:40]
+        if row["state"] != dl.AWAITING:
+            return "That one isn't waiting: %s.\n\n%s" % (dl.STATE_WORDS.get(row["state"], row["state"]), dl.render(row, full=True))
+        said = parts[1].lower() if len(parts) > 1 else None
+        shown = "The agent wrote this:\n%s" % dl.render(row, full=True)
+        if said is None:
+            said = _ask("%s\n\nDo you agree? %s" % (shown, only), [
+                {"value": "yes", "label": "Yes, that's my decision"}, {"value": "no", "label": "No"},
+                {"value": "later", "label": "Not now"}])
+            if said == "later":
+                return "Left as it is. It still waits for you."
+        if said not in ("yes", "no"):
+            return "%s\n\nType /decide %s yes  or  /decide %s no. %s" % (shown, row["id"][:8], row["id"][:8], only)
+        out = dl.answer(row["id"], said == "yes", "owner (/decide)")
+    except Exception:
+        logger.exception("CEO Pack: /decide failed")
+        return "The decision log couldn't be changed right now. Nothing was recorded. Try again in a moment."
+    if not out["ok"]:
+        return "That one just changed. /decisions shows how it stands."
+    return "Recorded your %s: %s: %s. %s" % (said, row["decision"], row["chosen"], only)
 
 
 def _on_post_tool_call(tool_name=None, args=None, result=None, task_id=None, **kwargs):
@@ -968,6 +1055,23 @@ def register(ctx):
         name="ceo_goal_draft", toolset="ceo-pack",
         schema=schemas.CEO_GOAL_DRAFT, handler=_when_on(tools.ceo_goal_draft),
     )
+    # --- v0.8.0: work done in chat, saved decisions, the business review ---
+    ctx.register_tool(
+        name="ceo_task_start", toolset="ceo-pack",
+        schema=schemas.CEO_TASK_START, handler=_when_on(tools.ceo_task_start),
+    )
+    ctx.register_tool(
+        name="ceo_task_block", toolset="ceo-pack",
+        schema=schemas.CEO_TASK_BLOCK, handler=_when_on(tools.ceo_task_block),
+    )
+    ctx.register_tool(
+        name="ceo_decisions", toolset="ceo-pack",
+        schema=schemas.CEO_DECISIONS, handler=_when_on(tools.ceo_decisions),
+    )
+    ctx.register_tool(
+        name="ceo_business_review", toolset="ceo-pack",
+        schema=schemas.CEO_BUSINESS_REVIEW, handler=_when_on(tools.ceo_business_review),
+    )
 
     ctx.register_hook("post_tool_call", _on_post_tool_call)
     ctx.register_hook("pre_tool_call", _on_pre_tool_call)
@@ -981,6 +1085,9 @@ def register(ctx):
     ctx.register_hook("kanban_task_claimed", _kb.on_kanban_task_claimed)
     ctx.register_hook("kanban_task_completed", _kb.on_kanban_task_completed)
     ctx.register_hook("kanban_task_blocked", _kb.on_kanban_task_blocked)
+    # v0.8.0: an agent that crashed or went quiet, so its task stops saying "running".
+    ctx.register_hook("on_kanban_worker_exited", _kb.on_kanban_worker_exited)
+    ctx.register_hook("on_kanban_worker_stale_claim", _kb.on_kanban_worker_stale_claim)
 
     # --- Type 1 gate ---
     # Warn mode (default) logs what it WOULD have stopped. Block mode is
@@ -1124,6 +1231,18 @@ def register(ctx):
     ctx.register_command(
         "daily-brief", _daily_brief_command,
         description="Today's brief from the CEO board, no model call: /daily-brief [YYYY-MM-DD]",
+    )
+    ctx.register_command(
+        "ceo-review", _business_review_command,
+        description="How the work is going, no model call: /ceo-review [week | month | quarter | days]",
+    )
+    ctx.register_command(
+        "decisions", _decisions_command,
+        description="Decisions saved in the decision log, no model call: /decisions [words to look for]",
+    )
+    ctx.register_command(
+        "decide", _decide_command,
+        description="Say yes or no to a logged decision (owner only): /decide <code> [yes | no]",
     )
     # --- v0.5.0: Unified CEO Delegation Provider ---
     try:

@@ -95,6 +95,8 @@ class ChatBinStaticGuards(unittest.TestCase):
             "/org/on",
             "/runs/{run_id}/confirm",    # owner-only, 0.7 goal intake
             "/runs/{run_id}/discard",    # owner-only, 0.7 goal intake
+            "/runs/{run_id}/board-confirm",   # owner-only, 0.8 (/board-confirm with a tap)
+            "/decisions/{decision_id}/answer",   # owner-only, 0.8 decision log
             "/tasks/{task_id}/approve/passkey",   # owner-only, Stage 2 passkeys
             "/passkeys/register/begin",   # owner-only, Stage 2 passkeys
             "/passkeys/register/endorse",   # owner-only, Stage 2 passkeys

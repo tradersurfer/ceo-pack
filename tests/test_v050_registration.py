@@ -108,7 +108,7 @@ class TestRegistration(unittest.TestCase):
         declared = self.manifest["provides_tools"]
         registered = sorted(self.ctx.tools)
         self.assertEqual(registered, sorted(declared))
-        self.assertEqual(len(registered), 24)   # +ceo_board_plan, ceo_board_start, ceo_goal_draft (0.7)
+        self.assertEqual(len(registered), 28)   # +task_start, task_block, decisions, business_review (0.8)
         self.assertNotIn("ceo_task_approve", registered)   # approval is owner-only
         self.assertEqual(self.manifest["version"], "0.7.2")
 
@@ -128,7 +128,8 @@ class TestRegistration(unittest.TestCase):
         # post_tool_call; the pinned list is the exact hook set.
         self.assertEqual([name for name, _ in self.ctx.hooks],
                          ["post_tool_call", "pre_tool_call", "pre_llm_call",
-                          "kanban_task_claimed", "kanban_task_completed", "kanban_task_blocked"])
+                          "kanban_task_claimed", "kanban_task_completed", "kanban_task_blocked",
+                          "on_kanban_worker_exited", "on_kanban_worker_stale_claim"])
 
     def test_delegation_provider_registered(self):
         self.assertEqual(len(self.ctx.providers), 1)

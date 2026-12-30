@@ -52,6 +52,20 @@ _RULES: List[Tuple[str, str, Tuple[str, ...]]] = [
         r"\bhow did (?:we|the team|the business) do today\b",
         r"\bceo check\b",
     )),
+    ("ceo_business_review", "a review of how the work is going over a week, month or quarter", (
+        r"\b(?:weekly|monthly|quarterly|business)\b.{0,12}\b(?:review|recap|report|scorecard)\b",
+        r"\bhow (?:did|are) (?:we|the team|the business) (?:do|doing)\b.{0,12}\b(?:this|last|the past) (?:week|month|quarter|year)\b",
+        r"\bhow(?:'s| is) (?:the )?business (?:doing|going)\b",
+        r"\bwhat(?:'s| is) (?:slowing us down|holding us up|the bottleneck|taking so long)\b",
+        r"\bwho(?:'s| is) (?:overloaded|swamped|falling behind)\b",
+        r"\bwhere (?:is|are|did) (?:the |our |my )?time (?:going|go)\b",
+    )),
+    ("ceo_decisions", "looking up a decision already made", (
+        r"\bwhat did we (?:decide|agree|choose|pick)\b",
+        r"\b(?:did we|have we)\b.{0,12}\b(?:decide|decided|agree|agreed)\b",
+        r"\b(?:show|list|find|look up|check)\b.{0,12}\b(?:decisions|decision log)\b",
+        r"\bwhy did we (?:decide|choose|pick|go with)\b",
+    )),
     ("ceo_performance_check", "a performance check on a seat or person", (
         r"\bperformance\b.{0,10}\b(?:check|review)\b",
         r"\bhow(?:'s| is| are)\b.{0,25}\b" + _WHO + r"\b.{0,15}\b(?:doing|performing)\b",
@@ -173,7 +187,8 @@ def build_context(user_message, is_on: bool = True) -> Optional[str]:
             "Approval stays with the owner: a Type 1 task is approved only with /task-approve or "
             "in the dashboard, and work becomes verified only with /task-verify. A yes in chat, "
             "typed or spoken, approves nothing; tell them where to do it. A goal draft becomes tasks "
-            "only with /goal-confirm or the dashboard's Confirm button, and cards only with /board-confirm."
+            "only with /goal-confirm or the dashboard's Confirm button, and cards only with /board-confirm. A logged "
+            "decision gets its yes or no only with /decide."
         )
     return "\n".join(lines)
 

@@ -1,12 +1,17 @@
-"""Tool handlers — pure, stdlib-only, no network, no file writes. (v0.4.0)
+"""Tool handlers — stdlib-only, no network, no model calls. They write only
+CEO Pack's own registry.
 
 Handlers always return a JSON string, even on error, and never raise.
 Every handler refuses credential-like input (paths only, values never echoed)
 and returns an explicit status field the verify hook can read.
 """
 
+import functools
 import json
+import logging
 import re
+
+logger = logging.getLogger(__name__)
 
 SEATS = {
     "ceo": "CEO",
@@ -92,6 +97,45 @@ def _with_data_note(payload, args):
 
 def _err(message):
     return json.dumps({"status": "error", "error": message})
+
+
+def _never_raises(handler):
+    """A registry that is locked, damaged or gone is an answer, not a crash:
+    the agent gets a plain error it can pass on. The error names what went
+    wrong by type only, never a path or a value."""
+    @functools.wraps(handler)
+    def wrapped(args, **kwargs):
+        try:
+            return handler(args, **kwargs)
+        except Exception as exc:
+            logger.exception("CEO Pack: %s failed", handler.__name__)
+            return _err("The CEO board couldn't be read or changed just now (%s). Nothing was reported as done. "
+                        "Try once more; if it keeps failing, tell the owner." % type(exc).__name__)
+    return wrapped
+
+
+def _tasks_mod():
+    try:
+        from . import tasks
+    except ImportError:
+        import tasks
+    return tasks
+
+
+def _decisions():
+    try:
+        from . import decision_log
+    except ImportError:
+        import decision_log
+    return decision_log
+
+
+def _kanban():
+    try:
+        from . import kanban_bridge
+    except ImportError:
+        import kanban_bridge
+    return kanban_bridge
 
 
 def _orch():
@@ -214,7 +258,9 @@ def ceo_assign(args, **kwargs):
 
 
 def ceo_decision_log(args, **kwargs):
-    """Record a decision. Wording that reads as Type 1 forces approval; a caller cannot lower it."""
+    """Keep a decision in the registry (v0.8.0; before that nothing was saved).
+    Wording that reads as Type 1 forces the owner's answer; a caller cannot
+    lower it. A saved decision approves nothing."""
     args, bad = _prep(args)
     if bad:
         return bad
@@ -231,11 +277,23 @@ def ceo_decision_log(args, **kwargs):
     options = args.get("options") or []
     if not isinstance(options, list) or not all(isinstance(x, str) for x in options):
         return _err("options must be a list of text options.")
+    orch = _orch()
+    review_on = args.get("review_on") or None
+    if review_on is not None:
+        ok, note = orch._check_due_date(review_on)
+        if not ok:
+            return _err(note.replace("due_date", "review_on"))
+    seat_raw, e4 = _text(args, "seat", required=False)
+    if e4:
+        return e4
+    seat = orch.normalize_seat(seat_raw) if seat_raw else None
+    if seat_raw and seat is None:
+        return _err(f"Unknown seat. Valid: {', '.join(orch.SEATS)}")
     needs = args.get("needs_approval")
     if needs is None:
         needs = True
     needs = bool(needs)
-    inferred = _orch().infer_risk({"decision": decision, "chosen": chosen, "reason": reason, "options": options})
+    inferred = orch.infer_risk({"decision": decision, "chosen": chosen, "reason": reason, "options": options})
     forced = bool(inferred) and not needs
     if inferred:
         needs = True
@@ -251,7 +309,60 @@ def ceo_decision_log(args, **kwargs):
     }
     if forced:
         payload["gate_note"] = "needs_approval was set to false but the wording reads as Type 1, so approval is required."
+    payload.update(_keep_decision(decision, chosen, options, reason, seat, needs, inferred, review_on, args.get("run_id")))
     return _ok(_with_data_note(payload, args), ignored=_ignored("ceo_decision_log", args))
+
+
+def _keep_decision(decision, chosen, options, reason, seat, needs, risk, review_on, run_id):
+    """Save it, and say honestly whether that worked."""
+    try:
+        tasks, dl = _tasks_mod(), _decisions()
+        scope = _seat_scope(tasks)
+        if scope is not None and seat not in scope:
+            # A seat's agent logs for its own seat, whatever name it gives.
+            if not scope:
+                return {"saved": False, "saved_note": "Not saved: this agent isn't linked to a seat."}
+            seat = sorted(scope)[0]
+        run = tasks.get_task_run(run_id) if isinstance(run_id, str) and run_id.strip() else None
+        row, new = dl.record(decision, chosen, seat=seat or _orch().get_head_seat(), options=options, reason=reason,
+                             needs_owner=needs, risk_flags=risk, run_id=(run or {}).get("run_id"), review_on=review_on)
+    except Exception as exc:
+        logger.exception("CEO Pack: decision not saved")
+        return {"saved": False, "saved_note": "Not saved: the decision log couldn't be written (%s). Tell the owner."
+                                              % type(exc).__name__}
+    note = "Saved in the decision log." if new else "Already in the decision log; nothing was added twice."
+    if row["state"] == dl.AWAITING:
+        note += " It waits for the owner's yes or no: they type /decide %s. You can't answer for them." % row["id"][:8]
+    return {"saved": True, "decision_id": row["id"], "seat": row["seat"], "review_on": row["review_on"],
+            "saved_note": note + " A decision approves no task and no tool call."}
+
+
+@_never_raises
+def ceo_decisions(args, **kwargs):
+    """v0.8.0: look up decisions already made. Read only."""
+    args, bad = _prep(args)
+    if bad:
+        return bad
+    words, e = _text(args, "search", required=False)
+    if e:
+        return e
+    state, e = _text(args, "state", required=False)
+    if e:
+        return e
+    dl, tasks = _decisions(), _tasks_mod()
+    if state and state not in dl.STATE_WORDS:
+        return _err("state must be one of: %s." % ", ".join(dl.STATE_WORDS))
+    limit = args.get("limit", 10)
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
+        return _err("limit must be a number from 1 to 50.")
+    rows = dl.find(words, state=state or None, seats=_seat_scope(tasks), limit=limit)
+    return _ok({
+        "decisions": [dl.public(r) for r in rows],
+        "count": len(rows),
+        "note": ("Only confirmed and recorded decisions stand. One that is awaiting_owner isn't decided yet, and a "
+                 "declined one was turned down." if rows else
+                 "No saved decision matches. Say so; don't guess what was decided."),
+    }, ignored=_ignored("ceo_decisions", args))
 
 
 def ceo_route(args, **kwargs):
@@ -446,6 +557,7 @@ def ceo_daily_check(args, **kwargs):
             from . import tasks
         except ImportError:
             import tasks
+        _kanban().refresh()
         brief = tasks.daily_brief(day or None, seats=_seat_scope(tasks))
     except Exception:
         brief_note = "The CEO board couldn't be read, so this check has no live numbers. Don't fill them in; say so."
@@ -688,6 +800,9 @@ def _not_visible(tasks, task, scope):
     return not tasks.seat_visible(task, scope)
 
 
+_HOST_METADATA = frozenset({"execution", "source", "chat_session_id", "goal_item"})
+
+
 def _agent_actor(claimed=None):
     """History actor for a model-driven tool call. The owner prefix is
     reserved for the slash command and the dashboard; a name the model
@@ -696,6 +811,7 @@ def _agent_actor(claimed=None):
     return "agent (for %s)" % claimed[:60] if claimed else "agent"
 
 
+@_never_raises
 def ceo_task_create(args, **kwargs):
     """Create a persistent task with full lifecycle tracking."""
     args, bad = _prep(args)
@@ -710,6 +826,10 @@ def ceo_task_create(args, **kwargs):
         return bad
     if args.get("metadata") is not None and not isinstance(args.get("metadata"), dict):
         return _err("metadata must be an object.")
+    if isinstance(args.get("metadata"), dict):
+        # These say what the host or CEO Pack itself recorded (who opened the
+        # task, what a run cost). A caller can't write them.
+        args = dict(args, metadata={k: v for k, v in args["metadata"].items() if k not in _HOST_METADATA})
     if args.get("risk_flags") is not None and not isinstance(args.get("risk_flags"), list):
         return _err("risk_flags must be a list.")
     task_key = args.get("task_key")
@@ -756,6 +876,14 @@ def ceo_task_create(args, **kwargs):
         orch.infer_risk({"task": title, "notes": args.get("description", "")})
     ) or bool(risk_flags)
     parent_task_id = args.get("parent_task_id")
+    depends_on = args.get("depends_on") or []
+    if not isinstance(depends_on, list) or not all(isinstance(d, str) and d.strip() for d in depends_on):
+        return _err("depends_on must be a list of task ids.")
+    depends_on = [d.strip() for d in depends_on]
+    scope = _seat_scope(tasks)
+    for dep in depends_on:
+        if _not_visible(tasks, tasks.get_task(dep), scope):
+            return _err(f"depends_on: task {dep} not found. Nothing was created.")
     metadata = args.get("metadata") or {}
     description = args.get("description", "")
     # Stage 1 gate: optional exact action this task will execute. The
@@ -790,6 +918,7 @@ def ceo_task_create(args, **kwargs):
             metadata=metadata,
             tool_name=tool_name,
             arguments=arguments,
+            depends_on=depends_on,
         )
         # Stage 1 gate: the stored row is the truth about whether the exact
         # action was recorded (invalid tool_name / arguments are ignored).
@@ -808,11 +937,81 @@ def ceo_task_create(args, **kwargs):
         "title": title,
         "task_status": "proposed",
         "approval_required": approval_required,
+        "depends_on": tasks.get_task_dependencies(task_id),
         "action_tool": action_tool,
         "note": note,
     }, ignored=_ignored("ceo_task_create", args))
 
 
+@_never_raises
+def ceo_task_start(args, **kwargs):
+    """v0.8.0: assigned / blocked / failed -> running, for work done in chat."""
+    args, bad = _prep(args)
+    if bad:
+        return bad
+    tasks = _tasks_mod()
+    task_id, e = _text(args, "task_id")
+    if e:
+        return _err("Need task_id")
+    task, scope = tasks.get_task(task_id), _seat_scope(tasks)
+    if _not_visible(tasks, task, scope):
+        return _err(f"Task {task_id} not found")
+    card = tasks.kanban_links_for_tasks([task_id]).get(task_id)
+    if card and card.get("status") in ("created", "running", "blocked") and task.get("status") != "running":
+        return _err("This task is on Hermes Kanban as card %s, so the board starts it. Doing it here too would do the "
+                    "work twice." % card["kanban_task_id"])
+    outcome, waits = tasks.start_task(task_id, actor=_agent_actor(), note="Started from chat")
+    if outcome == "awaiting_approval":
+        return _err("Type 1 task is waiting for owner approval; it cannot start until the owner approves it "
+                    "(dashboard or /task-approve). You can't approve it.")
+    if outcome == "waiting":
+        names = ['"%s" (%s)' % (w["title"], w["status"]) if tasks.seat_visible(w, scope) else "another seat's task"
+                 for w in waits]
+        return _err("It comes after work that isn't done: %s. Finish that first." % "; ".join(names))
+    if outcome == "refused":
+        status = task.get("status")
+        if status in ("proposed", "approved"):
+            return _err(f"Task is '{status}'. Assign it first with ceo_task_assign, then start it.")
+        return _err(f"Task is '{status}'. Only an assigned, blocked or failed task can start.")
+    return _ok({
+        "task_id": task_id,
+        "task_status": "running",
+        "note": ("Already running; nothing changed." if outcome == "already_running" else
+                 "Started. When the work is finished use ceo_task_complete; if you get stuck use ceo_task_block. "
+                 "Starting approves no tool call."),
+    }, ignored=_ignored("ceo_task_start", args))
+
+
+@_never_raises
+def ceo_task_block(args, **kwargs):
+    """v0.8.0: say plainly that running work is stuck, and why, so it shows
+    in the owner's brief instead of looking busy."""
+    args, bad = _prep(args)
+    if bad:
+        return bad
+    tasks = _tasks_mod()
+    task_id, e = _text(args, "task_id")
+    if e:
+        return _err("Need task_id")
+    reason, e = _text(args, "reason")
+    if e:
+        return _err("Need reason: what it is waiting for, in plain words.")
+    task = tasks.get_task(task_id)
+    if _not_visible(tasks, task, _seat_scope(tasks)):
+        return _err(f"Task {task_id} not found")
+    if task.get("status") != "running":
+        return _err(f"Task is '{task.get('status')}', not 'running'. Only running work can be blocked.")
+    if not tasks.update_task_status(task_id, "blocked", actor=_agent_actor(), note=reason[:500]):
+        return _err("The task moved just now. Check its status and try again.")
+    return _ok({
+        "task_id": task_id,
+        "task_status": "blocked",
+        "reason": tasks._redact(reason[:500]),
+        "note": "Blocked. It shows in the owner's daily brief. ceo_task_start picks it up again once it's cleared.",
+    }, ignored=_ignored("ceo_task_block", args))
+
+
+@_never_raises
 def ceo_task_status(args, **kwargs):
     """Get task status, history, and result."""
     args, bad = _prep(args)
@@ -849,6 +1048,7 @@ def ceo_task_status(args, **kwargs):
     return _ok(payload, ignored=_ignored("ceo_task_status", args))
 
 
+@_never_raises
 def ceo_task_list(args, **kwargs):
     """List tasks by seat, status, run, or filter."""
     args, bad = _prep(args)
@@ -875,26 +1075,18 @@ def ceo_task_list(args, **kwargs):
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
         return _err("limit must be a non-negative integer.")
     
-    if run_id:
-        task_list = tasks.get_tasks_by_run(run_id)
-    elif seat:
-        # v0.7.0: "myFinance", "finance" or "the ops team" filter like the seat id.
+    # v0.7.0: "myFinance", "finance" or "the ops team" filter like the seat id.
+    if seat:
         seat = _orch().normalize_seat(seat) or seat
-        task_list = tasks.get_tasks_by_seat(seat, status)
-    elif status:
-        task_list = tasks.list_tasks(limit=limit, status=status)
-    else:
-        # No filter - get all would be too much, require a filter
-        return _err("Provide at least one filter: run_id, seat, or status")
-    
-    # Apply status filter if run_id provided but seat not
-    if run_id and not seat and status:
-        task_list = [t for t in task_list if t.get("status") == status]
     scope = _seat_scope(tasks)
-    task_list = [t for t in task_list if tasks.seat_visible(t, scope)]
-    
-    # Limit results
-    task_list = task_list[:limit]
+    # Every filter given counts. (Before v0.8.0 a run_id made seat, and then
+    # status too, do nothing.) A run lists in the order it was built; anything
+    # else is newest first. No filter means the whole board, newest first.
+    picked = {"status": status or None, "seat": seat or None, "run_id": run_id or None, "seats": scope}
+    total = tasks.count_tasks(**picked)
+    task_list = tasks.list_tasks(limit=max(limit, total) if run_id else limit, **picked)
+    if run_id:
+        task_list = task_list[::-1][:limit]
     
     # Simplify for list view
     summaries = []
@@ -914,10 +1106,12 @@ def ceo_task_list(args, **kwargs):
     return _ok({
         "tasks": summaries,
         "count": len(summaries),
+        "total": total,
         "filters": {"run_id": run_id, "seat": seat, "status": status, "limit": limit}
     }, ignored=_ignored("ceo_task_list", args))
 
 
+@_never_raises
 def ceo_task_complete(args, **kwargs):
     """Mark a running task completed. Completed is NOT verified."""
     args, bad = _prep(args)
@@ -946,7 +1140,8 @@ def ceo_task_complete(args, **kwargs):
     if status != "running":
         if status in ("completed", "verified", "rejected"):
             return _err(f"Task is already '{status}'. A {status} task cannot be completed again.")
-        return _err(f"Task is '{status}', not 'running'. Only a running task can be marked complete.")
+        hint = " Start it with ceo_task_start first." if status in ("assigned", "blocked", "failed") else ""
+        return _err(f"Task is '{status}', not 'running'. Only a running task can be marked complete.{hint}")
 
     ok = tasks.complete_task(task_id, actor=_agent_actor(completed_by), note="Marked complete from chat")
     if not ok:
@@ -961,6 +1156,7 @@ def ceo_task_complete(args, **kwargs):
     }, ignored=_ignored("ceo_task_complete", args))
 
 
+@_never_raises
 def ceo_task_assign(args, **kwargs):
     """Assign a task to an owner/profile and optionally a model route.
 
@@ -1023,6 +1219,7 @@ def ceo_task_assign(args, **kwargs):
     }, ignored=_ignored("ceo_task_assign", args))
 
 
+@_never_raises
 def ceo_run_create(args, **kwargs):
     """Create an orchestration run for a goal."""
     args, bad = _prep(args)
@@ -1037,7 +1234,9 @@ def ceo_run_create(args, **kwargs):
     if e:
         return _err("Need goal")
     head_seat = args.get("head_seat", "CEO")
-    model_key = args.get("model_key", "free_default")
+    model_key = args.get("model_key") or "free_default"
+    if not isinstance(model_key, str):
+        return _err("model_key must be text.")
     
     # Validate head_seat
     orch = _orch()
@@ -1057,6 +1256,7 @@ def ceo_run_create(args, **kwargs):
     }, ignored=_ignored("ceo_run_create", args))
 
 
+@_never_raises
 def ceo_run_status(args, **kwargs):
     """Get orchestration run status, progress, and all associated tasks."""
     args, bad = _prep(args)
@@ -1075,6 +1275,12 @@ def ceo_run_status(args, **kwargs):
     if not run:
         return _err(f"Run {run_id} not found")
     
+    # Read the run's cards back from Hermes first, so a card that finished,
+    # stopped or was archived while nobody was listening shows as it is.
+    try:
+        board = _kanban().sync_run(run_id)
+    except Exception:
+        board = None
     run_tasks = tasks.get_tasks_by_run(run_id)
     scope = _seat_scope(tasks)
     if scope is not None:
@@ -1089,11 +1295,15 @@ def ceo_run_status(args, **kwargs):
         s = t.get("status", "unknown")
         status_counts[s] = status_counts.get(s, 0) + 1
     
-    # Determine overall progress
+    # Where the run stands comes from its tasks, not from the word it was opened with.
     total = len(run_tasks)
     completed = status_counts.get("completed", 0) + status_counts.get("verified", 0)
+    progress = tasks.run_progress(run, [t.get("status") for t in run_tasks])
     
     extra = {}
+    if board and board["unreadable"]:
+        extra["board_note"] = ("Hermes couldn't show %d of this run's cards, so their tasks may be out of date."
+                               % len(board["unreadable"]))
     if draft is not None:
         extra = {"draft_items": _render_goal_items(draft["items"]),
                  "note": "This goal is a draft waiting for the owner: /goal-confirm %s. No task exists yet." % run_id}
@@ -1103,10 +1313,12 @@ def ceo_run_status(args, **kwargs):
         "goal": run.get("goal"),
         "head_seat": run.get("head_seat"),
         "model_key": run.get("model_key"),
-        "run_status": run.get("status"),
+        "run_status": progress["status"],
+        "percent_done": progress["percent"],
         "created_at": run.get("created_at"),
-        "updated_at": run.get("updated_at"),
-        "completed_at": run.get("completed_at"),
+        "updated_at": max([run.get("updated_at") or ""] + [t.get("updated_at") or "" for t in run_tasks]),
+        "completed_at": (tasks.run_finished_at(run_tasks) if progress["status"] == "completed"
+                         else None) or run.get("completed_at"),
         "task_count": total,
         "completed_count": completed,
         "status_counts": status_counts,
@@ -1118,6 +1330,7 @@ def ceo_run_status(args, **kwargs):
                 "status": t.get("status"),
                 "owner": t.get("owner"),
                 "due_date": t.get("due_date"),
+                "waits_for": [p["id"] for p in tasks.open_prerequisites(t["id"]) if tasks.seat_visible(p, scope)],
             }
             for t in run_tasks
         ]
@@ -1146,6 +1359,7 @@ def _render_goal_items(items):
     return out
 
 
+@_never_raises
 def ceo_goal_draft(args, **kwargs):
     """v0.7 phase 2: draft a goal's breakdown into seat tasks. Writes a
     draft run only; the owner confirms it (/goal-confirm or the dashboard)
@@ -1229,6 +1443,7 @@ def ceo_goal_draft(args, **kwargs):
     }, ignored=_ignored("ceo_goal_draft", args))
 
 
+@_never_raises
 def ceo_board_plan(args, **kwargs):
     """v0.7: preview a run's Hermes Kanban cards, in full. Changes nothing."""
     args, bad = _prep(args)
@@ -1252,6 +1467,7 @@ def ceo_board_plan(args, **kwargs):
     return _ok(plan, ignored=_ignored("ceo_board_plan", args))
 
 
+@_never_raises
 def ceo_board_start(args, **kwargs):
     """v0.7: put a run's assigned, owner-confirmed work on Hermes Kanban,
     using Hermes' own kanban_create. Again = only what's still missing."""
@@ -1274,3 +1490,28 @@ def ceo_board_start(args, **kwargs):
         return _err(out.get("error") or "Could not put the run on the board")
     out.pop("status", None)
     return _ok(out, ignored=_ignored("ceo_board_start", args))
+
+
+@_never_raises
+def ceo_business_review(args, **kwargs):
+    """v0.8.0: how the work is going over a period, from the registry only."""
+    args, bad = _prep(args)
+    if bad:
+        return bad
+    try:
+        from . import business_review
+    except ImportError:
+        import business_review
+    days = args.get("days", 30)
+    tasks = _tasks_mod()
+    _kanban().refresh()
+    try:
+        r = business_review.review(days, seats=_seat_scope(tasks))
+    except ValueError as exc:
+        return _err("%s." % exc)
+    return _ok({
+        "review_text": business_review.render(r),
+        "review": r,
+        "note": ("Lead with review_text. Every number is counted from the board; don't add any it doesn't give. "
+                 "Offer one next step for the first finding, and leave approvals and decisions to the owner."),
+    }, ignored=_ignored("ceo_business_review", args))

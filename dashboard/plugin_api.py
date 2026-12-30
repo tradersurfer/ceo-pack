@@ -30,6 +30,7 @@ unittest with stdlib only. In production the real APIRouter is used.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
@@ -84,6 +85,7 @@ try:
         # Loaded here because tasks.py asks for decision_log by name later,
         # when the plugin folder is off sys.path again.
         import decision_log as _decision_log
+        import money as _money
         import business_review as _review
         try:
             import gate as _gate
@@ -105,6 +107,7 @@ except Exception:
     _kanban = None  # type: ignore[assignment]
     _decision_log = None  # type: ignore[assignment]
     _review = None  # type: ignore[assignment]
+    _money = None  # type: ignore[assignment]
 
 router = APIRouter()
 
@@ -849,6 +852,31 @@ def business_review_route(days: int = 30):
     return review
 
 
+@router.post("/business-review")
+def business_review_money_route(body: dict):
+    """v0.8: the same review with the money from one spreadsheet the owner
+    picks in the browser. The file is read in memory for this answer; it is
+    not saved, logged or sent anywhere."""
+    _require_db()
+    body = _body_obj(body)
+    days, name, data = body.get("days", 30), body.get("file_name"), body.get("content_base64")
+    if not isinstance(name, str) or not name.strip() or not isinstance(data, str):
+        raise HTTPException(status_code=400, detail="Need file_name and content_base64.")
+    if len(data) > _money.MAX_BYTES * 4 // 3 + 8:
+        raise HTTPException(status_code=413, detail="That file is too big. Export just the dates you need.")
+    try:
+        content = base64.b64decode(data, validate=True)
+        review = _review.add_money(_review.review(days), name, content)
+    except _money.MoneyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except ValueError as exc:   # a bad length of days, or not base64
+        raise HTTPException(status_code=400, detail="%s." % str(exc).rstrip("."))
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+    review["text"] = _review.render(review)
+    return review
+
+
 @router.get("/decisions")
 def list_decisions(search: Optional[str] = None, state: Optional[str] = None, limit: int = 50):
     """v0.8.0: the decision log, newest first."""
@@ -1195,6 +1223,25 @@ def reject_task_route(task_id: str, body: Optional[dict] = None):
     return _public_task(_tasks.get_task(task_id))
 
 
+@router.post("/tasks/{task_id}/ask-again")
+def ask_again_route(task_id: str, body: Optional[dict] = None):
+    """v0.8: a failed Type 1 task goes back to waiting for the owner's
+    approval. Approves nothing; the approve routes do that as before."""
+    _require_db()
+    task = _write_task_or_404(task_id)
+    try:
+        outcome = _tasks.ask_again(task_id, actor="owner (dashboard)", note="Asked again from the dashboard")
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="task registry unavailable")
+    if outcome != "asked":
+        detail = {"not_type1": "This task needs no approval. Start it again instead.",
+                  "not_failed": "Task is '%s'. Only a failed task can be asked again." % task.get("status"),
+                  "hermes_retries": "Hermes Kanban is about to try this again by itself."}.get(
+                      outcome, "The task moved just now. Reload and try again.")
+        raise HTTPException(status_code=409, detail=detail)
+    return _public_task(_tasks.get_task(task_id))
+
+
 @router.post("/tasks/{task_id}/start")
 def start_task_route(task_id: str, body: Optional[dict] = None):
     """Owner starts an assigned task (assigned -> running). Before v0.6.0
@@ -1212,6 +1259,8 @@ def start_task_route(task_id: str, body: Optional[dict] = None):
         else:
             detail = "Task is '%s'. A %s task cannot be started." % (status, status)
         raise HTTPException(status_code=409, detail=detail)
+    if status == "failed" and task.get("approval_required") and task.get("action_tool"):
+        raise HTTPException(status_code=409, detail="This task failed, and its approval was for that one try. Ask again, then approve it.")
     try:
         ok = _tasks.update_task_status(task_id, "running", actor="owner (dashboard)", note="Started from the dashboard")
     except sqlite3.Error:

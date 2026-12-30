@@ -66,7 +66,10 @@ CEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent wor
 
 **Coming next: a business review, and work that can't go missing.** (On the v0.8.0 branch, not released.)
 
-- Say "give me the monthly review" or "what's slowing us down?", or type `/ceo-review` (`week`, `month`, `quarter` or a number of days). It counts what got delivered and how much was on time against the period before, where the time went, which seat is carrying too much, and what is about to be late and why. It is the work on your CEO board, not sales or cash, and it makes no model call.
+- Say "give me the monthly review" or "what's slowing us down?", or type `/ceo-review` (`week`, `month`, `quarter` or a number of days). It counts what got delivered and how much was on time against the period before, where the time went, which seat is carrying too much, and what is about to be late and why. It makes no model call.
+- Add the money when you want it: end the command with a spreadsheet, like `/ceo-review month C:\Books\sales.xlsx`. It reads that one .xlsx or .csv for that review, keeps nothing from it, and says which columns it used and which rows it left out. No agent can hand it a file; only you can. Without a file, the review is about work, not sales or cash.
+- A Type 1 task that failed can come back to you. Say "ask me again" or type `/task-approve <id>`: the old approval stops counting and it waits for a new one.
+- The safety log keeps one year. Older entries go by themselves; approvals, tasks and decisions stay.
 - Decisions are kept. "We decided to raise prices 5%" is saved, `/decisions` finds it again, and one that needs you waits for your `/decide <id> yes` or `no`.
 - A failed task now leads your daily brief. If an agent crashes on Hermes Kanban, its task says so instead of staying "running".
 
@@ -208,13 +211,13 @@ Each seat runs on a model route or a Hermes profile route, configured with `/ceo
 
 ## Tools
 
-28 tools. The chat tools:
+29 tools. The chat tools:
 
 | Group | Tools |
 |---|---|
 | Orchestrate | `ceo_orchestrate`, `ceo_brief`, `ceo_route`, `ceo_assign`, `ceo_tool_call`, `ceo_verify`, `ceo_decision_log`, `ceo_choose_model`, `ceo_roster` |
 | Closeout & checks | `q4_closeout_checklist`, `ceo_closeout_checklist`, `ceo_daily_check`, `ceo_performance_check`, `ceo_status_check` |
-| Tasks & runs | `ceo_task_create`, `ceo_task_status`, `ceo_task_list`, `ceo_task_assign`, `ceo_task_start`, `ceo_task_block`, `ceo_task_complete`, `ceo_run_create`, `ceo_run_status` |
+| Tasks & runs | `ceo_task_create`, `ceo_task_status`, `ceo_task_list`, `ceo_task_assign`, `ceo_task_start`, `ceo_task_block`, `ceo_task_ask_again`, `ceo_task_complete`, `ceo_run_create`, `ceo_run_status` |
 | Hermes Kanban (v0.7) | `ceo_board_start`, `ceo_board_plan` |
 | Goal intake (v0.7) | `ceo_goal_draft` |
 | Review & decisions (next release) | `ceo_business_review`, `ceo_decisions` |

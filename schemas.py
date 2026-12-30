@@ -98,6 +98,24 @@ CEO_TASK_START = {
     },
 }
 
+CEO_TASK_ASK_AGAIN = {
+    "name": "ceo_task_ask_again",
+    "description": (
+        "Put a failed Type 1 task back in front of the owner, so it waits for approval again (v0.8.0). Use it when the "
+        "owner says \"ask me again\" about work that failed, or when a failed Type 1 task is still wanted. The old "
+        "approval stops counting and the recorded action stays exactly the same; for a different action make a new "
+        "task. It approves nothing: only the owner can."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "task_id": {"type": "string", "description": "Task UUID of a failed Type 1 task."},
+            "reason": {"type": "string", "description": "Why it failed and what is different now, in plain words."},
+        },
+        "required": ["task_id"],
+    },
+}
+
 CEO_TASK_BLOCK = {
     "name": "ceo_task_block",
     "description": (

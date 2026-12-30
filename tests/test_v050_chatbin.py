@@ -86,6 +86,8 @@ class ChatBinStaticGuards(unittest.TestCase):
             "/tasks/{task_id}/assign",
             "/tasks/{task_id}/complete",
             "/tasks/{task_id}/start",
+            "/tasks/{task_id}/ask-again",   # owner surface, 0.8 (waits for approval again)
+            "/business-review",   # owner surface, 0.8 (the owner's spreadsheet, read and not kept)
             "/tasks/{task_id}/verify",   # owner-only, 0.6.2 (review #21)
             "/chat/turn",
             "/seats/{seat}/profile",

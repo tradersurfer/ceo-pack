@@ -216,6 +216,7 @@ EXPECTED_FIELDS = {
     "ceo_board_start": ["run_id", "started"],
     "ceo_task_start": ["task_id", "task_status"],
     "ceo_task_block": ["task_id", "task_status"],
+    "ceo_task_ask_again": ["task_id", "task_status"],
     "ceo_decisions": ["count"],
     "ceo_business_review": ["review_text"],
 }

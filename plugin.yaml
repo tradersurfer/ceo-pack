@@ -33,6 +33,7 @@ provides_tools:
   - ceo_goal_draft
   - ceo_task_start
   - ceo_task_block
+  - ceo_task_ask_again
   - ceo_decisions
   - ceo_business_review
 provides_hooks:

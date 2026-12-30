@@ -10,8 +10,9 @@ the owner. Rules:
   one names the tasks it rests on.
 - A rate or a median from fewer than FEW cases is marked ``few``, so nobody
   reads two tasks as a trend.
-- It covers work on the board, not money in the bank. Spend is only what
-  Hermes reported for delegated work; unknown stays unknown.
+- It covers work on the board. Money is added only when the owner hands over
+  a spreadsheet for this one review (``add_money``); it is read and not kept.
+  Spend is only what Hermes reported for delegated work; unknown stays unknown.
 - Writes nothing. A seat's agent sees only its own seat's work.
 
 stdlib + sqlite3 only. No network.
@@ -22,10 +23,11 @@ from statistics import median
 from typing import Optional
 
 try:
-    from . import tasks as _tasks, decision_log as _dl
+    from . import tasks as _tasks, decision_log as _dl, money as _money
 except ImportError:  # direct-module load (tests load files individually)
     import tasks as _tasks
     import decision_log as _dl
+    import money as _money
 
 FEW = 5                # fewer cases than this isn't a pattern
 MAX_DAYS = 366
@@ -46,6 +48,7 @@ STAGES = {
     "to_verify": "done, waiting for you to verify",
 }
 SCOPE_NOTE = "This is the work on the CEO board, not sales or money in the bank."
+MONEY_NOTE = "The money comes only from your file, which I read just now and didn't keep. The rest is the work on the CEO board."
 
 
 def _stage(status: Optional[str], type1: bool) -> Optional[str]:
@@ -291,12 +294,12 @@ def _owner(found: list, start: datetime, end: datetime, now: datetime) -> dict:
     for t in found:
         if not t.type1:
             continue
+        # One ask per time it went to the owner: a failed task can be asked again.
+        for (asked, was), (said, now_is) in zip(t.moves, t.moves[1:]):
+            if was == "proposed" and now_is in ("approved", "rejected") and start <= said < end:
+                answered.append((said - asked).total_seconds())
         if t.row["status"] == "proposed":
-            waiting.append(t.brief(waiting_days=_days((now - t.created).total_seconds())))
-            continue
-        said = next((at for at, st in t.moves if st in ("approved", "rejected")), None)
-        if said and start <= said < end:
-            answered.append((said - t.created).total_seconds())
+            waiting.append(t.brief(waiting_days=_days((now - t.moves[-1][0]).total_seconds())))
     return {"answered": len(answered), "typical_answer_days": _days(median(answered)) if answered else None,
             "waiting": sorted(waiting, key=lambda w: -w["waiting_days"])}
 
@@ -413,11 +416,27 @@ def review(days: int = 30, seats: Optional[frozenset] = None, db_path: Optional[
     return out
 
 
+def add_money(r: dict, name: str, data: bytes) -> dict:
+    """Add the owner's spreadsheet to a review: the same days, the same
+    comparison. Owner surfaces only (/ceo-review, the dashboard); no tool
+    calls this. Raises money.MoneyError with plain words when it can't be read."""
+    end = date.fromisoformat(r["to"])
+    m = _money.summarize(_money.read(name, data), date.fromisoformat(r["from"]), end)
+    for part in (m["now_period"], m["before"]):
+        for top in part["top_in"] + part["top_out"]:
+            top["name"] = _tasks._redact(top["name"])
+    r["money"] = m
+    r["findings"] = _money.findings(m) + r["findings"]
+    r["scope_note"] = MONEY_NOTE
+    return r
+
+
 def render(r: dict) -> str:
     """The review in plain words, short enough to read on a phone."""
     n, b = r["now_period"], r["before"]
     head = "Business review, last %d day%s (%s to %s)" % (r["days"], _s(r["days"]), r["from"], r["to"])
-    if r["empty"]:
+    money = _money.render(r["money"]) if r.get("money") else []
+    if r["empty"] and not money:
         return "%s\n\nNothing was on the CEO board in this time, so there is nothing to review." % head
     lines = [head, ""]
     if r["findings"]:
@@ -425,6 +444,10 @@ def render(r: dict) -> str:
         lines += ["%d. %s" % (i + 1, f["text"]) for i, f in enumerate(r["findings"][:5])]
     else:
         lines.append("Nothing stands out: no late, stuck or waiting work.")
+    if money:
+        lines += [""] + money
+    if r["empty"]:
+        return "\n".join(lines + ["", "Nothing was on the CEO board in this time. " + r["scope_note"].split(" The rest")[0]])
     lines += ["", "The numbers:"]
     was = " (%d in the %d days before)" % (b["delivered"], r["days"]) if r["compare"] else ""
     lines.append("- Delivered: %d%s" % (n["delivered"], was))
@@ -455,5 +478,5 @@ def render(r: dict) -> str:
     lines.append("")
     if n["few"]:
         lines.append("Only %d task%s finished in this time, so read the averages lightly." % (n["delivered"], _s(n["delivered"])))
-    lines.append(r["scope_note"] + " Every number is counted from the board's history.")
+    lines.append(r["scope_note"] + ("" if money else " Every number is counted from the board's history."))
     return "\n".join(lines)

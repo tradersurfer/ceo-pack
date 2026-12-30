@@ -35,6 +35,11 @@ _RULES: List[Tuple[str, str, Tuple[str, ...]]] = [
         r"\b(?:put|move|send)\b.{0,30}\b(?:on|onto|to)\b.{0,12}\b(?:kanban|the board)\b",
         r"\bkanban\b.{0,20}\b(?:cards?|board)\b",
     )),
+    ("ceo_task_ask_again", "putting failed work back in front of the owner for approval", (
+        r"\bask me again\b",
+        r"\b(?:put|send|bring)\b.{0,25}\bback\b.{0,12}\b(?:to|for|in front of) (?:me|my (?:approval|ok|yes))\b",
+        r"\b(?:try|run|do)\b.{0,25}\bagain\b.{0,30}\b(?:my|need) (?:approval|ok|yes)\b",
+    )),
     ("q4_closeout_checklist", "a year-end closeout checklist", (
         r"\byear[- ]end\b.{0,25}\b(?:close|closeout|close[- ]out|checklist)\b",
         r"\b(?:close|closeout|close[- ]out)\b.{0,20}\b(?:the year|year[- ]end|end of (?:the )?year|q4)\b",

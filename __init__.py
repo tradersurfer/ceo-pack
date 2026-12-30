@@ -125,6 +125,15 @@ def _blocking_link():
     return gate.dashboard_link(signed) if gate.blocking(signed) else None
 
 
+def _back_to_waiting(tasks, task):
+    """The owner typed /task-approve for a Type 1 task that failed: put it
+    back to waiting for approval, then go on as usual (v0.8.0)."""
+    if task and task.get("approval_required") and task.get("status") == "failed" \
+            and tasks.ask_again(task["id"], "owner (/task-approve)") == "asked":
+        return tasks.get_task(task["id"])
+    return task
+
+
 def _approve_on_dashboard(tasks, task_id, link):
     """Block mode: chat runs in the agent's own process, so it can only show
     what waits and link to the page where the owner's passkey approves it."""
@@ -135,7 +144,7 @@ def _approve_on_dashboard(tasks, task_id, link):
             return "Nothing is waiting for your approval."
         return "Waiting for your approval:\n%s\n\n%s" % (
             "\n".join("- %s" % (t.get("title") or t["id"]) for t in waiting[:10]), how)
-    task = tasks.get_task(task_id)
+    task = _back_to_waiting(tasks, tasks.get_task(task_id))
     if not task:
         return f"No task with id {task_id}."
     if not task.get("approval_required") or task.get("status") != "proposed":
@@ -177,7 +186,7 @@ def _task_approve_command(raw_args):
             lines = ["- %s: %s" % (t["id"], t.get("title") or "") for t in waiting[:10]]
             return usage + "\n\nWaiting for approval:\n" + "\n".join(lines) if not picked else "Nothing approved."
         task_id = picked
-    task = tasks.get_task(task_id)
+    task = _back_to_waiting(tasks, tasks.get_task(task_id))
     if not task:
         return f"No task with id {task_id}."
     if not task.get("approval_required"):
@@ -418,20 +427,36 @@ _REVIEW_WORDS = {"week": 7, "weekly": 7, "month": 30, "monthly": 30, "quarter": 
 
 
 def _business_review_command(raw_args):
-    """/ceo-review [week|month|quarter|days] — owner-typed, no model call
-    (v0.8.0): how the work is going, counted from the CEO board."""
-    usage = "Usage: /ceo-review [week | month | quarter | a number of days]  (a month if left out)"
-    word = (raw_args or "").strip().lower().split()[0] if (raw_args or "").strip() else "month"
+    """/ceo-review [week|month|quarter|days] [file] — owner-typed, no model
+    call (v0.8.0): how the work is going, counted from the CEO board. With a
+    file, the money in that spreadsheet too: read for this review, not kept."""
+    usage = ("Usage: /ceo-review [week | month | quarter | a number of days] [spreadsheet]  (a month if left out)\n"
+             "To add money, end with the full path of an .xlsx or .csv file, like /ceo-review month C:\\Books\\sales.xlsx. "
+             "It is read for that review only and not kept.")
+    word, _, file = (raw_args or "").strip().partition(" ")
+    word, file = word.lower(), file.strip()
+    if not word:
+        word = "month"
+    elif word not in _REVIEW_WORDS and not (word.isascii() and word.isdigit()):
+        word, file = "month", (raw_args or "").strip()    # no period, only a file
     days = _REVIEW_WORDS.get(word) or (int(word) if word.isascii() and word.isdigit() and len(word) < 5 else None)
     try:
-        from . import business_review
+        from . import business_review, money
     except ImportError:
         import business_review
-    if days is None:
+        import money
+    if days is None or (file and not any(ch in file for ch in "./\\")):
         return usage
     try:
+        # The file first: nothing else is worth reading if the owner has to fix the path.
+        book = money.read_path(file) if file else None
         _kanban_bridge().refresh()
-        return business_review.render(business_review.review(days))
+        review = business_review.review(days)
+        if book:
+            business_review.add_money(review, *book)
+        return business_review.render(review)
+    except money.MoneyError as exc:
+        return "I couldn't use that spreadsheet. %s" % exc
     except ValueError:
         return usage
     except Exception:
@@ -1065,6 +1090,10 @@ def register(ctx):
         schema=schemas.CEO_TASK_BLOCK, handler=_when_on(tools.ceo_task_block),
     )
     ctx.register_tool(
+        name="ceo_task_ask_again", toolset="ceo-pack",
+        schema=schemas.CEO_TASK_ASK_AGAIN, handler=_when_on(tools.ceo_task_ask_again),
+    )
+    ctx.register_tool(
         name="ceo_decisions", toolset="ceo-pack",
         schema=schemas.CEO_DECISIONS, handler=_when_on(tools.ceo_decisions),
     )
@@ -1234,7 +1263,7 @@ def register(ctx):
     )
     ctx.register_command(
         "ceo-review", _business_review_command,
-        description="How the work is going, no model call: /ceo-review [week | month | quarter | days]",
+        description="How the work is going, no model call: /ceo-review [week | month | quarter | days] [spreadsheet for the money]",
     )
     ctx.register_command(
         "decisions", _decisions_command,

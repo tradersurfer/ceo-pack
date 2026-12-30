@@ -457,6 +457,7 @@ class TestErrorsVisible(DashboardBase):
     def test_write_routes_are_exactly_the_approved_set(self):
         posts = sorted(p for m, p in _routes() if m == {"POST"})
         self.assertEqual(posts, [
+            "/business-review",   # owner surface, 0.8 (the owner's spreadsheet, read and not kept)
             "/chat/turn",
             "/decisions/{decision_id}/answer",   # owner-only, 0.8 decision log
             "/gate/settings/begin",   # owner-only, Stage 2 passkeys
@@ -475,6 +476,7 @@ class TestErrorsVisible(DashboardBase):
             "/tasks",
             "/tasks/{task_id}/approve",
             "/tasks/{task_id}/approve/passkey",   # owner-only, Stage 2 passkeys
+            "/tasks/{task_id}/ask-again",   # owner surface, 0.8 (waits for approval again)
             "/tasks/{task_id}/assign",
             "/tasks/{task_id}/complete",
             "/tasks/{task_id}/reject",

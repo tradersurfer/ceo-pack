@@ -12,6 +12,7 @@ import os
 import logging
 import re
 import sqlite3
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -1256,6 +1257,44 @@ def approve_task(task_id: str, approved_by: str, note: Optional[str] = None, too
     return changed
 
 
+# What ask_again answers when it changes nothing.
+ASK_AGAIN_NO = ("not_found", "not_type1", "not_failed", "hermes_retries", "moved")
+
+
+def ask_again(task_id: str, actor: str = "system", note: str = "", db_path: Optional[str] = None) -> str:
+    """failed -> proposed for a Type 1 task: it waits for the owner's approval
+    again (v0.8.0). Returns "asked", or one of ASK_AGAIN_NO and changes nothing.
+
+    The old approval is spent: it is cleared, any live ticket is revoked, and
+    only a new owner approval lets the task go on. The recorded action stays
+    exactly as it was. Asking gives nothing away, so an agent may do it.
+    The card of the failed try is let go of (see kanban_bridge), so an approved
+    task can go back on Hermes Kanban."""
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect(db_path, immediate=True) as conn:
+        row = conn.execute("SELECT status, approval_required FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not row:
+            return "not_found"
+        if not row["approval_required"]:
+            return "not_type1"
+        if row["status"] != "failed":
+            return "not_failed"
+        if conn.execute("SELECT 1 FROM kanban_links WHERE ceo_task_id = ? AND status IN ('created', 'running')",
+                        (task_id,)).fetchone():
+            return "hermes_retries"   # Hermes is about to try it again by itself
+        cur = conn.execute(
+            "UPDATE tasks SET status = 'proposed', approved_at = NULL, approved_by = NULL, completed_at = NULL, "
+            "retry_count = COALESCE(retry_count, 0) + 1, updated_at = ? WHERE id = ? AND status = 'failed'",
+            (now, task_id))
+        if cur.rowcount != 1:
+            return "moved"
+        _revoke_tokens_for_task_conn(conn, task_id, actor)
+        conn.execute("UPDATE kanban_links SET status = 'archived', updated_at = ? WHERE ceo_task_id = ? "
+                     "AND status = 'blocked'", (now, task_id))
+        _log_history(conn, task_id, "failed", "proposed", actor, note or "Asked the owner again after it failed")
+    return "asked"
+
+
 def complete_task(task_id: str, actor: str = "system", note: str = "", db_path: Optional[str] = None) -> bool:
     """Mark a running task completed. Completed is NOT verified: the
     legal-transition table allows completed only from running, and nothing
@@ -1269,7 +1308,8 @@ def start_task(task_id: str, actor: str = "system", note: str = "", db_path: Opt
     """assigned / blocked / failed -> running, for work done outside the
     board. Returns (outcome, waits_for): "started", "already_running",
     "not_found", "refused", "awaiting_approval" (a Type 1 task with no
-    recorded owner approval never starts, whatever its status says), or
+    recorded owner approval never starts, whatever its status says),
+    "ask_again" (a failed Type 1 task for one exact action: see ask_again), or
     "waiting" with the unfinished prerequisites. Starting opens no gate and
     mints no ticket."""
     task = get_task(task_id, db_path=db_path)
@@ -1279,6 +1319,8 @@ def start_task(task_id: str, actor: str = "system", note: str = "", db_path: Opt
         return "already_running", []
     if task.get("approval_required") and not task.get("approved_at"):
         return "awaiting_approval", []
+    if task["status"] == "failed" and task.get("approval_required") and task.get("action_tool"):
+        return "ask_again", []   # its one-time ticket ended with the failed try
     if task["status"] not in ("assigned", "blocked", "failed"):
         return "refused", []
     waits = open_prerequisites(task_id, db_path=db_path)
@@ -1971,7 +2013,9 @@ def daily_brief(day: Optional[str] = None, seats: Optional[frozenset] = None,
                         "text": words % {"title": t.get("title"), "who": who, "status": t.get("status"),
                                          "due": t.get("due_date")}})
     for t in stuck:
-        _add("stuck", t, 'Unstick "%(title)s" · %(who)s, %(status)s.')
+        again = t["status"] == "failed" and t.get("approval_required")
+        _add("stuck", t, 'Unstick "%(title)s" · %(who)s, %(status)s.'
+             + (' Say "ask me again" to approve another try.' if again else ""))
     for t in overdue:
         _add("overdue", t, 'Late: "%(title)s" · %(who)s, due %(due)s.')
     for t in approvals:
@@ -2285,6 +2329,39 @@ def log_gate_decision(
             )
     except Exception:
         logger.exception("CEO Pack: gate audit write failed")
+        return
+    prune_gate_audit(db_path)
+
+
+# The safety log keeps one year (owner's choice, Dec 30 2026). Before v0.8.0
+# it kept every checked call and only ever grew.
+GATE_AUDIT_DAYS = 365
+_PRUNE_EVERY = 3600.0    # seconds between looks, per registry and process
+_PRUNE_BATCH = 5000      # rows per look, so a checked call never waits long
+_pruned_at: dict = {}
+
+
+def prune_gate_audit(db_path: Optional[str] = None, now: Optional[datetime] = None, force: bool = False) -> int:
+    """Drop safety-log rows older than GATE_AUDIT_DAYS, oldest first and at
+    most _PRUNE_BATCH at a time; a backlog goes a batch per call. Nothing else
+    is removed: approvals, tickets, history and observed results stay.
+    Returns how many rows went. Never raises."""
+    try:
+        path = str(_resolve_db_path(db_path))
+        tick = time.monotonic()
+        if not force and tick - _pruned_at.get(path, -_PRUNE_EVERY) < _PRUNE_EVERY:
+            return 0
+        _pruned_at[path] = tick
+        cutoff = ((now or datetime.now(timezone.utc)) - timedelta(days=GATE_AUDIT_DAYS)).isoformat()
+        with _connect(db_path) as conn:
+            gone = conn.execute("DELETE FROM gate_audit WHERE id IN (SELECT id FROM gate_audit WHERE at < ? "
+                                "ORDER BY at LIMIT ?)", (cutoff, _PRUNE_BATCH)).rowcount
+        if gone >= _PRUNE_BATCH:
+            _pruned_at.pop(path, None)   # more is waiting: take the next batch on the next call
+        return max(0, gone)
+    except Exception:
+        logger.debug("CEO Pack: safety log not trimmed", exc_info=True)
+        return 0
 
 
 # ---------- Seat isolation (review #29) ----------

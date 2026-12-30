@@ -879,6 +879,16 @@ class _Starter:
             parsed = _parse(result)
             card = observe_kanban_create(args, result, db_path=self.plan.db_path)
             if card:
+                if isinstance(parsed, dict) and parsed.get("status") == "blocked":
+                    # Asked with a key it knows, Hermes hands back the card of a try that
+                    # failed. The owner approved another one (ask_again), so free it.
+                    freed = self._tool("kanban_unblock", {"task_id": card})
+                    err = _error_of(freed) if freed is not None else "Hermes' kanban_unblock tool isn't available"
+                    if err:
+                        return None, "card %s stopped earlier and Hermes wouldn't restart it (%s). Unblock it on the Kanban board" % (card, err)
+                link = _tasks.get_kanban_link(card, self.plan.db_path)
+                if link and link.get("status") == "archived":
+                    _tasks.set_kanban_status(card, "created", self.plan.db_path)
                 self._check_order(card, waits, parsed)
                 return card, None
             err = _error_of(parsed) or "kanban_create did not return a card id"

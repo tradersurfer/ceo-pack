@@ -964,6 +964,9 @@ def ceo_task_start(args, **kwargs):
     if outcome == "awaiting_approval":
         return _err("Type 1 task is waiting for owner approval; it cannot start until the owner approves it "
                     "(dashboard or /task-approve). You can't approve it.")
+    if outcome == "ask_again":
+        return _err("This Type 1 task failed, and the owner's approval was for that one try. Use ceo_task_ask_again "
+                    "to put it back in front of the owner.")
     if outcome == "waiting":
         names = ['"%s" (%s)' % (w["title"], w["status"]) if tasks.seat_visible(w, scope) else "another seat's task"
                  for w in waits]
@@ -980,6 +983,44 @@ def ceo_task_start(args, **kwargs):
                  "Started. When the work is finished use ceo_task_complete; if you get stuck use ceo_task_block. "
                  "Starting approves no tool call."),
     }, ignored=_ignored("ceo_task_start", args))
+
+
+ASK_AGAIN_WHY = {
+    "not_type1": "It isn't a Type 1 task, so it needs no approval. Start it again with ceo_task_start.",
+    "not_failed": "Only a failed task can go back to the owner; this one is '%s'.",
+    "hermes_retries": "Hermes Kanban has its card back in line and will try it again by itself.",
+    "moved": "The task moved just now. Check its status and try again.",
+}
+
+
+@_never_raises
+def ceo_task_ask_again(args, **kwargs):
+    """v0.8.0: a failed Type 1 task goes back to waiting for the owner."""
+    args, bad = _prep(args)
+    if bad:
+        return bad
+    tasks = _tasks_mod()
+    task_id, e = _text(args, "task_id")
+    if e:
+        return _err("Need task_id")
+    reason = args.get("reason") or ""
+    if not isinstance(reason, str):
+        return _err("reason must be text.")
+    task = tasks.get_task(task_id)
+    if _not_visible(tasks, task, _seat_scope(tasks)):
+        return _err(f"Task {task_id} not found")
+    outcome = tasks.ask_again(task_id, actor=_agent_actor(), note=("Asked the owner again: " + reason[:500]) if reason.strip() else "")
+    if outcome == "not_found":
+        return _err(f"Task {task_id} not found")
+    if outcome != "asked":
+        why = ASK_AGAIN_WHY[outcome]
+        return _err(why % task.get("status") if "%s" in why else why)
+    return _ok({
+        "task_id": task_id,
+        "task_status": "proposed",
+        "note": ("Back to waiting for the owner. The old approval no longer counts. The owner approves with "
+                 f"/task-approve {task_id} or on the dashboard; a yes in chat doesn't. After that, assign it again."),
+    }, ignored=_ignored("ceo_task_ask_again", args))
 
 
 @_never_raises
@@ -1513,5 +1554,7 @@ def ceo_business_review(args, **kwargs):
         "review_text": business_review.render(r),
         "review": r,
         "note": ("Lead with review_text. Every number is counted from the board; don't add any it doesn't give. "
+                 "It has no sales or cash. If the owner wants money in it, they type /ceo-review month and the path of "
+                 "their spreadsheet; you can't pass a file, and don't open one for this yourself. "
                  "Offer one next step for the first finding, and leave approvals and decisions to the owner."),
     }, ignored=_ignored("ceo_business_review", args))

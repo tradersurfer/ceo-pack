@@ -67,6 +67,8 @@ ever returned. A `POST`/`PUT`/`PATCH`/`DELETE` to any other path returns
 | `POST /runs/{id}/discard` | `tasks.discard_goal` | Unknown run → 404. Not a draft → 409. Marks the draft `discarded`; no tasks are created. |
 | `POST /runs/{id}/board-confirm` | `kanban_bridge.confirm_cards` | v0.8. Body `{confirm, board?}`: the `confirm_code` from `GET /runs/{id}/board-cards`. The same act as `/board-confirm <run_id> <code>`. Unknown run → 404. Wrong code (a card changed since the page loaded, or a typo) → 409 and nothing is confirmed. Returns `{status, run_id, confirmed}`, where `confirmed` counts the cards including the brief card. It confirms who does the work; it mints no ticket and approves no action. It doesn't start the run: the owner or the agent starts it as before. |
 | `POST /decisions/{id}/answer` | `decision_log.answer` | v0.8. Body `{answer: "yes" \| "no"}`; anything else → 400. Unknown decision → 404. Not waiting for an answer (already answered, or never needed one) → 409. Returns the decision. It records the owner's call; it approves no task and mints no ticket. |
+| `POST /tasks/{id}/ask-again` | `tasks.ask_again` | v0.8. A failed Type 1 task goes back to `proposed` and waits for approval again; its old approval and ticket are gone. Show it as "Ask me again" on failed Type 1 tasks, then the usual approve screen. Unknown task → 404. Not failed, not Type 1, or Hermes is about to retry it → 409 with a plain reason. Approves nothing. |
+| `POST /business-review` | `business_review.add_money` | v0.8. Body `{file_name, content_base64, days?}`: a spreadsheet the owner picked in the browser (.xlsx, .csv, .tsv; up to 10 MB). Returns the same as `GET /business-review` plus `money`. Read in memory, not kept: send it again for another look. A file it can't use → 400 with words to show as they are; too big → 413. |
 | `POST /tasks/{id}/complete` | `tasks.complete_task` | Task must exist → 404. Must be `running` → 409 otherwise (proposed/approved/assigned has not started; blocked/failed goes back through running; completed/verified/rejected is already terminal). History actor `"owner (dashboard)"`. Completed is NOT verified — verification is a separate step with no tool yet. |
 
 Concurrency: the agent process and the web-server process both write the
@@ -286,6 +288,14 @@ built by `business_review.review`, the same data as `/ceo-review` and
 When `few` is `true` a percentage would rest on a handful of tasks: show the
 counts, not the percent. The review is about work on the CEO board. It holds
 no sales, cash or customer figures.
+
+`money`, only in the `POST` answer: `file`, `sheet`, `how` (how the columns
+were read), `sides` (`both`, `in`, `out`, or `unknown` when money in can't be
+told from money out: then show `now_period.in` as one total), `currency`,
+`from`, `to`, `covers`, `now_period` and `before` (`in`, `out`, `left`, `rows`,
+`top_in[]`, `top_out[]`), `compare`, `balance`, `left_out` (`no_date`,
+`no_amount`, `later`). Always show `how` and `left_out`, so the owner can judge
+the numbers. `text` has it all in plain words.
 
 ### `GET /decisions` — the decision log (v0.8)
 Query params: `state` (`recorded` | `awaiting_owner` | `confirmed` |

@@ -288,7 +288,7 @@ The goal comes from your words. Say what you are trying to achieve in one senten
 ## Development
 
 ```bash
-python -m unittest discover -s tests   # 964 tests
+python -m unittest discover -s tests   # 965 tests
 python demo/demo_flow.py                # demo, expect rc=0
 ```
 

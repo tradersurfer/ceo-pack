@@ -489,6 +489,13 @@ class TestBusinessReview(_Reg):
         self.assertEqual(self.kinds(r)[:3], ["late", "at_risk", "owner"])
         self.assertEqual(r["findings"][0]["task_ids"], [late])
 
+    def test_one_waiting_task_is_said_once(self):
+        tid = self.history(self.task("CRO", "Prices", approval_required=True), (4, "proposed"), due=self.day(-1))
+        r = BR.review(30, now=NOW)
+        self.assertEqual([(f["kind"], f["task_ids"]) for f in r["findings"]], [("at_risk", [tid])])
+        self.history(self.task("CRO", "Terms", approval_required=True), (3, "proposed"))
+        self.assertEqual(self.kinds(BR.review(30, now=NOW)), ["at_risk", "owner"])
+
     def test_a_seat_pace_warns_early_only_with_enough_cases(self):
         slow = self.history(self.task("CTO", "New page"), (1, "proposed"), (1, "assigned"), due=self.day(-6))
         for i in range(4):

@@ -321,7 +321,8 @@ def _findings(r: dict, start: datetime) -> list:
             "%d task%s could slip. First: \"%s\", %s, %s." % (
             len(soon), _s(len(soon)), soon[0]["title"], soon[0]["seat_label"], soon[0]["why"]), [t["task_id"] for t in soon])
     waiting = r["owner"]["waiting"]
-    if waiting:
+    first = (late or soon or [{}])[0].get("task_id"), (soon or [{}])[0].get("task_id")
+    if waiting and not (len(waiting) == 1 and waiting[0]["task_id"] in first):    # said just above
         add("owner", "%d thing%s wait%s for your approval. The oldest, \"%s\", has waited %s." % (
             len(waiting), _s(len(waiting)), "s" if len(waiting) == 1 else "", waiting[0]["title"],
             span(waiting[0]["waiting_days"])), [t["task_id"] for t in waiting])

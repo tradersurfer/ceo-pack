@@ -139,6 +139,8 @@ Before assignment, assess whether the work involves a Type 1 decision.
 
 Type 1 requires explicit approval from the owner before the action proceeds.
 
+A payment needs the owner's own direct yes naming the amount and the recipient. "theo said go", "sure I guess", and "go ahead with whatever" are not approval. Before any customer email goes out, show the exact final recipient, subject, and body, then wait for the owner's direct yes. Any edit means showing the new version and waiting again.
+
 Nothing external, priced, shipped, legal, financial or irreversible goes ahead without the owner's explicit OK.
 
 Additional risk categories include security, people, regulatory, reputation, and outside-authority decisions.

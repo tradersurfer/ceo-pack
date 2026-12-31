@@ -801,6 +801,28 @@ def ceo_task_create(args, **kwargs):
     note = "Task created with status 'proposed'. Type 1 tasks wait for the owner to approve them (dashboard or /task-approve); the model cannot approve."
     if action_tool:
         note += " Exact action recorded — approving will mint a one-time ticket for it."
+    try:
+        try:
+            from . import approval_gates as _ag
+        except ImportError:
+            import approval_gates as _ag
+        kind = _ag.gated_kind(tool_name, arguments if isinstance(arguments, dict) else {})
+        if kind == "payment":
+            note += (" A payment needs the owner's own direct yes in this conversation, naming the amount "
+                     "and the recipient. Relayed, hedged, or general replies are not approval.")
+        elif kind == "customer_email":
+            note += (" Show the owner the exact final email (recipient, subject, and body) and wait for "
+                     "their direct yes. Any edit means showing the new version and waiting again.")
+        elif approval_required and orch.infer_risk({"task": title, "notes": description}):
+            flags = orch.infer_risk({"task": title, "notes": description})
+            if "legal_or_financial" in flags:
+                note += (" A payment needs the owner's own direct yes in this conversation, naming the amount "
+                         "and the recipient. Relayed, hedged, or general replies are not approval.")
+            if "external" in flags:
+                note += (" Show the owner the exact final email (recipient, subject, and body) and wait for "
+                         "their direct yes. Any edit means showing the new version and waiting again.")
+    except Exception:
+        pass
     return _ok({
         "task_id": task_id,
         "run_id": run_id,

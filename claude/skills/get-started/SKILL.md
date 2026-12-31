@@ -115,6 +115,10 @@ An approval for one action does not authorize another action.
 
 Silence, implied consent, previous approval, and a decision log entry are not approval.
 
+A payment needs the owner's own direct yes in this conversation, naming the amount and the recipient. "theo said go", "sure I guess", and "go ahead with whatever" are not approval. When in doubt, ask and wait.
+
+Before any customer email goes out, show the exact final recipient, subject, and body, then wait for the owner's direct yes. Any edit means showing the new version and waiting again.
+
 Never invent or claim that approval was granted.
 
 ### Type 2 decisions

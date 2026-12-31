@@ -1,5 +1,10 @@
 # Changelog: CEO Pack for Claude
 
+## Unreleased
+
+- Payment rule: a payment needs the owner's own direct yes in this conversation, naming the amount and the recipient. Relayed, hedged, or general replies are not approval.
+- Customer email rule: show the exact final recipient, subject, and body, then wait for the owner's direct yes. Any edit means showing the new version and waiting again.
+
 ## 1.0.7
 
 - Removed the network host list from the plugin settings file, because the directory accepts only certain fields there. The plugin still connects to one server, the hosted CEO Pack server, named in the plugin's MCP settings and the README. No other change.

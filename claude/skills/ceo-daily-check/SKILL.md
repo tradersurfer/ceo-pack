@@ -94,6 +94,8 @@ Examples include:
 Nothing external, priced, shipped, legal, financial or irreversible
 goes ahead without the owner's explicit OK.
 
+A payment needs the owner's own direct yes naming the amount and the recipient. A customer email is shown in full (recipient, subject, and body) and waits for the owner's direct yes.
+
 For each pending approval, summarize:
 
 - Proposed action.

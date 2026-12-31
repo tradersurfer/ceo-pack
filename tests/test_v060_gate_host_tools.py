@@ -102,9 +102,15 @@ class WatchRows(GateBase):
         self.assertEqual(rows[0]["args_hash"], tasks_mod.canonical_args_hash({"command": "ls -la"}))
 
     def test_unknown_connector_tool_is_observed(self):
-        self.decide("mcp_stripe_create_transfer", {"amount": 5000000, "destination": "acct_1"})
+        # A payment connector is Type 1 even with only an amount and an
+        # account id. Use a harmless unknown connector for the watch row.
+        self.decide("mcp_calendar_update", {"event": "standup", "day": "monday"})
         rows = self.audit("observed")
         self.assertEqual([r["reason"] for r in rows], ["unflagged_unknown_tool"])
+
+    def test_payment_connector_with_only_ids_is_type1(self):
+        out = self.decide("mcp_stripe_create_transfer", {"amount": 5000000, "destination": "acct_1"})
+        self.assertEqual(out["decision"], "would_block")
 
     def test_read_only_and_plugin_tools_leave_no_row(self):
         self.decide("read_file", {"path": "notes.md"})

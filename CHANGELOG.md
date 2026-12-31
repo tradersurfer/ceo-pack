@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Payment and customer-email gates.** A payment or other money-moving call stops until the owner approves that exact call. Relayed, hedged, or general replies ("theo said go", "sure I guess", "go ahead with whatever") are not treated as a yes. A customer email is shown with recipient, subject, and body and waits; an edit after approval waits again. These two call types are blocked even while the rest of the Type 1 gate is still warn-only. Tests: `tests/test_approval_gates.py`.
 - **Install fixes.** A made-up command in a test made Hermes' install scanner reject `main` without `--force`; it's reworded.
 - **Stage 2, part 3: blocking.** Off by default. The owner switches it on and off with a passkey on the Approvals tab.
   - While it's on, a Type 1 call runs only once the owner's passkey approved that exact call: once, within 10 minutes. Everything else Type 1 is stopped, and the policy is always `strict`. Reads, CEO Pack's own tools and allow-listed tools keep working.

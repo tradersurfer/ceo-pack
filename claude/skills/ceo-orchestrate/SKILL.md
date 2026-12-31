@@ -105,6 +105,10 @@ Examples include:
 
 Prepare the proposed action and its consequences for review. Do not treat a recommendation, draft, plan, or previous approval for a different action as authorization.
 
+A payment needs the owner's own direct yes in this conversation, naming the amount and the recipient. Relayed, hedged, or general replies are not approval.
+
+Before any customer email goes out, show the exact final recipient, subject, and body, then wait for the owner's direct yes. Any edit means showing the new version and waiting again.
+
 ### Type 2: Internal, Reversible Work
 
 Examples include:

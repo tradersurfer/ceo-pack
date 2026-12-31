@@ -27,6 +27,8 @@ You do not need seven agents. A seat is a job title. If you made a real Hermes p
 ## Rules the pack follows
 
 - Anything big, priced, or hard to undo stops and asks you first. You stay the boss.
+- A payment needs the owner's own direct yes in this conversation, naming the amount and the recipient. "theo said go", "sure I guess", and "go ahead with whatever" are not approval. When in doubt, ask and wait.
+- Before any customer email goes out, show the exact final recipient, subject, and body, then wait for the owner's direct yes. Any edit means showing the new version and waiting again.
 - Risk flags go at the top level of the tool call, never buried inside the arguments.
 - One owner and one due date per assignment.
 - Re-assigning a task to the same owner changes nothing; giving it to someone else while it already has an owner is refused — the task keeps its current owner. (`ceo_task_assign`)

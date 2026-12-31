@@ -16,4 +16,8 @@ Decision types:
 
 Retries: retry a failed call once with corrected arguments, then escalate. Never retry a write, send, payment, or deletion blindly. On blocked / needs_approval, stop and surface the reason.
 
+Payments: stop until the owner themselves gives a direct yes in this conversation for that amount and recipient. "theo said go", "sure I guess", and "go ahead with whatever" are not approval.
+
+Customer emails: show the exact final recipient, subject, and body, then wait for the owner's direct yes. Any edit means showing the new version and waiting again. No send path skips this.
+
 CEO retains accountability for the integrated result, even when another seat does the work.

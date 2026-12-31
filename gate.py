@@ -291,6 +291,19 @@ def _classify_ex(tool_name: str, args: Any, signed: Optional[dict] = None) -> tu
     uncertain = getattr(o, "UNCERTAIN_FLAG", None) in flags
     if flags:
         return True, uncertain, False
+    # Payments and customer emails are Type 1 even when the wording is bland:
+    # a connector call whose arguments are only an amount and an account id
+    # still moves money, and a send_email with a customer address still leaves
+    # the building.
+    try:
+        try:
+            from . import approval_gates as _ag
+        except ImportError:
+            import approval_gates as _ag
+        if _ag.gated_kind(tool_name, args):
+            return True, False, False
+    except Exception:
+        return True, True, False
     if _strict_type1(tool_name, signed):
         return True, False, True
     return False, False, False

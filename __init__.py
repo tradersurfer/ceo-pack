@@ -31,6 +31,7 @@ _SKILLS = [
     "ceo-brief",
     "ceo-decision-log",
     "ceo-assign",
+    "ceo-approvals",
     "q4-closeout",
     "orchestration",
     "model-selection",
@@ -49,6 +50,7 @@ _SKILL_DESCRIPTIONS = {
     "orchestration": "Use when the owner wants to plan, organize or run a business goal (a launch, campaign, hire, pricing change, the week) across several jobs.",
     "model-selection": "Use when the owner asks which AI model to use for a business job, or wants to save money on models.",
     "ceo-pack-usage": "Use when the owner talks about running their business: plans, owners, tasks, checks, decisions, closeouts. They don't need to say CEO Pack or type a command.",
+    "ceo-approvals": "Use when a payment, refund, transfer, or customer email is about to go out, or when a reply might be mistaken for approval.",
 }
 
 _GATE_OBSERVER = None  # gate._on_pre_tool_call, bound in register()
@@ -69,11 +71,41 @@ def _on_pre_tool_call(tool_name=None, args=None, **kwargs):
     if name.startswith("ceo_") and ("approve" in name or "confirm" in name):
         return {"action": "block",
                 "message": "Type 1 approval is owner-only. Ask the owner to approve in the CEO dashboard or with /task-approve."}
+    observed = None
     if _GATE_OBSERVER is not None:
         try:
-            return _GATE_OBSERVER(tool_name=tool_name, args=args, **kwargs)
+            observed = _GATE_OBSERVER(tool_name=tool_name, args=args, **kwargs)
         except Exception:
             logger.exception("CEO Pack gate observer failed for %s", tool_name)
+    if observed is not None:
+        return observed
+    # Payments and customer emails stop even in warn mode until the owner
+    # has approved that exact call. Other Type 1 calls stay warn-only.
+    try:
+        try:
+            from . import approval_gates as _ag
+        except ImportError:
+            import approval_gates as _ag
+        blocked = _ag.host_call_block(tool_name, args)
+        if blocked:
+            return blocked
+    except Exception:
+        logger.exception("CEO Pack payment/email gate failed for %s", tool_name)
+        try:
+            from . import approval_gates as _ag2
+        except ImportError:
+            try:
+                import approval_gates as _ag2
+            except Exception:
+                _ag2 = None
+        if _ag2 is not None:
+            try:
+                if _ag2.gated_kind(tool_name, args):
+                    return {"action": "block",
+                            "message": "Paused: this payment or customer email needs the owner's own yes. Ask and wait."}
+            except Exception:
+                return {"action": "block",
+                        "message": "Paused: this payment or customer email needs the owner's own yes. Ask and wait."}
     return None
 
 
@@ -709,7 +741,13 @@ def _on_pre_llm_call(user_message=None, **kwargs):
         except ImportError:
             import plain_talk
         note = plain_talk.build_context(user_message, is_on=_org_is_on())
-        return {"context": note} if note else None
+        try:
+            from . import approval_gates as _ag
+        except ImportError:
+            import approval_gates as _ag
+        gate_note = _ag.turn_note(user_message) if _org_is_on() else None
+        parts = [p for p in (note, gate_note) if p]
+        return {"context": "\n".join(parts)} if parts else None
     except Exception:
         logger.debug("CEO Pack: plain-talk hint skipped", exc_info=True)
         return None

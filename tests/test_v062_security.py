@@ -351,9 +351,14 @@ class TestStrictGatePolicy(_RegistryCase):
 
     def test_strict_blocks_effect_and_unknown_tools(self):
         orch.apply_install_config({"gate_policy": "strict"})
-        for tool in ("terminal", "write_file", "mcp_stripe_create_refund", "delegate_task"):
+        for tool in ("terminal", "write_file", "delegate_task"):
             out = self._decide(tool, {"id": "re_123", "amount": 4200})
             self.assertEqual((out["decision"], out["reason"]), ("would_block", "strict_policy"), tool)
+        # A refund is Type 1 on its own (payment gate), so the reason is
+        # no_token rather than the strict-policy catch-all.
+        refund = self._decide("mcp_stripe_create_refund", {"id": "re_123", "amount": 4200})
+        self.assertEqual(refund["decision"], "would_block")
+        self.assertIn(refund["reason"], ("no_token", "strict_policy"))
         self.assertTrue(gate_mod._is_type1("terminal", {"command": "ls"}))
 
     def test_strict_leaves_read_only_and_own_tools(self):

@@ -31,6 +31,7 @@ EXPECTED_COMMANDS = {
     "ceo delegation",
 }
 EXPECTED_SKILLS = {"ceo-brief", "ceo-decision-log", "ceo-assign",
+                   "ceo-approvals",
                    "q4-closeout", "orchestration", "model-selection",
                    "ceo-pack-usage"}
 

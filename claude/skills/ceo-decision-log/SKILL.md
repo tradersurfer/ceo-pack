@@ -80,6 +80,8 @@ goes ahead without the owner's explicit OK.
 A prior approval only applies to the action and scope actually approved.
 Do not extend it to materially different actions.
 
+A payment needs the owner's own direct yes naming the amount and the recipient. Relayed, hedged, or general replies are not approval. A customer email is shown in full (recipient, subject, and body) and waits for the owner's direct yes.
+
 ## 5. Connect Decisions to Work
 
 Every decision that requires execution should produce clear follow-up actions.

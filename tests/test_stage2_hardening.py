@@ -228,7 +228,7 @@ class TestSignedSettings(_Hard):
             T.begin_gate_setting("mode", "block", ORIGIN)
         self.enroll()
         for kind, value in (("mode", "off"), ("allow", "terminal"), ("allow", ["a b"]), ("allow", [1]),
-                            ("allow", ["t"] * 21), ("policy", "narrow"), (None, None)):
+                            ("allow", ["t"] * 51), ("policy", "narrow"), (None, None)):
             with self.assertRaises(T.PasskeyError, msg=(kind, value)):
                 T.begin_gate_setting(kind, value, ORIGIN)
 

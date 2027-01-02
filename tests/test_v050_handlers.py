@@ -19,7 +19,6 @@ Known gaps these tests pin down (see report):
 
 import json
 import os
-import sqlite3
 import sys
 import tempfile
 import unittest
@@ -105,7 +104,8 @@ class TestHappyPaths(HandlerBase):
         self.assertEqual(by_seat["tasks"][0]["seat"], "CFO")
         by_run_status = call(tools.ceo_task_list, run_id=run_id, status="proposed")
         self.assertEqual(by_run_status["count"], 2)
-        self.assertEqual(call(tools.ceo_task_list)["status"], "error")
+        # No filter is the whole board, newest first (v0.8.0; it was an error).
+        self.assertEqual([t["title"] for t in call(tools.ceo_task_list)["tasks"]], ["Deploy", "Books"])
 
     def test_past_due_date_still_creates(self):
         tid = self.make_task(due_date="2020-01-15")
@@ -190,13 +190,13 @@ class TestGuards(HandlerBase):
             call(tools.ceo_run_create, goal="x", head_seat="Intern")["status"], "error")
 
     def test_handlers_fail_without_init_db(self):
-        # register() calls init_db(); a handler on a fresh, uninitialized
-        # DB raises instead of returning an error envelope. Documented
-        # coupling: handlers assume register() already ran.
+        # register() calls init_db(). A handler on a fresh, uninitialized DB
+        # answers with an error envelope (v0.8.0; it used to raise).
         fresh = str(Path(self.tmp.name) / "uninit.db")
         os.environ["CEO_PACK_TASK_DB"] = fresh
-        with self.assertRaises(sqlite3.OperationalError):
-            tools.ceo_task_create({"run_id": "r", "seat": "CFO", "title": "x"})
+        out = call(tools.ceo_task_create, run_id="r", seat="CFO", title="x")
+        self.assertEqual(out["status"], "error")
+        self.assertNotIn(fresh, json.dumps(out))   # no paths in the answer
 
 
 class TestSecrets(HandlerBase):

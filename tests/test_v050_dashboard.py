@@ -130,7 +130,7 @@ class TestManifest(DashboardBase):
         self.assertEqual(manifest["name"], "ceo-pack")
         self.assertEqual(manifest["tab"]["path"], "/ceo-pack")
         self.assertEqual(manifest["tab"]["position"], "after:kanban")
-        self.assertEqual(manifest["version"], "0.7.2")
+        self.assertEqual(manifest["version"], "0.8.0")
         self.assertTrue((ROOT / "dashboard" / manifest["entry"]).exists())
         self.assertTrue((ROOT / "dashboard" / manifest["css"]).exists())
         self.assertTrue((ROOT / "dashboard" / manifest["api"]).exists())
@@ -358,7 +358,7 @@ class TestApprovals(DashboardBase):
 
     def test_decisions_note_is_honest(self):
         resp = _call(api.approvals)
-        self.assertIn("aren't saved here yet", resp["decisions_note"])
+        self.assertIn("kept separately, in the decision log", resp["decisions_note"])
         self.assertNotIn("ceo_", resp["decisions_note"])   # plain words, no tool names
 
 
@@ -457,7 +457,9 @@ class TestErrorsVisible(DashboardBase):
     def test_write_routes_are_exactly_the_approved_set(self):
         posts = sorted(p for m, p in _routes() if m == {"POST"})
         self.assertEqual(posts, [
+            "/business-review",   # owner surface, 0.8 (the owner's spreadsheet, read and not kept)
             "/chat/turn",
+            "/decisions/{decision_id}/answer",   # owner-only, 0.8 decision log
             "/gate/settings/begin",   # owner-only, Stage 2 passkeys
             "/gate/settings/finish",   # owner-only, Stage 2 passkeys
             "/org/mode",
@@ -467,12 +469,14 @@ class TestErrorsVisible(DashboardBase):
             "/passkeys/register/finish",   # owner-only, Stage 2 passkeys
             "/passkeys/remove/begin",   # owner-only, Stage 2 passkeys
             "/passkeys/remove/finish",   # owner-only, Stage 2 passkeys
+            "/runs/{run_id}/board-confirm",   # owner-only, 0.8 (/board-confirm with a tap)
             "/runs/{run_id}/confirm",    # owner-only, 0.7 goal intake
             "/runs/{run_id}/discard",    # owner-only, 0.7 goal intake
             "/seats/{seat}/profile",
             "/tasks",
             "/tasks/{task_id}/approve",
             "/tasks/{task_id}/approve/passkey",   # owner-only, Stage 2 passkeys
+            "/tasks/{task_id}/ask-again",   # owner surface, 0.8 (waits for approval again)
             "/tasks/{task_id}/assign",
             "/tasks/{task_id}/complete",
             "/tasks/{task_id}/reject",
@@ -834,7 +838,7 @@ class TestRedesignContract(DashboardBase):
         resp = _call(api.approvals)
         self.assertEqual(resp["pending_count"], 0)
         self.assertEqual(resp["history"][0]["actor"], "Owner")
-        self.assertIn("aren't saved here yet", resp["decisions_note"])
+        self.assertIn("kept separately, in the decision log", resp["decisions_note"])
 
     def test_board_chip_counts_derive_from_tasks(self):
         # The UI's chips are All / Proposed / Approved / In Progress /

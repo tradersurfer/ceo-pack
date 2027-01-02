@@ -48,7 +48,7 @@ _SKILL_DESCRIPTIONS = {
     "q4-closeout": "Use when the owner talks about closing out the year, year-end books, Q4, or year-end filings for the business.",
     "orchestration": "Use when the owner wants to plan, organize or run a business goal (a launch, campaign, hire, pricing change, the week) across several jobs.",
     "model-selection": "Use when the owner asks which AI model to use for a business job, or wants to save money on models.",
-    "ceo-pack-usage": "Use when the owner talks about running their business: plans, owners, tasks, checks, decisions, closeouts. They don't need to say CEO Pack or type a command.",
+    "ceo-pack-usage": "Use when the owner talks about running their business: plans, owners, tasks, checks, decisions, closeouts. They don't need to say myCEO Pack or type a command.",
 }
 
 _GATE_OBSERVER = None  # gate._on_pre_tool_call, bound in register()
@@ -78,8 +78,10 @@ def _on_pre_tool_call(tool_name=None, args=None, **kwargs):
 
 
 try:
+    from . import action_kinds as _action_kinds
     from .plain_words import HIDDEN as _HIDDEN, action_verb_phrase as _action_verb_phrase, plain_action
 except ImportError:
+    import action_kinds as _action_kinds
     from plain_words import HIDDEN as _HIDDEN, action_verb_phrase as _action_verb_phrase, plain_action
 
 
@@ -102,7 +104,11 @@ def _render_preview(preview_json):
     if not isinstance(p, dict):
         return None
     args = p.get("arguments")
-    lines = ["You're approving exactly this:", plain_action(p.get("tool"), args)]
+    lines = []
+    s = _action_kinds.summary(p.get("tool"), args)
+    if s:
+        lines = [s["title"]] + ["%s: %s" % (k, v) for k, v in s["rows"]] + ([s["warn"]] if s["warn"] else []) + [""]
+    lines += ["You're approving exactly this:", plain_action(p.get("tool"), args)]
     if p.get("truncated"):
         lines.append("Warning: part of this is too long to show. Only approve it if you trust where it came from.")
     if _has_hidden(args):
@@ -125,17 +131,34 @@ def _blocking_link():
     return gate.dashboard_link(signed) if gate.blocking(signed) else None
 
 
+def _back_to_waiting(tasks, task):
+    """The owner typed /task-approve for a Type 1 task that failed: put it
+    back to waiting for approval, then go on as usual (v0.8.0)."""
+    if task and task.get("approval_required") and task.get("status") == "failed" \
+            and tasks.ask_again(task["id"], "owner (/task-approve)") == "asked":
+        return tasks.get_task(task["id"])
+    return task
+
+
+def _sign_in_hint():
+    try:
+        from . import gate
+    except ImportError:
+        import gate
+    return gate.SIGN_IN_HINT
+
+
 def _approve_on_dashboard(tasks, task_id, link):
     """Block mode: chat runs in the agent's own process, so it can only show
     what waits and link to the page where the owner's passkey approves it."""
-    how = "Blocking is on, so approving takes your passkey. Finish it on the dashboard: %s" % link
+    how = "Blocking is on, so approving takes your passkey. Finish it on the dashboard: %s\n%s" % (link, _sign_in_hint())
     if not task_id:
         waiting = [t for t in tasks.list_tasks(limit=50, status="proposed") if t.get("approval_required")]
         if not waiting:
             return "Nothing is waiting for your approval."
         return "Waiting for your approval:\n%s\n\n%s" % (
             "\n".join("- %s" % (t.get("title") or t["id"]) for t in waiting[:10]), how)
-    task = tasks.get_task(task_id)
+    task = _back_to_waiting(tasks, tasks.get_task(task_id))
     if not task:
         return f"No task with id {task_id}."
     if not task.get("approval_required") or task.get("status") != "proposed":
@@ -177,7 +200,7 @@ def _task_approve_command(raw_args):
             lines = ["- %s: %s" % (t["id"], t.get("title") or "") for t in waiting[:10]]
             return usage + "\n\nWaiting for approval:\n" + "\n".join(lines) if not picked else "Nothing approved."
         task_id = picked
-    task = tasks.get_task(task_id)
+    task = _back_to_waiting(tasks, tasks.get_task(task_id))
     if not task:
         return f"No task with id {task_id}."
     if not task.get("approval_required"):
@@ -396,20 +419,123 @@ def _task_verify_command(raw_args):
 
 def _daily_brief_command(raw_args):
     """/daily-brief [YYYY-MM-DD] — owner-typed, no model call: the day's
-    brief read straight from the CEO board (v0.7 phase 2). Read-only, so
-    it is safe to run on a schedule."""
+    brief read straight from the CEO board (v0.7 phase 2). It approves and
+    starts nothing, so it is safe to run on a schedule. Since v0.8.0 it first
+    asks Hermes Kanban how the live cards stand."""
     day = (raw_args or "").strip() or None
     try:
         from . import tasks
     except ImportError:
         import tasks
     try:
+        _kanban_bridge().refresh()   # what finished or stopped while nobody was listening
         brief = tasks.daily_brief(day)
     except ValueError:
         return "Usage: /daily-brief [YYYY-MM-DD]  (today if left out)"
     except Exception:
         return "The CEO board couldn't be read right now, so there's no brief. Try again in a moment."
     return tasks.render_daily_brief(brief)
+
+
+_REVIEW_WORDS = {"week": 7, "weekly": 7, "month": 30, "monthly": 30, "quarter": 90, "quarterly": 90, "year": 365}
+
+
+def _business_review_command(raw_args):
+    """/ceo-review [week|month|quarter|days] [file] — owner-typed, no model
+    call (v0.8.0): how the work is going, counted from the CEO board. With a
+    file, the money in that spreadsheet too: read for this review, not kept."""
+    usage = ("Usage: /ceo-review [week | month | quarter | a number of days] [spreadsheet]  (a month if left out)\n"
+             "To add money, end with the full path of an .xlsx or .csv file, like /ceo-review month C:\\Books\\sales.xlsx. "
+             "It is read for that review only and not kept.")
+    word, _, file = (raw_args or "").strip().partition(" ")
+    word, file = word.lower(), file.strip()
+    if not word:
+        word = "month"
+    elif word not in _REVIEW_WORDS and not (word.isascii() and word.isdigit()):
+        word, file = "month", (raw_args or "").strip()    # no period, only a file
+    days = _REVIEW_WORDS.get(word) or (int(word) if word.isascii() and word.isdigit() and len(word) < 5 else None)
+    try:
+        from . import business_review, money
+    except ImportError:
+        import business_review
+        import money
+    if days is None or (file and not any(ch in file for ch in "./\\")):
+        return usage
+    try:
+        # The file first: nothing else is worth reading if the owner has to fix the path.
+        book = money.read_path(file) if file else None
+        _kanban_bridge().refresh()
+        review = business_review.review(days)
+        if book:
+            business_review.add_money(review, *book)
+        return business_review.render(review)
+    except money.MoneyError as exc:
+        return "I couldn't use that spreadsheet. %s" % exc
+    except ValueError:
+        return usage
+    except Exception:
+        logger.exception("CEO Pack: business review failed")
+        return "The CEO board couldn't be read right now, so there's no review. Try again in a moment."
+
+
+def _decision_log():
+    try:
+        from . import decision_log
+    except ImportError:
+        import decision_log
+    return decision_log
+
+
+def _decisions_command(raw_args):
+    """/decisions [words] — owner-typed, no model call (v0.8.0)."""
+    dl, words = _decision_log(), (raw_args or "").strip()
+    try:
+        rows = dl.find(words, limit=15)
+        waiting = [] if words else dl.find(state=dl.AWAITING, limit=15)
+    except Exception:
+        return "The decision log couldn't be read right now. Try again in a moment."
+    if not rows:
+        return "No saved decision has those words." if words else "No decisions saved yet. Say \"log that we decided...\" to add one."
+    lines = ["Decisions%s:" % (' with "%s"' % words if words else ", newest first")] + [dl.render(r) for r in rows]
+    if waiting:
+        lines.append("\nWaiting for you: type /decide and the code at the end of the line.")
+    return "\n".join(lines)
+
+
+def _decide_command(raw_args):
+    """/decide <id> [yes|no] — typed by the owner, never model-routed
+    (v0.8.0). Shows the decision in full, then records the owner's answer."""
+    dl, parts = _decision_log(), (raw_args or "").strip().split()
+    only = "This records your choice. It approves no task, payment or message."
+    try:
+        if not parts:
+            waiting = dl.find(state=dl.AWAITING, limit=15)
+            if not waiting:
+                return "No decision is waiting for you."
+            return "Waiting for your yes or no:\n%s\n\nType /decide and the code at the end of the line to read one in full." % (
+                "\n".join(dl.render(r) for r in waiting))
+        row = dl.get(parts[0])
+        if row is None:
+            return "No decision with the code %s. /decisions lists them." % parts[0][:40]
+        if row["state"] != dl.AWAITING:
+            return "That one isn't waiting: %s.\n\n%s" % (dl.STATE_WORDS.get(row["state"], row["state"]), dl.render(row, full=True))
+        said = parts[1].lower() if len(parts) > 1 else None
+        shown = "The agent wrote this:\n%s" % dl.render(row, full=True)
+        if said is None:
+            said = _ask("%s\n\nDo you agree? %s" % (shown, only), [
+                {"value": "yes", "label": "Yes, that's my decision"}, {"value": "no", "label": "No"},
+                {"value": "later", "label": "Not now"}])
+            if said == "later":
+                return "Left as it is. It still waits for you."
+        if said not in ("yes", "no"):
+            return "%s\n\nType /decide %s yes  or  /decide %s no. %s" % (shown, row["id"][:8], row["id"][:8], only)
+        out = dl.answer(row["id"], said == "yes", "owner (/decide)")
+    except Exception:
+        logger.exception("CEO Pack: /decide failed")
+        return "The decision log couldn't be changed right now. Nothing was recorded. Try again in a moment."
+    if not out["ok"]:
+        return "That one just changed. /decisions shows how it stands."
+    return "Recorded your %s: %s: %s. %s" % (said, row["decision"], row["chosen"], only)
 
 
 def _on_post_tool_call(tool_name=None, args=None, result=None, task_id=None, **kwargs):
@@ -489,7 +615,7 @@ def _tool_prompt(tool, instruction, raw):
     them, and only then calls the tool — it never gets a bare pointer.
     """
     return (
-        f"CEO Pack: {instruction} "
+        f"myCEO Pack: {instruction} "
         f"{_CONTEXT_LINE} "
         f"Then call {tool} with what you found. "
         "If something required is missing, ask ONE short question for it, "
@@ -674,7 +800,7 @@ def _ceo_setup(args=""):
     if notes:
         parts.append("Who sits where: " + "; ".join(notes) + ".")
     if unbound:
-        parts.append("Still open: %s. Nothing was created for %s. Open CEO Pack in your Hermes "
+        parts.append("Still open: %s. Nothing was created for %s. Open myCEO Pack in your Hermes "
                      "dashboard and press \"Give it an agent\" on %s to link or create one." % (
                          ", ".join(unbound), "it" if len(unbound) == 1 else "them",
                          "that seat" if len(unbound) == 1 else "each seat"))
@@ -682,7 +808,7 @@ def _ceo_setup(args=""):
         parts.append("These need a look: " + "; ".join(failed) + ".")
     if need:
         parts.append(
-            "One last thing: %s still need CEO Pack. Open CEO Pack in your Hermes dashboard and press "
+            "One last thing: %s still need myCEO Pack. Open myCEO Pack in your Hermes dashboard and press "
             "\"Get connected\". It shows the Hermes command to run for each one, and checks them off as they "
             "come online." % ("1 of your agents" if len(need) == 1 else "%d of your agents" % len(need)))
     elif not failed and not unbound:
@@ -708,7 +834,7 @@ def _on_pre_llm_call(user_message=None, **kwargs):
             from . import plain_talk
         except ImportError:
             import plain_talk
-        note = plain_talk.build_context(user_message, is_on=_org_is_on())
+        note = plain_talk.build_context(user_message, is_on=_org_is_on(), blocking=_blocking_link() is not None)
         return {"context": note} if note else None
     except Exception:
         logger.debug("CEO Pack: plain-talk hint skipped", exc_info=True)
@@ -788,7 +914,7 @@ def _ceo_command(raw_args, session_key=None, **_session_ctx):
 
 def _q4_command(raw_args):
     return (
-        "CEO Pack Q4 closeout: first work out the year from the user's "
+        "myCEO Pack Q4 closeout: first work out the year from the user's "
         "words (this year if they did not say), then use "
         "q4_closeout_checklist with that year, then assign CFO (books/tax "
         "prep), CLO (entity/filings), COO/Hermes (coordination), and CRO "
@@ -968,6 +1094,27 @@ def register(ctx):
         name="ceo_goal_draft", toolset="ceo-pack",
         schema=schemas.CEO_GOAL_DRAFT, handler=_when_on(tools.ceo_goal_draft),
     )
+    # --- v0.8.0: work done in chat, saved decisions, the business review ---
+    ctx.register_tool(
+        name="ceo_task_start", toolset="ceo-pack",
+        schema=schemas.CEO_TASK_START, handler=_when_on(tools.ceo_task_start),
+    )
+    ctx.register_tool(
+        name="ceo_task_block", toolset="ceo-pack",
+        schema=schemas.CEO_TASK_BLOCK, handler=_when_on(tools.ceo_task_block),
+    )
+    ctx.register_tool(
+        name="ceo_task_ask_again", toolset="ceo-pack",
+        schema=schemas.CEO_TASK_ASK_AGAIN, handler=_when_on(tools.ceo_task_ask_again),
+    )
+    ctx.register_tool(
+        name="ceo_decisions", toolset="ceo-pack",
+        schema=schemas.CEO_DECISIONS, handler=_when_on(tools.ceo_decisions),
+    )
+    ctx.register_tool(
+        name="ceo_business_review", toolset="ceo-pack",
+        schema=schemas.CEO_BUSINESS_REVIEW, handler=_when_on(tools.ceo_business_review),
+    )
 
     ctx.register_hook("post_tool_call", _on_post_tool_call)
     ctx.register_hook("pre_tool_call", _on_pre_tool_call)
@@ -981,6 +1128,9 @@ def register(ctx):
     ctx.register_hook("kanban_task_claimed", _kb.on_kanban_task_claimed)
     ctx.register_hook("kanban_task_completed", _kb.on_kanban_task_completed)
     ctx.register_hook("kanban_task_blocked", _kb.on_kanban_task_blocked)
+    # v0.8.0: an agent that crashed or went quiet, so its task stops saying "running".
+    ctx.register_hook("on_kanban_worker_exited", _kb.on_kanban_worker_exited)
+    ctx.register_hook("on_kanban_worker_stale_claim", _kb.on_kanban_worker_stale_claim)
 
     # --- Type 1 gate ---
     # Warn mode (default) logs what it WOULD have stopped. Block mode is
@@ -1124,6 +1274,18 @@ def register(ctx):
     ctx.register_command(
         "daily-brief", _daily_brief_command,
         description="Today's brief from the CEO board, no model call: /daily-brief [YYYY-MM-DD]",
+    )
+    ctx.register_command(
+        "ceo-review", _business_review_command,
+        description="How the work is going, no model call: /ceo-review [week | month | quarter | days] [spreadsheet for the money]",
+    )
+    ctx.register_command(
+        "decisions", _decisions_command,
+        description="Decisions saved in the decision log, no model call: /decisions [words to look for]",
+    )
+    ctx.register_command(
+        "decide", _decide_command,
+        description="Say yes or no to a logged decision (owner only): /decide <code> [yes | no]",
     )
     # --- v0.5.0: Unified CEO Delegation Provider ---
     try:

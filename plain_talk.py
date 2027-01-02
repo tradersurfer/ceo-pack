@@ -35,6 +35,11 @@ _RULES: List[Tuple[str, str, Tuple[str, ...]]] = [
         r"\b(?:put|move|send)\b.{0,30}\b(?:on|onto|to)\b.{0,12}\b(?:kanban|the board)\b",
         r"\bkanban\b.{0,20}\b(?:cards?|board)\b",
     )),
+    ("ceo_task_ask_again", "putting failed work back in front of the owner for approval", (
+        r"\bask me again\b",
+        r"\b(?:put|send|bring)\b.{0,25}\bback\b.{0,12}\b(?:to|for|in front of) (?:me|my (?:approval|ok|yes))\b",
+        r"\b(?:try|run|do)\b.{0,25}\bagain\b.{0,30}\b(?:my|need) (?:approval|ok|yes)\b",
+    )),
     ("q4_closeout_checklist", "a year-end closeout checklist", (
         r"\byear[- ]end\b.{0,25}\b(?:close|closeout|close[- ]out|checklist)\b",
         r"\b(?:close|closeout|close[- ]out)\b.{0,20}\b(?:the year|year[- ]end|end of (?:the )?year|q4)\b",
@@ -51,6 +56,20 @@ _RULES: List[Tuple[str, str, Tuple[str, ...]]] = [
         r"\bbrief(?:ing)?\b.{0,10}\b(?:for|of) today\b",
         r"\bhow did (?:we|the team|the business) do today\b",
         r"\bceo check\b",
+    )),
+    ("ceo_business_review", "a review of how the work is going over a week, month or quarter", (
+        r"\b(?:weekly|monthly|quarterly|business)\b.{0,12}\b(?:review|recap|report|scorecard)\b",
+        r"\bhow (?:did|are) (?:we|the team|the business) (?:do|doing)\b.{0,12}\b(?:this|last|the past) (?:week|month|quarter|year)\b",
+        r"\bhow(?:'s| is) (?:the )?business (?:doing|going)\b",
+        r"\bwhat(?:'s| is) (?:slowing us down|holding us up|the bottleneck|taking so long)\b",
+        r"\bwho(?:'s| is) (?:overloaded|swamped|falling behind)\b",
+        r"\bwhere (?:is|are|did) (?:the |our |my )?time (?:going|go)\b",
+    )),
+    ("ceo_decisions", "looking up a decision already made", (
+        r"\bwhat did we (?:decide|agree|choose|pick)\b",
+        r"\b(?:did we|have we)\b.{0,12}\b(?:decide|decided|agree|agreed)\b",
+        r"\b(?:show|list|find|look up|check)\b.{0,12}\b(?:decisions|decision log)\b",
+        r"\bwhy did we (?:decide|choose|pick|go with)\b",
     )),
     ("ceo_performance_check", "a performance check on a seat or person", (
         r"\bperformance\b.{0,10}\b(?:check|review)\b",
@@ -118,6 +137,14 @@ _APPROVAL_WORDS = re.compile(
     re.IGNORECASE,
 )
 
+# Words that can lead to a payment or purchase. "pay attention" and "in order" don't.
+_MONEY_WORDS = re.compile(
+    r"\b(?:pay(?!\s+(?:attention|heed))|paying|payments?|buy|buying|purchase|refund|wire|checkout|check\s+out|reorder|"
+    r"order\s+(?:some|more|another|the|an?|us|me|\d+|two|three|four|five)|send\b.{0,30}?\$\s?\d|transfer\b.{0,30}?\d|"
+    r"venmo|zelle)\b",
+    re.IGNORECASE,
+)
+
 MAX_HINTS = 2
 _MAX_SCAN = 2000   # long pastes: only the start can be an ask
 
@@ -151,7 +178,15 @@ def match(text: str) -> List[Tuple[str, str]]:
     return found
 
 
-def build_context(user_message, is_on: bool = True) -> Optional[str]:
+def _payment_note(blocking: bool) -> str:
+    try:
+        from .action_kinds import payment_note
+    except ImportError:
+        from action_kinds import payment_note
+    return "myCEO Pack: " + payment_note(blocking)
+
+
+def build_context(user_message, is_on: bool = True, blocking: bool = False) -> Optional[str]:
     """The note Hermes adds to this turn, or None to add nothing."""
     if not is_on:
         return None
@@ -159,13 +194,14 @@ def build_context(user_message, is_on: bool = True) -> Optional[str]:
     if not text or text.startswith("/"):
         return None
     hits = match(text)
+    money = _payment_note(blocking) if _MONEY_WORDS.search(text[:_MAX_SCAN]) else None
     if not hits:
-        return None
-    lines = ["CEO Pack (plain talk): the owner's words read like a request for "
+        return money
+    lines = ["myCEO Pack (plain talk): the owner's words read like a request for "
              + "; or ".join(f"{label} (`{tool}`)" for tool, label in hits) + "."]
     lines.append(
-        "If that's what they mean, use that CEO Pack tool now. They don't need to type a "
-        "command or say \"CEO Pack\". Work out the inputs from their words and ask one short "
+        "If that's what they mean, use that myCEO Pack tool now. They don't need to type a "
+        "command or say \"myCEO Pack\". Work out the inputs from their words and ask one short "
         "question only if something required is missing. If it isn't what they mean, ignore this note."
     )
     if _APPROVAL_WORDS.search(text):
@@ -173,8 +209,11 @@ def build_context(user_message, is_on: bool = True) -> Optional[str]:
             "Approval stays with the owner: a Type 1 task is approved only with /task-approve or "
             "in the dashboard, and work becomes verified only with /task-verify. A yes in chat, "
             "typed or spoken, approves nothing; tell them where to do it. A goal draft becomes tasks "
-            "only with /goal-confirm or the dashboard's Confirm button, and cards only with /board-confirm."
+            "only with /goal-confirm or the dashboard's Confirm button, and cards only with /board-confirm. A logged "
+            "decision gets its yes or no only with /decide."
         )
+    if money:
+        lines.append(money)
     return "\n".join(lines)
 
 

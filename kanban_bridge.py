@@ -8,7 +8,11 @@ dispatcher runs the cards; CEO Pack follows along from what the host reports:
 - ``post_tool_call`` on ``kanban_create`` links the new card to its task, by the
   ``ceo-pack:`` idempotency key in the call the host observed;
 - Hermes' kanban lifecycle hooks (claimed / completed / blocked) move the linked
-  task through CEO Pack's normal lifecycle.
+  task through CEO Pack's normal lifecycle, and its worker hooks (exited / stale
+  claim) say when a card's agent stopped without finishing (v0.8.0);
+- ``sync_run`` reads the cards back with Hermes' own ``kanban_show`` when a run is
+  started again or its status is asked for, so a missed hook can't leave a task
+  showing the wrong thing.
 
 Rules:
 - Only *assigned* tasks go on the board, so a Type 1 task is on the board only
@@ -260,7 +264,8 @@ class _Plan:
         run_id = run["run_id"]
         self.all = _tasks.get_tasks_by_run(run_id, db_path)
         self.visible = [t for t in self.all if scope is None or _tasks.seat_visible(t, scope)]
-        self.links = _tasks.kanban_links_for_run(run_id, db_path)
+        # A card the owner archived is off the board: its task may get a new one.
+        self.links = [k for k in _tasks.kanban_links_for_run(run_id, db_path) if k.get("status") != "archived"]
         # Finish a run on the board it started on, unless told otherwise.
         self.board = board or next((link.get("board") for link in reversed(self.links)), None)
         self.by_id = {t["id"]: t for t in self.all}
@@ -269,7 +274,8 @@ class _Plan:
             outside = _tasks.get_task(d, db_path)
             if outside:
                 self.by_id[d] = outside
-        self.linked = _tasks.kanban_links_for_tasks(list(self.by_id), db_path)
+        self.linked = {tid: k for tid, k in _tasks.kanban_links_for_tasks(list(self.by_id), db_path).items()
+                       if k.get("status") != "archived"}
         self.brief_link = next((link for link in reversed(self.links) if link.get("kind") == "brief"), None)
         self.confirmed = _tasks.confirmed_cards(run_id, db_path)
         self.bindings = _bindings(db_path)
@@ -554,8 +560,9 @@ def observe_kanban_create(args: Any, result: Any, db_path: Optional[str] = None)
 _PATHS = {
     "running": {"assigned": ["running"], "blocked": ["running"], "failed": ["running"]},
     "completed": {"assigned": ["running", "completed"], "running": ["completed"],
-                  "blocked": ["running", "completed"]},
+                  "blocked": ["running", "completed"], "failed": ["running", "completed"]},
     "blocked": {"assigned": ["running", "blocked"], "running": ["blocked"]},
+    "failed": {"running": ["failed"]},
 }
 
 
@@ -602,6 +609,142 @@ def _on_lifecycle(event: str, kanban_task_id: Any, detail: Any = None, db_path: 
     if link.get("kind") != "task" or not link.get("ceo_task_id"):
         return True
     return _advance(link["ceo_task_id"], target, note, db_path)
+
+
+# ---------- When an agent stops, or a hook was missed (v0.8.0) ----------
+# Before this, a card whose agent crashed left its task "running" for good: the
+# claimed hook had moved it and nothing ever moved it back.
+
+_IN_LINE = ("ready", "todo", "triage", "scheduled")
+_WHY_STOPPED = {"rate_limited": "hit a usage limit", "clean_exit": "stopped without finishing the card",
+                "nonzero_exit": "crashed", "signaled": "was shut down", "unknown": "disappeared"}
+
+
+def _follow_card(link: dict, card_status: Any, detail: str = "", why: str = "", db_path: Optional[str] = None) -> bool:
+    """Bring a card's link and task in line with what Hermes says about the
+    card. Moves only through the normal lifecycle. True when the task moved."""
+    card, kind = link["kanban_task_id"], link.get("kind")
+    task_id = link.get("ceo_task_id") if kind == "task" else None
+    note, target = "", None
+    if card_status == "done":
+        state, target = "done", "completed"
+        note = "Hermes Kanban card %s done%s" % (card, (": " + detail) if detail else "")
+    elif card_status in ("running", "review"):
+        state, target = "running", "running"
+        note = "Hermes Kanban card %s is being worked on" % card
+    elif card_status == "blocked":
+        state, target = "blocked", "blocked"
+        note = "Hermes Kanban card %s blocked%s" % (card, (": " + detail) if detail else "")
+    elif card_status in _IN_LINE:
+        state, target = "created", "failed"
+        note = "The agent on Hermes Kanban card %s %s. Hermes has the card back in line to try again" % (
+            card, why or "stopped")
+    elif card_status == "archived":
+        state, target = "archived", "failed"
+        note = "Hermes Kanban card %s was archived before the work was done" % card
+    else:
+        return False   # a status this version doesn't know: leave everything as it is
+    if link.get("status") != state:
+        _tasks.set_kanban_status(card, state, db_path)
+    if not task_id:
+        return False
+    if target == "blocked" and why:
+        # The agent died and Hermes gave up on it. Nobody is asking the owner
+        # a question here, so the task failed; it isn't waiting for an answer.
+        target, note = "failed", "The agent on Hermes Kanban card %s %s and Hermes stopped trying" % (card, why)
+    return _advance(task_id, target, note, db_path)
+
+
+def _read_card(link: dict, dispatch, board: Optional[str] = None) -> Optional[dict]:
+    """Hermes' own view of a card (kanban_show), or None when it can't say."""
+    call = getattr(dispatch, "tool", None)
+    if call is None:
+        return None
+    args = {"task_id": link["kanban_task_id"]}
+    if link.get("board") or board:
+        args["board"] = link.get("board") or board
+    try:
+        shown = call("kanban_show", args)
+    except Exception:
+        return None
+    task = shown.get("task") if isinstance(shown, dict) else None
+    return shown if isinstance(task, dict) and task.get("status") else None
+
+
+def _card_detail(shown: dict) -> str:
+    runs = shown.get("runs") if isinstance(shown.get("runs"), list) else []
+    last = runs[-1] if runs and isinstance(runs[-1], dict) else {}
+    return _short(last.get("summary") or shown["task"].get("result") or "")
+
+
+def sync_run(run_id: str, dispatch=None, db_path: Optional[str] = None) -> Optional[dict]:
+    """Read a run's unfinished cards back from Hermes and put right any task
+    a missed hook left behind. None when this chat can't reach Hermes' board.
+    {"checked", "moved": [task ids], "unreadable": [card ids]}."""
+    return _sync(_tasks.live_kanban_links(run_id=run_id, db_path=db_path), dispatch, db_path)
+
+
+SYNC_MAX = 40
+
+
+def sync_live(dispatch=None, db_path: Optional[str] = None) -> Optional[dict]:
+    """The same for every run's live cards (at most SYNC_MAX, the ones heard
+    from longest ago first), so a brief made after a night of work is true."""
+    return _sync(_tasks.live_kanban_links(limit=SYNC_MAX, db_path=db_path), dispatch, db_path)
+
+
+def refresh() -> None:
+    """sync_live for the brief and the review: best effort, never raises."""
+    try:
+        sync_live()
+    except Exception:
+        logger.debug("CEO Pack: board not read back", exc_info=True)
+
+
+def _sync(links: list, dispatch, db_path: Optional[str]) -> Optional[dict]:
+    if not links:
+        return {"checked": 0, "moved": [], "unreadable": []}
+    dispatch = dispatch or _hermes_dispatch()
+    if getattr(dispatch, "tool", None) is None:
+        return None
+    out = {"checked": 0, "moved": [], "unreadable": []}
+    for link in links:
+        shown = _read_card(link, dispatch)
+        if shown is None:
+            out["unreadable"].append(link["kanban_task_id"])
+            continue
+        out["checked"] += 1
+        if _follow_card(link, shown["task"]["status"], _card_detail(shown), db_path=db_path):
+            out["moved"].append(link.get("ceo_task_id"))
+    return out
+
+
+def _on_worker_gone(kanban_task_id: Any, why: str, retry_status: Any = None, board: Any = None,
+                    db_path: Optional[str] = None) -> bool:
+    link = _tasks.get_kanban_link(str(kanban_task_id), db_path) if kanban_task_id else None
+    if not link:
+        return False
+    # The hook's retry status is from before Hermes counted this failure, and
+    # Hermes may have given up since. Ask the board; fall back to the hook.
+    shown = _read_card(link, _hermes_dispatch(), board if isinstance(board, str) else None)
+    status = shown["task"]["status"] if shown else (retry_status or "ready")
+    if status == "running":
+        return False   # already picked up again
+    return _follow_card(link, status, _card_detail(shown) if shown else "", why, db_path)
+
+
+def on_kanban_worker_exited(task_id=None, exit_kind=None, retry_status=None, board=None, **kwargs) -> None:
+    try:
+        _on_worker_gone(task_id, _WHY_STOPPED.get(str(exit_kind), "stopped"), retry_status, board)
+    except Exception:
+        logger.debug("CEO Pack: kanban worker-exited hook failed", exc_info=True)
+
+
+def on_kanban_worker_stale_claim(task_id=None, retry_status=None, board=None, **kwargs) -> None:
+    try:
+        _on_worker_gone(task_id, "went quiet for too long", retry_status, board)
+    except Exception:
+        logger.debug("CEO Pack: kanban stale-claim hook failed", exc_info=True)
 
 
 def on_kanban_task_claimed(task_id=None, **kwargs) -> None:
@@ -736,6 +879,16 @@ class _Starter:
             parsed = _parse(result)
             card = observe_kanban_create(args, result, db_path=self.plan.db_path)
             if card:
+                if isinstance(parsed, dict) and parsed.get("status") == "blocked":
+                    # Asked with a key it knows, Hermes hands back the card of a try that
+                    # failed. The owner approved another one (ask_again), so free it.
+                    freed = self._tool("kanban_unblock", {"task_id": card})
+                    err = _error_of(freed) if freed is not None else "Hermes' kanban_unblock tool isn't available"
+                    if err:
+                        return None, "card %s stopped earlier and Hermes wouldn't restart it (%s). Unblock it on the Kanban board" % (card, err)
+                link = _tasks.get_kanban_link(card, self.plan.db_path)
+                if link and link.get("status") == "archived":
+                    _tasks.set_kanban_status(card, "created", self.plan.db_path)
                 self._check_order(card, waits, parsed)
                 return card, None
             err = _error_of(parsed) or "kanban_create did not return a card id"
@@ -782,14 +935,19 @@ def start_on_board(run_id: str, board: Optional[str] = None, scope=None, db_path
     ``dispatch(args) -> result`` calls Hermes' kanban_create; by default it is
     Hermes' own registry. When Kanban is not available the plan comes back
     unchanged with ``started: False`` and a plain reason."""
+    if dispatch is None:
+        dispatch = _hermes_dispatch()
+    if dispatch is not None and _load_plan(run_id, board, scope, db_path) is not None:
+        try:
+            sync_run(run_id, dispatch, db_path)   # plan from what is on the board now, not from the last hook
+        except Exception:
+            logger.debug("CEO Pack: board not read back before starting", exc_info=True)
     plan = _load_plan(run_id, board, scope, db_path)
     if plan is None:
         return {"status": "error", "error": "Run %s not found" % run_id}
     out = _describe(plan)
     out.update({"started": False, "created": [], "failed": [], "deferred": [], "needs_confirmation": [],
                 "kept": [], "order_fixed": 0, "order_problems": [], "brief_card": None, "steps": []})
-    if dispatch is None:
-        dispatch = _hermes_dispatch()
     if dispatch is None:
         out["said"] = ("Nothing new to put on the board. Only work the owner already approved and assigned goes on it."
                        if not out["cards"] and not out["brief"] else
@@ -837,6 +995,7 @@ def start_on_board(run_id: str, board: Optional[str] = None, scope=None, db_path
             if not brief_card:
                 failed.append({"for_task": None, "seat": brief["seat"], "title": brief["title"], "error": err})
 
+    _tasks.note_board_request(run_id, plan.board, bool(held), db_path)
     started = bool(created or brief_card)
     out.update({"started": started, "created": created, "failed": failed, "deferred": deferred,
                 "needs_confirmation": held, "kept": go.kept, "order_fixed": fixed,

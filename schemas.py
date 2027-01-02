@@ -45,20 +45,90 @@ CEO_ASSIGN = {
 CEO_DECISION_LOG = {
     "name": "ceo_decision_log",
     "description": (
-        "Record a decision with its options, the chosen option, the reason, "
-        "and whether it needs owner approval. External, priced, or shipped "
-        "items always need approval."
+        "Save a decision in the decision log with its options, the chosen option, the reason, "
+        "and whether it needs the owner's yes. External, priced, or shipped "
+        "items always need it. The reply says whether it was saved; if saved is false, tell the "
+        "owner. One that needs the owner waits until they type /decide: you can't answer for them. "
+        "A saved decision approves no task and no tool call. Look earlier ones up with ceo_decisions."
     ),
     "parameters": {
         "type": "object",
         "properties": {
-            "decision": {"type": "string"},
+            "decision": {"type": "string", "description": "What was being decided."},
             "options": {"type": "array", "items": {"type": "string"}},
-            "chosen": {"type": "string"},
+            "chosen": {"type": "string", "description": "The option picked."},
             "reason": {"type": "string"},
             "needs_approval": {"type": "boolean"},
+            "seat": {"type": "string", "description": "Seat it belongs to. Leave out for the head seat."},
+            "review_on": {"type": "string", "description": "Optional YYYY-MM-DD to look at it again."},
+            "run_id": {"type": "string", "description": "Optional run it came from."},
         },
         "required": ["decision", "chosen"],
+    },
+}
+
+CEO_DECISIONS = {
+    "name": "ceo_decisions",
+    "description": (
+        "Look up decisions saved in the decision log, newest first. Read only. Use it when the owner asks what was "
+        "decided, and before planning something the business may have settled already. A decision whose state is "
+        "awaiting_owner isn't decided yet; a declined one was turned down. If nothing matches, say so."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "search": {"type": "string", "description": "Words that must all appear in the decision, choice, reason or options."},
+            "state": {"type": "string", "enum": ["recorded", "awaiting_owner", "confirmed", "declined"]},
+            "limit": {"type": "integer", "description": "1-50, default 10."},
+        },
+    },
+}
+
+CEO_TASK_START = {
+    "name": "ceo_task_start",
+    "description": (
+        "Start an assigned task you are doing in this chat (assigned, blocked or failed to running), so it can later be "
+        "marked complete. Refused while the owner hasn't approved a Type 1 task, while a task it depends on isn't done, "
+        "and for a task that is on Hermes Kanban, which the board starts. Starting approves no tool call."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {"task_id": {"type": "string", "description": "Task UUID."}},
+        "required": ["task_id"],
+    },
+}
+
+CEO_TASK_ASK_AGAIN = {
+    "name": "ceo_task_ask_again",
+    "description": (
+        "Put a failed Type 1 task back in front of the owner, so it waits for approval again (v0.8.0). Use it when the "
+        "owner says \"ask me again\" about work that failed, or when a failed Type 1 task is still wanted. The old "
+        "approval stops counting and the recorded action stays exactly the same; for a different action make a new "
+        "task. It approves nothing: only the owner can."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "task_id": {"type": "string", "description": "Task UUID of a failed Type 1 task."},
+            "reason": {"type": "string", "description": "Why it failed and what is different now, in plain words."},
+        },
+        "required": ["task_id"],
+    },
+}
+
+CEO_TASK_BLOCK = {
+    "name": "ceo_task_block",
+    "description": (
+        "Mark a running task blocked, with the reason in plain words, as soon as you can't go on without something. "
+        "It then shows in the owner's daily brief. ceo_task_start picks it up again."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "task_id": {"type": "string", "description": "Task UUID."},
+            "reason": {"type": "string", "description": "What it is waiting for, and from whom."},
+        },
+        "required": ["task_id", "reason"],
     },
 }
 
@@ -290,6 +360,7 @@ CEO_TASK_CREATE = {
             "approval_required": {"type": "boolean", "description": "Type 1 gate — requires owner approval before execution."},
             "risk_flags": {"type": "array", "items": {"type": "string"}, "description": "Risk flags: external, priced, irreversible, legal_or_financial, security, people, regulatory, reputation, outside_authority."},
             "parent_task_id": {"type": "string", "description": "Optional parent task ID for subtasks."},
+            "depends_on": {"type": "array", "items": {"type": "string"}, "description": "Optional task_ids of existing tasks that must be done before this one. The order is kept in chat and on Hermes Kanban."},
             "metadata": {"type": "object", "description": "Extensible metadata."},
             "tool_name": {"type": "string", "description": "Optional exact host tool this task will execute (Type 1 gate, Stage 1). Stored as the tool name only."},
             "arguments": {"type": "object", "description": "Optional exact arguments for tool_name (Type 1 gate, Stage 1). Stored as a SHA-256 hash only — raw values are never stored. Approving the task mints a one-time ticket for this exact action."},
@@ -316,7 +387,8 @@ CEO_TASK_STATUS = {
 CEO_TASK_LIST = {
     "name": "ceo_task_list",
     "description": (
-        "List tasks by seat, status, run, or filter. Returns array of task summaries."
+        "List tasks, by run, seat, status, or any of them together. With no filter it lists the whole board, newest "
+        "first. total says how many match when the list is cut."
     ),
     "parameters": {
         "type": "object",
@@ -353,9 +425,9 @@ CEO_TASK_COMPLETE = {
         "Mark a running task completed. Only a task in 'running' can be "
         "completed — proposed/approved/assigned has not started, "
         "blocked/failed goes back through running, and terminal states "
-        "(completed/verified/rejected) never move again. Completed is NOT "
-        "verified: verification is a separate step (completed -> verified) "
-        "and has no tool yet."
+        "(completed/verified/rejected) never move again. Start work you do in "
+        "chat with ceo_task_start first. Completed is NOT verified: only the "
+        "owner verifies, with /task-verify or the dashboard."
     ),
     "parameters": {
         "type": "object",
@@ -388,7 +460,8 @@ CEO_RUN_STATUS = {
     "name": "ceo_run_status",
     "description": (
         "Get orchestration run status, progress, and all associated tasks. "
-        "Shows run status, task counts by status, and task summaries."
+        "Shows where the run stands (worked out from its tasks: planned, running, blocked, completed), percent done, "
+        "task counts by status, and each task with what it waits for."
     ),
     "parameters": {
         "type": "object",
@@ -475,5 +548,22 @@ CEO_GOAL_DRAFT = {
             },
         },
         "required": ["goal", "items"],
+    },
+}
+
+CEO_BUSINESS_REVIEW = {
+    "name": "ceo_business_review",
+    "description": (
+        "How the work is going over a period (v0.8.0), counted from the CEO board: what was delivered and how fast "
+        "compared with the time before, on-time rate, where the time went, each seat's load, what is about to be "
+        "late and why, goals that stalled, and what waits on the owner. Lead with review_text. Use it for a weekly, "
+        "monthly or quarterly review, or when the owner asks how things are going, what is slowing them down, or who is "
+        "overloaded. It covers work on the board, not sales or cash: never add a number it doesn't give."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "days": {"type": "integer", "description": "How many days back, 1-366. 7 for a week, 30 for a month (default), 90 for a quarter."},
+        },
     },
 }

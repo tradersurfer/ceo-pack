@@ -1,7 +1,7 @@
 # CEO Pack Dashboard — API Contract (v0.5.0)
 
 Base: `/api/plugins/ceo-pack/` — mounted by the Hermes dashboard host from
-`dashboard/plugin_api.py` (`router`). **Reads are GET; writes are five
+`dashboard/plugin_api.py` (`router`). **Reads are GET; writes are the
 POST routes** (below) that call the same `tasks.py` functions the chat
 tools call. The host authenticates every `/api/` call, so the dashboard
 caller is an authenticated Hermes user (the owner).
@@ -65,6 +65,10 @@ ever returned. A `POST`/`PUT`/`PATCH`/`DELETE` to any other path returns
 | `POST /tasks/{id}/assign` | `tasks.try_assign_task` | Body `{owner, model_route?}`. Owner is required text → 400 (mirrors the chat tool, which takes any owner text; the UI offers seats). Task must exist → 404. Status must be `approved`/`proposed` → 409; a task already `assigned` to the SAME owner returns 200 unchanged (idempotent re-assign); assigned to a DIFFERENT owner → 409, owner unchanged, no overwrite. History actor `"owner (dashboard)"`. |
 | `POST /runs/{id}/confirm` | `tasks.confirm_goal` | Goal intake (v0.7). Body `{confirm}`: the draft's confirm code (from `GET /approvals` → `goal_drafts[].confirm_code`). Unknown run → 404. Not a draft (already confirmed or discarded) → 409. Wrong code (the draft changed, or a typo) → 409. Creates every drafted task and its dependencies in one transaction; ordinary tasks are assigned to their seat's owner, Type 1 tasks stay `proposed` for approval. Returns `{run_id, task_ids, assigned, awaiting_approval}`. History actor `"owner (dashboard)"`. |
 | `POST /runs/{id}/discard` | `tasks.discard_goal` | Unknown run → 404. Not a draft → 409. Marks the draft `discarded`; no tasks are created. |
+| `POST /runs/{id}/board-confirm` | `kanban_bridge.confirm_cards` | v0.8. Body `{confirm, board?}`: the `confirm_code` from `GET /runs/{id}/board-cards`. The same act as `/board-confirm <run_id> <code>`. Unknown run → 404. Wrong code (a card changed since the page loaded, or a typo) → 409 and nothing is confirmed. Returns `{status, run_id, confirmed}`, where `confirmed` counts the cards including the brief card. It confirms who does the work; it mints no ticket and approves no action. It doesn't start the run: the owner or the agent starts it as before. |
+| `POST /decisions/{id}/answer` | `decision_log.answer` | v0.8. Body `{answer: "yes" \| "no"}`; anything else → 400. Unknown decision → 404. Not waiting for an answer (already answered, or never needed one) → 409. Returns the decision. It records the owner's call; it approves no task and mints no ticket. |
+| `POST /tasks/{id}/ask-again` | `tasks.ask_again` | v0.8. A failed Type 1 task goes back to `proposed` and waits for approval again; its old approval and ticket are gone. Show it as "Ask me again" on failed Type 1 tasks, then the usual approve screen. Unknown task → 404. Not failed, not Type 1, or Hermes is about to retry it → 409 with a plain reason. Approves nothing. |
+| `POST /business-review` | `business_review.add_money` | v0.8. Body `{file_name, content_base64, days?}`: a spreadsheet the owner picked in the browser (.xlsx, .csv, .tsv; up to 10 MB). Returns the same as `GET /business-review` plus `money`. Read in memory, not kept: send it again for another look. A file it can't use → 400 with words to show as they are; too big → 413. |
 | `POST /tasks/{id}/complete` | `tasks.complete_task` | Task must exist → 404. Must be `running` → 409 otherwise (proposed/approved/assigned has not started; blocked/failed goes back through running; completed/verified/rejected is already terminal). History actor `"owner (dashboard)"`. Completed is NOT verified — verification is a separate step with no tool yet. |
 
 Concurrency: the agent process and the web-server process both write the
@@ -152,7 +156,7 @@ chat client.
 ### `GET /` — health
 | | |
 |---|---|
-| Output | `{"plugin": "ceo-pack", "version": "0.7.2", "status": "ok"}` |
+| Output | `{"plugin": "ceo-pack", "version": "0.8.0", "status": "ok"}` |
 | Source | Static. |
 
 ### `GET /summary` — headline counts
@@ -165,7 +169,10 @@ chat client.
 | `total_runs` | `tasks.get_run_count()`. |
 | `pending_approvals` | `len(tasks.get_pending_approvals())`. |
 | `running` | `len(tasks.get_running_tasks())`. |
-| `stuck` | `len(tasks.get_stuck_tasks())` (blocked/failed, retries exhausted). |
+| `stuck` | `len(tasks.get_stuck_tasks())`: blocked with no retries left, or failed with nothing about to retry it (v0.8; before, a failed task was missing here). |
+| `blocked_or_failed` | v0.8. Every task in `blocked` or `failed`, for a "Blocked / failed" card. |
+| `verified` | v0.8. Tasks the owner verified. |
+| `decisions_waiting` | v0.8. Logged decisions waiting for the owner's yes or no. |
 
 ### `GET /roster` — org chart data
 | Field | Source |
@@ -238,11 +245,64 @@ invented:
 ### `GET /runs` — orchestration runs
 Query param: `limit` (integer 0–100, default 20). Returns recent runs
 with per-run `task_count` and `status_counts` (computed from
-`tasks.get_tasks_by_run`).
+`tasks.get_tasks_by_run`). v0.8 adds `run_status`, `percent_done` and
+`completed_at`, worked out from the run's tasks: `planned`, `running`,
+`blocked`, `completed` (every task completed or verified, rejected ones left out),
+`closed` (all rejected), `draft`, `discarded`. The stored `status` column
+stays as it was; show `run_status`.
 
 ### `GET /runs/{run_id}` — run detail
-404 when the id is unknown. Run row plus its tasks (sanitized) and
-`status_counts`.
+404 when the id is unknown. Run row plus its tasks (sanitized),
+`status_counts`, and the same `run_status`, `percent_done` and
+`completed_at` as the list.
+
+### `GET /runs/{run_id}/board-cards` — what would go on Hermes Kanban (v0.8)
+Query param: `board` (optional). Unknown run → 404. The cards that wait for
+the owner's OK, for a "read it, then confirm" screen:
+
+| Field | Meaning |
+|---|---|
+| `cards[]` | Each unconfirmed card: `title`, `seat`, `runs_as`, `runs_as_fallback`, `runs_as_note`, `comes_after`, `not_yet` (why it can't go on yet), and `worker_instructions`. |
+| `brief_card` | The run's CEO brief card, with its own `worker_instructions`; it is confirmed too. Show it. |
+| `every_card_ends_with` | The lines every card ends with. `worker_instructions`, a blank line, then this is the card's whole body: **show all of it, never cut**. |
+| `confirm_code` | Send it back to `POST /runs/{id}/board-confirm`. It covers everything above. |
+
+### `GET /business-review` — how the work is going (v0.8)
+Query param: `days` (1 to 366, default 30); anything else → 400. Read-only,
+built by `business_review.review`, the same data as `/ceo-review` and
+`ceo_business_review`. No model call.
+
+| Field | Meaning |
+|---|---|
+| `empty`, `days`, `from`, `to` | `empty` is `true` when there is no planned work to review. |
+| `findings[]` | `{kind, text, task_ids[]}`, most urgent first. Plain sentences, ready to show. |
+| `now_period`, `before` | `delivered`, `with_due_date`, `on_time`, `on_time_percent`, `typical_days`, `few` for the period and the same length before it. |
+| `compare` | `false` when the board is too young to compare: hide the "before" numbers. |
+| `where_time_went[]` | Days per stage (waiting to be started, working, blocked, …) and the share of the total. |
+| `seats[]` | Per seat: `seat_label`, `open`, `late`, `delivered`, `on_time`, `with_due_date`, `typical_days`, `failures`, `blocked_days`, `few`. |
+| `at_risk[]` | Open work that is late or likely to slip, worst first, each with `why`. |
+| `goals[]` | Per run: done of total, status, days since it last moved. |
+| `owner`, `stuck[]`, `decisions`, `spend` | What waits for the owner and how long answers take; stuck work; the decision log; cost Hermes reported (`tasks_with_unknown_cost` counts the rest, never estimated). |
+| `text` | The same review in plain words. |
+
+When `few` is `true` a percentage would rest on a handful of tasks: show the
+counts, not the percent. The review is about work on the CEO board. It holds
+no sales, cash or customer figures.
+
+`money`, only in the `POST` answer: `file`, `sheet`, `how` (how the columns
+were read), `sides` (`both`, `in`, `out`, or `unknown` when money in can't be
+told from money out: then show `now_period.in` as one total), `currency`,
+`from`, `to`, `covers`, `now_period` and `before` (`in`, `out`, `left`, `rows`,
+`top_in[]`, `top_out[]`), `compare`, `balance`, `left_out` (`no_date`,
+`no_amount`, `later`). Always show `how` and `left_out`, so the owner can judge
+the numbers. `text` has it all in plain words.
+
+### `GET /decisions` — the decision log (v0.8)
+Query params: `state` (`recorded` | `awaiting_owner` | `confirmed` |
+`declined`), `search`, `limit` (1 to 200, default 50). Returns `decisions[]`
+(`decision_id`, `seat`, `run_id`, `decision`, `chosen`, `options`, `reason`,
+`why_owner`, `state`, `review_on`, `review_due`, `created_at`, `answered_at`),
+`count`, and `waiting`: how many wait for the owner. Text is stored redacted.
 
 ### `GET /activity` — live activity center
 | Field | Source |
@@ -259,7 +319,10 @@ Query param: `date` (optional, `YYYY-MM-DD`; default today on this machine). A b
 |---|---|
 | `date`, `generated_at`, `source` | The day read, when, and `"registry"`. |
 | `counts` | `shipped`, `running`, `stuck`, `blocked`, `overdue`, `due_today`, `waiting_approval`, `goal_drafts`, `to_verify`, `decided`. Full counts, even when a list is cut. |
-| `top3[]` | Up to 3 `{kind, task_id, seat, seat_label, text}`, most urgent first: `stuck`, `overdue`, `approval`, `goal_draft`, `due_today`, `blocked`, `verify`. |
+| `top3[]` | Up to 3 `{kind, task_id, seat, seat_label, text}`, most urgent first: `stuck`, `overdue`, `approval`, `goal_draft`, `due_today`, `blocked`, `verify`, `quiet`. |
+| `quiet[]` | v0.8. Work that sits still though nothing holds it: running with no change for a day, or assigned and not started for 3 days. Each has `idle_days`. `counts.quiet`. |
+| `decisions_waiting[]`, `decisions_to_revisit[]` | v0.8. Logged decisions waiting for the owner's yes or no; decisions whose `review_on` date has come. Both are in `counts`. |
+| `is_today`, `open_work_as_of` | v0.8. For a past date, what shipped and what was decided are that day's; everything still open is as of `open_work_as_of`. Say so on the page. |
 | `shipped[]` | Tasks that moved to completed or verified on that day (`shipped_as`). |
 | `running[]`, `stuck[]`, `blocked[]` | Running now; stuck is the same rule as `/activity` (`tasks.get_stuck_tasks`); blocked is blocked with retries left. |
 | `overdue[]`, `due_today[]` | Open tasks due before / on that day (same overdue rule as the task board). |
@@ -275,8 +338,10 @@ Each list holds at most 25 entries `{task_id, title, seat, seat_label, status, d
 |---|---|
 | `pending[]` / `pending_count` | `tasks.get_pending_approvals()` (Type 1 tasks in `proposed`). |
 | `history[]` | `tasks.get_approval_history(50)` — history events where a task moved to `approved` or `rejected` (`to_status`, actor, timestamp). |
+| `pending[].action_summary` | `action_kinds.summary()` of the redacted preview: `{kind: "purchase" \| "payment" \| "financial_data", title, rows: [[label, value]], warn}`, or `null`. Every task row has it. A detail the call doesn't give is `"not given"`. |
 | `goal_drafts[]` / `goal_draft_count` | `tasks.get_goal_drafts()` (v0.7 goal intake). Each draft: `run_id`, `goal`, `head_seat`, `created_at`, `items[]` (`item`, `seat`, `title`, `description`, `due_date`, `depends_on`, `approval_required`, `runs_as`, `runs_as_fallback`, `runs_as_note`, `worker_instructions`; text stored redacted), `every_card_ends_with`, `brief_card` (`title`, `worker_instructions`, `runs_as`, `runs_as_fallback`, `runs_as_note`), `assignment_only` and `confirm_code`. `worker_instructions` + a blank line + `every_card_ends_with` is exactly the Kanban card's body; show all of it. The code covers all of this, so relinking a seat changes it (v0.7.2). Confirm with `POST /runs/{id}/confirm`. |
-| `decisions_note` | Plain words: this list is the task board's own record of approvals and rejections; notes logged in chat with `ceo_decision_log` aren't saved here yet. |
+| `board_confirms[]` / `board_confirm_count` | v0.8. Runs somebody asked to put on Hermes Kanban that wait for the owner to read and confirm their cards. Open one with `GET /runs/{id}/board-cards`. |
+| `decisions_note` | Plain words: this list is approvals and rejections; decisions logged in chat are in `GET /decisions`. |
 
 Pending tasks carry `action_tool` / `action_args_hash` when the task
 names the exact action it will execute (hash only, never argument
@@ -301,12 +366,14 @@ minted (Stage 1 gate, warn mode — see `GET /gate-decisions`).
 | `blocking` | `true` while block mode is on. |
 | `blockers[]` | Plain sentences: what stops block mode from being switched on. Empty while it's on. |
 | `seat_agents[]` | Linked seat profiles, for the reminder to restart them. |
-| `signed_allow[]` | Shell / file-write tools the owner signed to run without a ticket. |
+| `signed_allow[]` | Every tool the owner signed to run without a ticket: low-risk ones and shell / file-write ones. Signing replaces the whole list. |
+| `signed_risky[]` | The shell / file-write tools in `signed_allow`. |
+| `low_risk[]` | `{tools[], label, note, on}`: what the low-risk list offers. Hermes' own low-risk tools, connector lookups paused in the last 7 days, and what's already signed. |
 | `risky_tools[]` | `{tool, signed}` for each such tool in the install config's `gate_allow_tools`. |
 | `invalid_count` | Rows with no valid passkey signature. They are ignored; the page warns about them. |
 
 `POST /gate/settings/begin` takes `{kind: "mode" | "allow", value, origin}` and `POST /gate/settings/finish`
-takes `{kind, challenge_id, credential}`. Switching to `block` is refused (409) while there are blockers.
+takes `{kind, challenge_id, credential}`. Switching to `block` is refused (409) while there are blockers, and so is an `allow` list with a tool that is neither low-risk nor a shell / file-write tool.
 While blocking is on, `POST /tasks/{id}/approve` refuses (409) an exact action without a `passkey`.
 
 ### `GET /gate/dry-run` — what blocking would have paused
@@ -323,7 +390,7 @@ Query param: `limit` (integer 0–100, default 50). Returns the newest
 `task_id`, `token_id`, `approved_by`, `actor`, `session_id`, `reason`
 (`token_match` | `no_token` | `token_expired` | `token_used` |
 `token_revoked` | `modified_arguments` | `registry_unavailable` |
-`hook_error` | `uncertain_classification` | `strict_policy` |
+`hook_error` | `uncertain_classification` | `strict_policy` | `financial_record` | `money` |
 `protected_path` | `passkey_required` | `allow_list_unsigned` | `settings_unverifiable` | `preview_mismatch`), `mode` (`"warn"` or `"block"`).
 Warn mode is NOT enforcement: `would_block` means block mode would have
 stopped the call; nothing was actually blocked and no ticket was consumed.
@@ -341,9 +408,8 @@ stopped the call; nothing was actually blocked and no ticket was consumed.
   assets (`profile_dir/assets/avatar.png`) are host-internal and not
   reachable from the plugin API — resolving them is a host question, not
   something to fake.
-- **Decision log:** free-form `ceo_decision_log` entries are not
-  persisted (stateless tool). The approval center shows pending approvals
-  and approval transitions from the registry only.
+- **Decision log:** saved since v0.8 (`GET /decisions`). A decision is a
+  record: its yes or no approves no task.
 - **Completed is not verified:** `ceo_task_complete` / `POST
   /tasks/{id}/complete` moves a running task to `completed` only. There
   is no verify tool yet — the `completed -> verified` step has no caller,

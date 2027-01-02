@@ -12,6 +12,7 @@ import os
 import logging
 import re
 import sqlite3
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -82,6 +83,7 @@ CREATE TABLE IF NOT EXISTS task_history (
 );
 
 CREATE INDEX IF NOT EXISTS idx_history_task_id ON task_history(task_id);
+CREATE INDEX IF NOT EXISTS idx_history_at ON task_history(at);
 
 CREATE TABLE IF NOT EXISTS task_dependencies (
     task_id TEXT NOT NULL,               -- the dependent task
@@ -225,7 +227,7 @@ CREATE TABLE IF NOT EXISTS kanban_links (
     run_id TEXT,                         -- CEO Pack run
     kind TEXT NOT NULL,                  -- task | brief
     assignee TEXT,                       -- Hermes profile the card is assigned to
-    status TEXT NOT NULL,                -- created | running | blocked | done
+    status TEXT NOT NULL,                -- created | running | blocked | done | archived
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -246,6 +248,37 @@ CREATE TABLE IF NOT EXISTS board_confirmations (
 );
 
 CREATE INDEX IF NOT EXISTS idx_board_confirmations_run ON board_confirmations(run_id);
+
+-- v0.8.0: the decision log. Before this, ceo_decision_log answered
+-- "recorded" and nothing was kept. A row's words never change once written;
+-- only the owner's answer is added. A new table only, so schema_version stays.
+CREATE TABLE IF NOT EXISTS decisions (
+    id TEXT PRIMARY KEY,                 -- UUID
+    seat TEXT NOT NULL,                  -- seat it belongs to (the head seat by default)
+    run_id TEXT,                         -- CEO Pack run it came from, if any
+    decision TEXT NOT NULL,              -- what was being decided (redacted)
+    chosen TEXT NOT NULL,                -- the option picked (redacted)
+    options TEXT NOT NULL,               -- JSON array of the options considered (redacted)
+    reason TEXT,
+    risk_flags TEXT NOT NULL,            -- JSON array: why it needs the owner, if it does
+    state TEXT NOT NULL,                 -- recorded | awaiting_owner | confirmed | declined
+    review_on TEXT,                      -- ISO date to look at it again
+    recorded_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    answered_by TEXT,                    -- owner surface that answered
+    answered_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_decisions_created ON decisions(created_at);
+
+-- v0.8.0: runs someone asked to put on the board whose cards the owner hasn't
+-- confirmed yet, so the dashboard can show them. A note, never a permission:
+-- what still needs confirming is worked out from the cards each time.
+CREATE TABLE IF NOT EXISTS board_requests (
+    run_id TEXT PRIMARY KEY,
+    board TEXT,
+    asked_at TEXT NOT NULL
+);
 """
 
 def _hermes_home() -> Path:
@@ -642,6 +675,42 @@ def update_task_run_status(run_id: str, status: str, db_path: Optional[str] = No
         return conn.total_changes > 0
 
 
+def run_progress(run: dict, statuses: list) -> dict:
+    """Where a run stands, worked out from its tasks' statuses. The stored
+    status is only what the run was opened with: nothing advances it, so a
+    finished run used to read "planned" for good. Drafts, discarded goals and
+    runs with no tasks keep the stored word.
+
+    ``running`` covers a run that is part done with the rest still waiting;
+    ``closed`` is a run whose every task was rejected."""
+    n = {}
+    for s in statuses:
+        n[s] = n.get(s, 0) + 1
+    done = n.get("completed", 0) + n.get("verified", 0)
+    total = len(statuses) - n.get("rejected", 0)
+    stored = run.get("status")
+    if stored in (GOAL_DRAFT, GOAL_DISCARDED) or not statuses:
+        status = stored
+    elif not total:
+        status = "closed"
+    elif done == total:
+        status = "completed"
+    elif n.get("running"):
+        status = "running"
+    elif n.get("blocked") or n.get("failed"):
+        status = "blocked"
+    else:
+        status = "running" if done else "planned"
+    return {"status": status, "done": done, "total": total,
+            "percent": int(100 * done / total) if total else None}
+
+
+def run_finished_at(run_tasks: list) -> Optional[str]:
+    """When a run's last task was finished (its tasks are all done)."""
+    return max((t.get("completed_at") or t.get("updated_at") or "" for t in run_tasks
+                if t.get("status") in ("completed", "verified")), default=None)
+
+
 def set_task_run_plan(run_id: str, plan_json: str, db_path: Optional[str] = None) -> bool:
     with _connect(db_path) as conn:
         conn.execute(
@@ -828,8 +897,12 @@ def create_task(
     arguments: Optional[dict] = None,
     db_path: Optional[str] = None,
     new_run_goal: Optional[str] = None,
+    depends_on: Optional[list] = None,
 ) -> str:
     """Create a new task. Returns task_id (UUID).
+
+    ``depends_on``: ids of existing tasks that must finish first, written in
+    the same transaction. An unknown id raises ValueError and creates nothing.
 
     Idempotent on task_key within a run: creating twice with the same
     (run_id, task_key) returns the existing task id instead of a
@@ -855,14 +928,22 @@ def create_task(
             ).fetchone()
             if row:
                 return row["id"]
+        before = list(dict.fromkeys(depends_on or []))
+        for dep in before:
+            if not conn.execute("SELECT 1 FROM tasks WHERE id = ?", (dep,)).fetchone():
+                raise ValueError("depends_on names a task that doesn't exist: %s" % str(dep)[:80])
         if run_id is None:
             run_id = _insert_run_conn(conn, new_run_goal, seat)
-        return _insert_task_conn(
+        task_id = _insert_task_conn(
             conn, run_id, seat, title, description=description, task_key=task_key,
             due_date=due_date, owner=owner, model_route=model_route,
             approval_required=approval_required, risk_flags=risk_flags,
             parent_task_id=parent_task_id, metadata=metadata,
             tool_name=tool_name, arguments=arguments)
+        # A new task has nothing waiting for it, so this can't make a loop.
+        conn.executemany("INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES (?, ?)",
+                         [(task_id, dep) for dep in before])
+        return task_id
 
 
 def _insert_run_conn(conn: sqlite3.Connection, goal: str, head_seat: str,
@@ -1050,9 +1131,14 @@ def update_task_status(
         updates = ["status = ?", "updated_at = ?"]
         params = [new_status, now]
 
-        if new_status == "running" and old_status != "running":
-            updates.append("started_at = ?")
+        if new_status == "running":
+            # The first start stays the start: a block or a retry doesn't
+            # reset how long the work has taken. Running again isn't done.
+            updates.append("started_at = COALESCE(started_at, ?)")
             params.append(now)
+            updates.append("completed_at = NULL")
+            if old_status == "failed":
+                updates.append("retry_count = COALESCE(retry_count, 0) + 1")
         if new_status in ("completed", "verified", "failed", "rejected"):
             updates.append("completed_at = ?")
             params.append(now)
@@ -1171,6 +1257,44 @@ def approve_task(task_id: str, approved_by: str, note: Optional[str] = None, too
     return changed
 
 
+# What ask_again answers when it changes nothing.
+ASK_AGAIN_NO = ("not_found", "not_type1", "not_failed", "hermes_retries", "moved")
+
+
+def ask_again(task_id: str, actor: str = "system", note: str = "", db_path: Optional[str] = None) -> str:
+    """failed -> proposed for a Type 1 task: it waits for the owner's approval
+    again (v0.8.0). Returns "asked", or one of ASK_AGAIN_NO and changes nothing.
+
+    The old approval is spent: it is cleared, any live ticket is revoked, and
+    only a new owner approval lets the task go on. The recorded action stays
+    exactly as it was. Asking gives nothing away, so an agent may do it.
+    The card of the failed try is let go of (see kanban_bridge), so an approved
+    task can go back on Hermes Kanban."""
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect(db_path, immediate=True) as conn:
+        row = conn.execute("SELECT status, approval_required FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not row:
+            return "not_found"
+        if not row["approval_required"]:
+            return "not_type1"
+        if row["status"] != "failed":
+            return "not_failed"
+        if conn.execute("SELECT 1 FROM kanban_links WHERE ceo_task_id = ? AND status IN ('created', 'running')",
+                        (task_id,)).fetchone():
+            return "hermes_retries"   # Hermes is about to try it again by itself
+        cur = conn.execute(
+            "UPDATE tasks SET status = 'proposed', approved_at = NULL, approved_by = NULL, completed_at = NULL, "
+            "retry_count = COALESCE(retry_count, 0) + 1, updated_at = ? WHERE id = ? AND status = 'failed'",
+            (now, task_id))
+        if cur.rowcount != 1:
+            return "moved"
+        _revoke_tokens_for_task_conn(conn, task_id, actor)
+        conn.execute("UPDATE kanban_links SET status = 'archived', updated_at = ? WHERE ceo_task_id = ? "
+                     "AND status = 'blocked'", (now, task_id))
+        _log_history(conn, task_id, "failed", "proposed", actor, note or "Asked the owner again after it failed")
+    return "asked"
+
+
 def complete_task(task_id: str, actor: str = "system", note: str = "", db_path: Optional[str] = None) -> bool:
     """Mark a running task completed. Completed is NOT verified: the
     legal-transition table allows completed only from running, and nothing
@@ -1178,6 +1302,32 @@ def complete_task(task_id: str, actor: str = "system", note: str = "", db_path: 
     (completed -> verified) and has no tool yet. Returns True when the
     task moved to completed."""
     return update_task_status(task_id, "completed", actor=actor, note=note, db_path=db_path)
+
+
+def start_task(task_id: str, actor: str = "system", note: str = "", db_path: Optional[str] = None) -> tuple:
+    """assigned / blocked / failed -> running, for work done outside the
+    board. Returns (outcome, waits_for): "started", "already_running",
+    "not_found", "refused", "awaiting_approval" (a Type 1 task with no
+    recorded owner approval never starts, whatever its status says),
+    "ask_again" (a failed Type 1 task for one exact action: see ask_again), or
+    "waiting" with the unfinished prerequisites. Starting opens no gate and
+    mints no ticket."""
+    task = get_task(task_id, db_path=db_path)
+    if not task:
+        return "not_found", []
+    if task["status"] == "running":
+        return "already_running", []
+    if task.get("approval_required") and not task.get("approved_at"):
+        return "awaiting_approval", []
+    if task["status"] == "failed" and task.get("approval_required") and task.get("action_tool"):
+        return "ask_again", []   # its one-time ticket ended with the failed try
+    if task["status"] not in ("assigned", "blocked", "failed"):
+        return "refused", []
+    waits = open_prerequisites(task_id, db_path=db_path)
+    if waits:
+        return "waiting", waits
+    ok = update_task_status(task_id, "running", actor=actor, note=note, db_path=db_path)
+    return ("started" if ok else "refused"), []
 
 
 def try_assign_task(task_id: str, owner: str, model_route: Optional[str] = None, actor: str = "system", db_path: Optional[str] = None) -> tuple:
@@ -1229,9 +1379,23 @@ def try_assign_task(task_id: str, owner: str, model_route: Optional[str] = None,
         return "assigned", dict(row)
 
 
+def _reaches(conn: sqlite3.Connection, start: str, target: str) -> bool:
+    """Does *start* wait, directly or through others, for *target*?"""
+    return conn.execute(
+        """WITH RECURSIVE up(id) AS (
+               SELECT depends_on_task_id FROM task_dependencies WHERE task_id = ?
+               UNION
+               SELECT d.depends_on_task_id FROM task_dependencies d JOIN up ON d.task_id = up.id)
+           SELECT 1 FROM up WHERE id = ? LIMIT 1""", (start, target)).fetchone() is not None
+
+
 def add_task_dependency(task_id: str, depends_on_task_id: str, db_path: Optional[str] = None) -> bool:
-    """Add a dependency: task_id depends on depends_on_task_id."""
-    with _connect(db_path) as conn:
+    """Add a dependency: task_id depends on depends_on_task_id. False when it
+    exists already, names an unknown task, or would make tasks wait for each
+    other in a loop (none of them could ever start)."""
+    with _connect(db_path, immediate=True) as conn:
+        if task_id == depends_on_task_id or _reaches(conn, depends_on_task_id, task_id):
+            return False
         try:
             conn.execute(
                 "INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES (?, ?)",
@@ -1260,16 +1424,20 @@ def get_dependent_tasks(task_id: str, db_path: Optional[str] = None) -> list[str
     return [r["task_id"] for r in rows]
 
 
+def open_prerequisites(task_id: str, db_path: Optional[str] = None) -> list[dict]:
+    """The tasks this one waits for that aren't completed or verified yet."""
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT t.id, t.title, t.seat, t.status, t.due_date FROM task_dependencies d "
+            "JOIN tasks t ON t.id = d.depends_on_task_id "
+            "WHERE d.task_id = ? AND t.status NOT IN ('completed', 'verified') ORDER BY t.created_at",
+            (task_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
 def are_dependencies_met(task_id: str, db_path: Optional[str] = None) -> bool:
     """Check if all dependencies are completed/verified."""
-    deps = get_task_dependencies(task_id, db_path)
-    if not deps:
-        return True
-    for dep_id in deps:
-        dep = get_task(dep_id, db_path)
-        if not dep or dep["status"] not in ("completed", "verified"):
-            return False
-    return True
+    return not open_prerequisites(task_id, db_path)
 
 
 def increment_retry(task_id: str, db_path: Optional[str] = None) -> int:
@@ -1437,28 +1605,33 @@ def _parse_task_row(row: sqlite3.Row) -> dict:
     return d
 
 
+def _task_filter(status, seat, run_id, seats) -> tuple:
+    where, params = ["1 = 1"], []
+    for column, value in (("status", status), ("seat", seat), ("run_id", run_id)):
+        if value:
+            where.append(column + " = ?")
+            params.append(value)
+    seat_sql, seat_params = _seat_clause(seats, column="seat")
+    return " WHERE " + " AND ".join(where) + seat_sql, params + list(seat_params)
+
+
 def list_tasks(limit: int = 100, status: Optional[str] = None,
                seat: Optional[str] = None, run_id: Optional[str] = None,
-               db_path: Optional[str] = None) -> list[dict]:
-    """All tasks, newest first. Read-only; used by the dashboard board."""
-    where, params = [], []
-    if status:
-        where.append("status = ?")
-        params.append(status)
-    if seat:
-        where.append("seat = ?")
-        params.append(seat)
-    if run_id:
-        where.append("run_id = ?")
-        params.append(run_id)
-    sql = "SELECT * FROM tasks"
-    if where:
-        sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY created_at DESC LIMIT ?"
-    params.append(max(0, int(limit)))
+               db_path: Optional[str] = None, seats: Optional[frozenset] = None) -> list[dict]:
+    """Tasks matching every filter given, newest first. ``seats`` limits it
+    to what a seat's agent may see (None = everything). Read-only."""
+    where, params = _task_filter(status, seat, run_id, seats)
     with _connect(db_path) as conn:
-        rows = conn.execute(sql, params).fetchall()
+        rows = conn.execute("SELECT * FROM tasks" + where + " ORDER BY created_at DESC LIMIT ?",
+                            (*params, max(0, int(limit)))).fetchall()
     return [_parse_task_row(r) for r in rows]
+
+
+def count_tasks(status: Optional[str] = None, seat: Optional[str] = None, run_id: Optional[str] = None,
+                db_path: Optional[str] = None, seats: Optional[frozenset] = None) -> int:
+    where, params = _task_filter(status, seat, run_id, seats)
+    with _connect(db_path) as conn:
+        return conn.execute("SELECT COUNT(*) FROM tasks" + where, params).fetchone()[0]
 
 
 def get_task_runs(limit: int = 20, db_path: Optional[str] = None) -> list[dict]:
@@ -1516,15 +1689,20 @@ def get_seat_last_activity(db_path: Optional[str] = None) -> dict:
     working can light up; assigned is still not "executing".
     """
     with _connect(db_path) as conn:
-        rows = conn.execute(
-            """SELECT t.seat AS seat, MAX(x.at) AS last_activity
-               FROM (SELECT id AS task_id, updated_at AS at FROM tasks
-                     UNION ALL
-                     SELECT task_id, at FROM task_history) x
-               JOIN tasks t ON t.id = x.task_id
-               GROUP BY t.seat"""
-        ).fetchall()
-    return {r["seat"]: r["last_activity"] for r in rows}
+        out = {r["seat"]: r["at"] for r in conn.execute(
+            "SELECT seat, MAX(updated_at) AS at FROM tasks GROUP BY seat").fetchall()}
+        # Newest events first, by index: each seat's first hit is its newest,
+        # so the scan stops as soon as every seat has one.
+        left = set(out)
+        for r in conn.execute(
+                "SELECT t.seat AS seat, h.at AS at FROM task_history h JOIN tasks t ON t.id = h.task_id "
+                "ORDER BY h.at DESC"):
+            if r["seat"] in left:
+                left.discard(r["seat"])
+                out[r["seat"]] = max(out[r["seat"]], r["at"])
+                if not left:
+                    break
+    return out
 
 
 CHAT_TITLE_MAX = 80
@@ -1651,15 +1829,20 @@ def get_running_tasks(db_path: Optional[str] = None) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+# Stuck = nothing will move it without someone stepping in: retries used up,
+# or failed with no retry coming. CEO Pack never retries a task by itself, so
+# a failed task waits for someone unless Hermes Kanban has its card back in
+# line. (Before v0.8.0 a failed task counted only once its retries were used
+# up, nothing counted retries, and so failed work never showed anywhere.)
+_STUCK_SQL = """(t.status IN ('blocked', 'failed') AND (t.retry_count >= t.max_retries OR t.max_retries = 0)
+                OR t.status = 'failed') AND NOT (t.status = 'failed' AND EXISTS (
+                    SELECT 1 FROM kanban_links k WHERE k.ceo_task_id = t.id AND k.status IN ('created', 'running')))"""
+
+
 def get_stuck_tasks(db_path: Optional[str] = None) -> list[dict]:
-    """Tasks that are blocked or failed with retries exhausted."""
+    """Tasks that won't move on their own (see _STUCK_SQL), oldest first."""
     with _connect(db_path) as conn:
-        rows = conn.execute(
-            """SELECT * FROM tasks
-               WHERE status IN ('blocked', 'failed')
-               AND (retry_count >= max_retries OR max_retries = 0)
-               ORDER BY updated_at"""
-        ).fetchall()
+        rows = conn.execute("SELECT * FROM tasks t WHERE %s ORDER BY t.updated_at" % _STUCK_SQL).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -1671,6 +1854,52 @@ def get_stuck_tasks(db_path: Optional[str] = None) -> list[dict]:
 
 _BRIEF_OPEN = ("proposed", "approved", "assigned", "running", "blocked")
 _BRIEF_LIST_MAX = 25
+# Open work nobody has touched for this long is worth a look.
+QUIET_RUNNING_DAYS = 1
+QUIET_WAITING_DAYS = 3
+
+
+def _quiet_sql() -> str:
+    """Open tasks sitting still for no stated reason. Left out: Type 1 tasks
+    waiting for the owner and blocked ones (listed on their own), tasks that
+    wait for unfinished work, and chats, which stay open on purpose."""
+    return """((t.status = 'running' AND t.updated_at < ?) OR
+               (t.status IN ('approved', 'assigned') AND t.updated_at < ?) OR
+               (t.status = 'proposed' AND NOT t.approval_required AND t.updated_at < ?))
+              AND COALESCE(t.task_key, '') NOT LIKE 'chat:%'
+              AND NOT EXISTS (SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id = d.depends_on_task_id
+                              WHERE d.task_id = t.id AND p.status NOT IN ('completed', 'verified'))"""
+
+
+def quiet_tasks(seats: Optional[frozenset] = None, now: Optional[datetime] = None,
+                db_path: Optional[str] = None) -> list[dict]:
+    """Open tasks with no sign of life, longest first, each with ``idle_days``."""
+    now = now or datetime.now(timezone.utc)
+    seat_sql, seat_params = _seat_clause(seats)
+    running = (now - timedelta(days=QUIET_RUNNING_DAYS)).isoformat()
+    waiting = (now - timedelta(days=QUIET_WAITING_DAYS)).isoformat()
+    with _connect(db_path) as conn:
+        rows = conn.execute("SELECT * FROM tasks t WHERE " + _quiet_sql() + seat_sql + " ORDER BY t.updated_at",
+                            (running, waiting, waiting) + seat_params).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["idle_days"] = max(0, (now - _utc(d["updated_at"])).days)
+        out.append(d)
+    return out
+
+
+def _utc(iso: str) -> datetime:
+    dt = datetime.fromisoformat(str(iso))
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _decisions():
+    try:
+        from . import decision_log
+    except ImportError:
+        import decision_log
+    return decision_log
 
 
 def _seat_words(seat: Optional[str]) -> str:
@@ -1735,8 +1964,7 @@ def daily_brief(day: Optional[str] = None, seats: Optional[frozenset] = None,
                ORDER BY h.at, h.id""" % seat_sql,
             (lo, hi) + seat_params).fetchall()]
         stuck = [dict(r) for r in conn.execute(
-            """SELECT * FROM tasks t WHERE t.status IN ('blocked', 'failed')
-               AND (t.retry_count >= t.max_retries OR t.max_retries = 0)%s ORDER BY t.updated_at""" % seat_sql,
+            "SELECT * FROM tasks t WHERE (%s)%s ORDER BY t.updated_at" % (_STUCK_SQL, seat_sql),
             seat_params).fetchall()]
 
     def _due(t):
@@ -1759,6 +1987,12 @@ def daily_brief(day: Optional[str] = None, seats: Optional[frozenset] = None,
             plan = goal_draft(run) or {}
             drafts.append({"run_id": run.get("run_id"), "goal": run.get("goal"),
                            "head_seat": run.get("head_seat"), "items": len(plan.get("items") or [])})
+    # What sits still, and what was decided, as things stand now.
+    is_today = today == _date.today()
+    quiet = quiet_tasks(seats, db_path=db_path) if is_today else []
+    dl = _decisions()
+    asked = dl.find(state=dl.AWAITING, seats=seats, limit=200, db_path=db_path)
+    recheck = dl.find(review_by=day_s, seats=seats, limit=200, db_path=db_path)
     todays = [e for e in events if _local_day(e.get("at")) == day_s]
     shipped, seen = [], set()
     for e in todays:
@@ -1779,7 +2013,9 @@ def daily_brief(day: Optional[str] = None, seats: Optional[frozenset] = None,
                         "text": words % {"title": t.get("title"), "who": who, "status": t.get("status"),
                                          "due": t.get("due_date")}})
     for t in stuck:
-        _add("stuck", t, 'Unstick "%(title)s" · %(who)s, %(status)s.')
+        again = t["status"] == "failed" and t.get("approval_required")
+        _add("stuck", t, 'Unstick "%(title)s" · %(who)s, %(status)s.'
+             + (' Say "ask me again" to approve another try.' if again else ""))
     for t in overdue:
         _add("overdue", t, 'Late: "%(title)s" · %(who)s, due %(due)s.')
     for t in approvals:
@@ -1794,6 +2030,9 @@ def daily_brief(day: Optional[str] = None, seats: Optional[frozenset] = None,
         _add("due_today", t, 'Due today: "%(title)s" · %(who)s.')
     for t in blocked:
         _add("blocked", t, 'Blocked: "%(title)s" · %(who)s is waiting on something.')
+    for t in quiet:
+        _add("quiet", t, 'Nudge "%(title)s" · %(who)s. It is %(status)s and nothing has happened on it for '
+                         + "%d day%s." % (t["idle_days"], "" if t["idle_days"] == 1 else "s"))
     for t in to_verify:
         _add("verify", t, 'Check and verify "%(title)s" · %(who)s says it\'s done.')
 
@@ -1803,7 +2042,8 @@ def daily_brief(day: Optional[str] = None, seats: Optional[frozenset] = None,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "counts": {"shipped": len(shipped), "running": len(running), "stuck": len(stuck),
                    "blocked": len(blocked), "overdue": len(overdue), "due_today": len(due_today),
-                   "waiting_approval": len(approvals), "goal_drafts": len(drafts), "to_verify": len(to_verify), "decided": len(decided)},
+                   "waiting_approval": len(approvals), "goal_drafts": len(drafts), "to_verify": len(to_verify), "decided": len(decided),
+                   "quiet": len(quiet), "decisions_waiting": len(asked), "decisions_to_revisit": len(recheck)},
         "top3": top,
         "shipped": [{**_brief_task(e), "status": e["status"], "shipped_as": e["to_status"]} for e in shipped[:cap]],
         "running": [_brief_task(t) for t in running[:cap]],
@@ -1815,6 +2055,13 @@ def daily_brief(day: Optional[str] = None, seats: Optional[frozenset] = None,
         "goal_drafts": drafts,
         "to_verify": [_brief_task(t) for t in to_verify[:cap]],
         "decided": decided[:cap],
+        "quiet": [dict(_brief_task(t), idle_days=t["idle_days"]) for t in quiet[:cap]],
+        "decisions_waiting": [dl.public(d) for d in asked[:cap]],
+        "decisions_to_revisit": [dl.public(d) for d in recheck[:cap]],
+        # Only what shipped and what was decided is history. The rest is how
+        # the board stands now, whatever day was asked for.
+        "open_work_as_of": "now",
+        "is_today": is_today,
         "source": "registry",
     }
 
@@ -1823,35 +2070,52 @@ def render_daily_brief(b: dict) -> str:
     """Plain-words text of a brief, for chat and scheduled sends."""
     c = b["counts"]
     lines = ["Daily brief for %s" % b["date"], ""]
+    if b.get("is_today") is False:
+        lines[1:1] = ["Shipped and decided are for that day. Everything else is how the board stands now."]
     if b["top3"]:
         lines.append("Top %d for you:" % len(b["top3"]))
         lines += ["%d. %s" % (i + 1, x["text"]) for i, x in enumerate(b["top3"])]
     else:
-        lines.append("Nothing needs you right now.")
+        lines.append("No task needs you right now." if c.get("decisions_waiting") else "Nothing needs you right now.")
     lines.append("")
-    def _sec(label, rows, extra=None):
+    def _sec(label, key, extra=None):
+        rows = b.get(key) or []   # cut to 25; the count is the whole number
         if not rows:
             return
-        lines.append("%s (%d):" % (label, len(rows)))
+        total = max(c.get(key, 0), len(rows))
+        lines.append("%s (%d):" % (label, total))
         for r in rows[:10]:
             bit = (" · " + extra(r)) if extra and extra(r) else ""
             lines.append("- %s · %s%s" % (r.get("title"), r.get("seat_label") or r.get("seat"), bit))
-        if len(rows) > 10:
-            lines.append("- …and %d more" % (len(rows) - 10))
-    _sec("Shipped today", b["shipped"], lambda r: "verified" if r.get("shipped_as") == "verified" else "done, not verified yet")
-    _sec("Stuck", b["stuck"], lambda r: r.get("status"))
-    _sec("Blocked", b["blocked"])
-    _sec("Late", b["overdue"], lambda r: "due " + str(r.get("due_date")))
-    _sec("Due today", b["due_today"])
-    _sec("Waiting for your approval", b["waiting_approval"])
+        if total > 10:
+            lines.append("- …and %d more" % (total - 10))
+    today = b.get("is_today") is not False
+    _sec("Shipped today" if today else "Shipped that day", "shipped", lambda r: "verified" if r.get("shipped_as") == "verified" else "done, not verified yet")
+    _sec("Stuck", "stuck", lambda r: r.get("status"))
+    _sec("Blocked", "blocked")
+    _sec("Late", "overdue", lambda r: "due " + str(r.get("due_date")))
+    _sec("Due today" if today else "Due that day", "due_today")
+    _sec("Waiting for your approval", "waiting_approval")
     if b.get("goal_drafts"):
         lines.append("Goals waiting for you to confirm (%d):" % len(b["goal_drafts"]))
         for d in b["goal_drafts"][:10]:
             lines.append("- %s · %d task%s · /goal-confirm %s" % (d["goal"], d["items"], "" if d["items"] == 1 else "s", d["run_id"]))
-    _sec("Done, waiting for you to verify", b["to_verify"])
-    _sec("Running now", b["running"])
+    _sec("Done, waiting for you to verify", "to_verify")
+    _sec("Running now", "running")
+    _sec("Sitting still", "quiet", lambda r: "%s, nothing for %d day%s" % (
+        r.get("status"), r["idle_days"], "" if r["idle_days"] == 1 else "s"))
+    for label, key in (("Decisions waiting for your yes or no", "decisions_waiting"),
+                       ("Decisions to look at again", "decisions_to_revisit")):
+        rows = b.get(key) or []
+        if rows:
+            lines.append("%s (%d):" % (label, c.get(key, len(rows))))
+            lines += ["- %s: %s · /decide %s" % (d["decision"], d["chosen"], d["decision_id"][:8]) if key == "decisions_waiting"
+                      else "- %s: %s (set for %s)" % (d["decision"], d["chosen"], d["review_on"]) for d in rows[:10]]
+            if len(rows) > 10:
+                lines.append("- …and %d more" % (c.get(key, len(rows)) - 10))
     if b["decided"]:
-        lines.append("You decided today: %d approved, %d rejected." % (
+        lines.append("You decided %s: %d approved, %d rejected." % (
+            "today" if today else "that day",
             sum(1 for d in b["decided"] if d["decision"] == "approved"),
             sum(1 for d in b["decided"] if d["decision"] == "rejected")))
     if not any(c.values()):
@@ -2065,6 +2329,39 @@ def log_gate_decision(
             )
     except Exception:
         logger.exception("CEO Pack: gate audit write failed")
+        return
+    prune_gate_audit(db_path)
+
+
+# The safety log keeps one year (owner's choice, Dec 30 2026). Before v0.8.0
+# it kept every checked call and only ever grew.
+GATE_AUDIT_DAYS = 365
+_PRUNE_EVERY = 3600.0    # seconds between looks, per registry and process
+_PRUNE_BATCH = 5000      # rows per look, so a checked call never waits long
+_pruned_at: dict = {}
+
+
+def prune_gate_audit(db_path: Optional[str] = None, now: Optional[datetime] = None, force: bool = False) -> int:
+    """Drop safety-log rows older than GATE_AUDIT_DAYS, oldest first and at
+    most _PRUNE_BATCH at a time; a backlog goes a batch per call. Nothing else
+    is removed: approvals, tickets, history and observed results stay.
+    Returns how many rows went. Never raises."""
+    try:
+        path = str(_resolve_db_path(db_path))
+        tick = time.monotonic()
+        if not force and tick - _pruned_at.get(path, -_PRUNE_EVERY) < _PRUNE_EVERY:
+            return 0
+        _pruned_at[path] = tick
+        cutoff = ((now or datetime.now(timezone.utc)) - timedelta(days=GATE_AUDIT_DAYS)).isoformat()
+        with _connect(db_path) as conn:
+            gone = conn.execute("DELETE FROM gate_audit WHERE id IN (SELECT id FROM gate_audit WHERE at < ? "
+                                "ORDER BY at LIMIT ?)", (cutoff, _PRUNE_BATCH)).rowcount
+        if gone >= _PRUNE_BATCH:
+            _pruned_at.pop(path, None)   # more is waiting: take the next batch on the next call
+        return max(0, gone)
+    except Exception:
+        logger.debug("CEO Pack: safety log not trimmed", exc_info=True)
+        return 0
 
 
 # ---------- Seat isolation (review #29) ----------
@@ -2764,9 +3061,26 @@ def gate_dry_run(days: int = 7, db_path: Optional[str] = None) -> dict:
     return {"days": days, "total": sum(t["count"] for t in tools), "tools": tools}
 
 
+def low_risk_tools(signed: list, days: int = 7, db_path: Optional[str] = None) -> list:
+    """The dashboard's low-risk list: Hermes' own low-risk tools, connector
+    lookups the gate stopped (or would have) lately, and what the owner
+    already signed (action_kinds.low_risk_rows)."""
+    try:
+        from .action_kinds import low_risk_rows
+    except ImportError:
+        from action_kinds import low_risk_rows
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    with _read_connect(db_path) as conn:
+        seen = [r["tool_name"] for r in conn.execute(
+            "SELECT tool_name, COUNT(*) AS n FROM gate_audit WHERE decision IN ('would_block', 'blocked') AND at >= ? "
+            "AND tool_name IS NOT NULL GROUP BY tool_name ORDER BY n DESC, tool_name LIMIT 200", (since,)).fetchall()]
+    return low_risk_rows(signed, seen)
+
+
 # ---------- Hermes Kanban links (v0.7 phase 1) ----------
 
-KANBAN_STATUSES = ("created", "running", "blocked", "done")
+# archived: the owner took the card off Hermes' board. The task can get a new one.
+KANBAN_STATUSES = ("created", "running", "blocked", "done", "archived")
 
 
 def link_kanban(kanban_task_id: str, *, board: Optional[str] = None, ceo_task_id: Optional[str] = None,
@@ -2808,6 +3122,21 @@ def set_kanban_status(kanban_task_id: str, status: str, db_path: Optional[str] =
         return cur.rowcount > 0
 
 
+def live_kanban_links(run_id: Optional[str] = None, limit: int = 500, db_path: Optional[str] = None) -> list:
+    """Cards still in play, plus finished ones whose task never heard about
+    it. Oldest news first."""
+    where, params = "", []
+    if run_id:
+        where, params = " AND k.run_id = ?", [run_id]
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT k.* FROM kanban_links k LEFT JOIN tasks t ON t.id = k.ceo_task_id "
+            "WHERE (k.status IN ('created', 'running', 'blocked') "
+            "       OR (k.status = 'done' AND t.status IN ('assigned', 'running', 'blocked')))" + where +
+            " ORDER BY k.updated_at LIMIT ?", (*params, int(limit))).fetchall()
+    return [dict(r) for r in rows]
+
+
 def kanban_links_for_tasks(task_ids, db_path: Optional[str] = None) -> dict:
     """{ceo_task_id: link} for the given tasks (latest card wins)."""
     ids = [t for t in (task_ids or []) if t]
@@ -2840,6 +3169,22 @@ def confirm_cards(run_id: str, digests: dict, actor: str, db_path: Optional[str]
     exact cards ({card key: digest}). Assignment only; approves no action."""
     with _connect(db_path, immediate=True) as conn:
         _confirm_cards_conn(conn, run_id, digests, actor)
+
+
+def note_board_request(run_id: str, board: Optional[str], waiting: bool, db_path: Optional[str] = None) -> None:
+    """Remember, or forget, that a run waits for the owner to confirm its cards."""
+    with _connect(db_path, immediate=True) as conn:
+        if waiting:
+            conn.execute("INSERT INTO board_requests (run_id, board, asked_at) VALUES (?, ?, ?) ON CONFLICT(run_id) "
+                         "DO UPDATE SET board = excluded.board", (run_id, board, datetime.now(timezone.utc).isoformat()))
+        else:
+            conn.execute("DELETE FROM board_requests WHERE run_id = ?", (run_id,))
+
+
+def board_requests(limit: int = 20, db_path: Optional[str] = None) -> list[dict]:
+    with _connect(db_path) as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM board_requests ORDER BY asked_at DESC LIMIT ?", (int(limit),)).fetchall()]
 
 
 def confirmed_cards(run_id: str, db_path: Optional[str] = None) -> dict:
@@ -3265,7 +3610,7 @@ def ticket_passkey_state(row: dict, db_path: Optional[str] = None, keys: Optiona
 
 GATE_MODES = ("warn", "block")
 GATE_SETTING_KINDS = ("mode", "allow")
-GATE_ALLOW_MAX = 20
+GATE_ALLOW_MAX = 50
 _GATE_TOOL_RE = re.compile(r"[A-Za-z0-9_.:\-]{1,128}")
 
 
@@ -3362,10 +3707,26 @@ def signed_gate_settings(db_path: Optional[str] = None, timeout: float = 1.0) ->
         return _gate_settings_conn(conn)
 
 
+def _may_sign_allow(tool: str) -> bool:
+    """What the allow list can hold: a low-risk action, or a shell / file
+    tool the owner also listed in the config (it has its own warning)."""
+    try:
+        from .action_kinds import low_risk
+        from .gate_paths import voids_gate
+    except ImportError:
+        from action_kinds import low_risk
+        from gate_paths import voids_gate
+    return low_risk(tool) or voids_gate(tool)
+
+
 def begin_gate_setting(kind: str, value: Any, origin: str, db_path: Optional[str] = None) -> dict:
     """WebAuthn request options for signing one gate setting."""
     w = _wa()
     value = _gate_setting_value(kind, value)
+    if kind == "allow":
+        always = [v for v in value if not _may_sign_allow(v)]
+        if always:
+            raise PasskeyError("%s always asks. Only low-risk actions can run without your OK." % ", ".join(always))
     try:
         rp_id = w.origin_rp_id(origin)
     except w.WebAuthnError as e:

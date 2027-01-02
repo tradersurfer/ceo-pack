@@ -187,7 +187,7 @@ const STATUS_LABEL = {
     if (name === "InvalidStateError")
       return new Error("That passkey is already set up on this device.");
     if (name === "SecurityError")
-      return new Error("This page address can't use passkeys. Open the dashboard at http://localhost and try again.");
+      return new Error("This page address can't use passkeys. Run hermes dashboard again, and in the link it prints change 127.0.0.1 to localhost before you open it.");
     return e instanceof Error ? e : new Error(String(e));
   }
   function pkCreate(opt) {
@@ -228,8 +228,9 @@ const STATUS_LABEL = {
     var isIp = /^[0-9.]+$/.test(host) || host.indexOf(":") !== -1;
     var keys = (pk && pk.passkeys) || [];
     var why = !pkSupported()
-      ? "This window can't use passkeys. Open the dashboard in your web browser, at http://localhost and the dashboard's port, to set one up."
-      : isIp ? "Passkeys need a name, not a number: open the dashboard at http://localhost and the same port instead of " + host + "."
+      ? "This window can't use passkeys. Run hermes dashboard in a terminal, and in the link it prints change 127.0.0.1 to localhost before you open it in your web browser."
+      : isIp ? "Passkeys need a name, not a number, so they don't work at " + host + ". Hermes signs in one address at a time: " +
+        "run hermes dashboard again, and in the link it prints change " + host + " to localhost before you open it."
       : null;
     var busy = props.busy === "passkey:add";
     return h("div", { className: "ceo-passkeys" },
@@ -289,7 +290,8 @@ const STATUS_LABEL = {
       return h("div", { className: "ceo-passkeys ceo-blocking" },
         h("h3", null, "Safety check: blocking is on"),
         h("p", null, "Anything that changes things outside the chat waits until you approve that exact action with your " +
-          "passkey, except the tools you let run without asking. Each approval works once, for 10 minutes."),
+          "passkey, except the low-risk actions you let run without asking. Opening a bank, tax, payroll or bookkeeping file waits " +
+          "too. Each approval works once, for 10 minutes."),
         restart,
         props.canSign
           ? h(Button, { className: "ceo-reject", disabled: busy, onClick: function () { props.onMode("warn"); } },
@@ -304,7 +306,7 @@ const STATUS_LABEL = {
     return h("div", { className: "ceo-passkeys ceo-blocking" },
       h("h3", null, "Safety check: warns only"),
       h("p", null, "Right now myCEO Pack notes risky actions but doesn't stop them. With blocking on, anything that changes " +
-        "things outside the chat waits until you approve it here with your passkey."),
+        "things outside the chat, or opens a bank, tax, payroll or bookkeeping file, waits until you approve it here with your passkey."),
       !open
         ? h(Button, { onClick: look }, "See what blocking would pause")
         : h("div", null,
@@ -317,8 +319,8 @@ const STATUS_LABEL = {
                       return h("li", { key: t.tool }, h("span", null, t.tool),
                         h("span", { className: "ceo-history-meta" }, " · " + t.count + (t.count === 1 ? " time" : " times")));
                     })),
-                    h("p", { className: "ceo-note" }, "To let one of these run without asking, add its name to gate_allow_tools in your " +
-                      "myCEO Pack settings. Leave out anything that can send, spend, delete or run commands."))
+                    h("p", { className: "ceo-note" }, "You can let the low-risk ones, like making an image, run without asking: " +
+                      "tick them under Low-risk actions, below."))
                 : h("p", null, "Nothing would have been paused in the last 7 days." +
                     (s.policy === "strict" ? "" : " That can change once your gate policy is strict, because strict checks many more tools.")),
             blockers.length
@@ -332,13 +334,47 @@ const STATUS_LABEL = {
                 : h("p", { className: "ceo-warn" }, "Set up a passkey above first. Without one, nobody could approve anything.")));
   }
 
+  // Low-risk actions the owner can let through with one passkey tap, so
+  // blocking doesn't ask about every picture or saved note.
+  function LowRiskPanel(props) {
+    var s = props.settings;
+    var list = (s && s.low_risk) || [];
+    var saved = [].concat.apply([], list.filter(function (r) { return r.on; }).map(function (r) { return r.tools; }));
+    var _p = useState(null), picked = _p[0], setPicked = _p[1];
+    if (!s || !list.length || (!props.canSign && !saved.length)) return null;
+    var now = picked || saved;
+    var busy = props.busy === "gate:allow";
+    var changed = now.slice().sort().join() !== saved.slice().sort().join();
+    var kept = s.signed_risky || [];   // the other list on this page is signed in the same record
+    function flip(tools) {
+      setPicked(now.indexOf(tools[0]) === -1 ? now.concat(tools) : now.filter(function (t) { return tools.indexOf(t) === -1; }));
+    }
+    return h("div", { className: "ceo-passkeys ceo-low-risk" },
+      h("h3", null, "Low-risk actions"),
+      h("p", null, "Tick what your agents can do without asking you each time. Spending, sending, deleting and opening " +
+        "financial files always ask."),
+      h("ul", null, list.map(function (r) {
+        return h("li", { key: r.tools[0] },
+          h("label", null,
+            h("input", { type: "checkbox", checked: now.indexOf(r.tools[0]) !== -1, disabled: busy || !props.canSign,
+              onChange: function () { flip(r.tools); } }),
+            h("span", null, r.label, h("span", { className: "ceo-history-meta" }, " · " + r.note))));
+      })),
+      props.canSign
+        ? h(Button, { className: "ceo-approve", disabled: busy || !changed,
+            onClick: function () { props.onSign(kept.concat(now)); } },
+            busy ? "Waiting for your passkey…" : changed ? "Save, with my passkey" : "Saved")
+        : h("p", { className: "ceo-note" }, "To change this, open the dashboard where your passkey works."));
+  }
+
   function SafetyPanel(props) {
     var s = props.settings;
     if (props.error) return h("p", { className: "ceo-warn" }, "Couldn't load your safety settings: " + props.error);
     if (!s) return null;
     // The allow list only does anything under the strict policy.
     var strict = s.policy === "strict" || s.signed_mode === "block";
-    var risky = strict ? (s.risky_tools || []) : [], signed = s.signed_allow || [];
+    var risky = strict ? (s.risky_tools || []) : [], signed = s.signed_risky || [];
+    var low = (s.signed_allow || []).filter(function (t) { return signed.indexOf(t) === -1; });   // the low-risk list stays as signed
     var unsigned = risky.filter(function (t) { return !t.signed; }).map(function (t) { return t.tool; });
     if (!risky.length && !signed.length && !s.invalid_count) return null;
     var busy = props.busy === "gate:allow";
@@ -358,7 +394,7 @@ const STATUS_LABEL = {
               : "It still counts as needing your OK. To allow it, set up a passkey above first."),
             props.canSign
               ? h(Button, { className: "ceo-reject", disabled: busy,
-                  onClick: function () { props.onSign(signed.concat(unsigned)); } },
+                  onClick: function () { props.onSign(low.concat(signed, unsigned)); } },
                   busy ? "Waiting for your passkey…" : "Allow anyway, with my passkey")
               : null)
         : null,
@@ -367,7 +403,7 @@ const STATUS_LABEL = {
             h("p", { className: "ceo-warn" }, "You allowed " + signed.join(", ") + " without asking. " +
               "While that stands, the safety check can't fully protect you."),
             props.canSign
-              ? h(Button, { className: "ceo-approve", disabled: busy, onClick: function () { props.onSign([]); } },
+              ? h(Button, { className: "ceo-approve", disabled: busy, onClick: function () { props.onSign(low); } },
                   busy ? "Waiting for your passkey…" : "Stop allowing")
               : h("p", { className: "ceo-note" }, "To stop, open the dashboard where your passkey works."))
         : null);
@@ -1722,6 +1758,7 @@ function createCeoChatWire(deps) {
           title: "Hide from this tab (swipe works too). It still waits on the Approvals tab.", "aria-label": "Hide this approval card",
         }, "×")),
       h("div", { className: "ceo-yes-title", title: "Written by the agent; check the action below" }, t.title || "(untitled task)"),
+      h(ActionSummary, { summary: t.action_summary }),
       act.text
         ? h("div", { className: "ceo-yes-action" },
             h("span", { className: "ceo-yes-action-label" }, "What you're approving"),
@@ -1791,12 +1828,26 @@ function createCeoChatWire(deps) {
   // only (no action recorded). Warn mode only — nothing is enforced yet.
   // Review #16: the owner approves the exact action, shown redacted, not
   // the agent-written title. Approve sends the action's confirm code.
+  // A purchase, a payment or a financial record says so first, with what the
+  // agent's request gives. What it leaves out reads "not given".
+  function ActionSummary(props) {
+    var s = props.summary;
+    if (!s) return null;
+    return h("div", { className: "ceo-action-summary" },
+      h("h4", null, s.title),
+      h("dl", null, s.rows.map(function (r) {
+        return h("div", { key: r[0] }, h("dt", null, r[0]), h("dd", { className: r[1] === "not given" ? "ceo-note" : null }, r[1]));
+      })),
+      s.warn ? h("p", { className: "ceo-warn" }, s.warn) : null);
+  }
+
   function ActionPreview(props) {
     var t = props.task;
     if (!t.action_tool) return null;
     var parsed = parsedAction(t);
     var args = parsed ? (parsed.arguments || {}) : null;
     return h("div", { className: "ceo-action-preview" },
+      h(ActionSummary, { summary: t.action_summary }),
       h("p", { className: "ceo-note" }, h("strong", null, "You're approving exactly this:")),
       parsed
         ? h("p", { className: "ceo-action-words" }, plainAction(t.action_tool, args))
@@ -3342,6 +3393,7 @@ function createCeoChatWire(deps) {
         h("p", { className: "ceo-note" }, approvals.decisions_note || ""),
         h(PasskeyPanel, { passkeys: passkeys, error: errors.passkeys, busy: writeBusy, onAdd: addPasskey, onRemove: removePasskey }),
         h(BlockingPanel, { settings: gateSettings, busy: writeBusy, canSign: canUsePasskey(passkeys), onMode: signMode }),
+        h(LowRiskPanel, { settings: gateSettings, busy: writeBusy, canSign: canUsePasskey(passkeys), onSign: signAllowed }),
         h(SafetyPanel, { settings: gateSettings, error: errors.gateSettings, busy: writeBusy, canSign: canUsePasskey(passkeys), onSign: signAllowed }));
     }
 

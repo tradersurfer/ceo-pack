@@ -1,7 +1,36 @@
 # Changelog
 
-## Unreleased
+## 0.8.0: a business review, and work that can't go missing (not released yet)
 
+- **v0.8.0 backend.** Tasks, the Kanban bridge, decisions and a business review. The dashboard's look is unchanged; the API it can use is in `dashboard/API_CONTRACT.md`. Tests: `tests/test_v080_backend.py` and `tests/test_v080_picks.py`, including crash, give-up and archive on Hermes' own board (set `HERMES_AGENT_SRC`).
+  - **Work that used to vanish.**
+    - A failed task counts as stuck and leads the daily brief, unless Hermes is about to retry it. Before, no list showed it. Retries are counted.
+    - An agent that crashes, times out or loses its card on Hermes Kanban moves its task out of `running` (new hooks `on_kanban_worker_exited`, `on_kanban_worker_stale_claim`). `ceo_run_status`, `ceo_board_start`, `/daily-brief` and `ceo_daily_check` also ask Hermes how the cards stand first, so a missed update is put right. An archived card no longer stops its task from getting a new one.
+    - A run's status follows its tasks (`planned`, `running`, `blocked`, `completed`), with `percent_done`. Before, it stayed `planned` forever.
+    - The brief lists work that sits still though nothing holds it, shows full counts when a list is cut, and says what is history when you ask for a past day.
+  - **Work done in chat can finish.** New tools `ceo_task_start` and `ceo_task_block`. Starting is refused for a Type 1 task the owner hasn't approved, for a task whose prerequisites aren't done, and for one already on Hermes Kanban. `ceo_task_create` takes `depends_on`; loops are refused.
+  - **Decisions are saved.** `ceo_decision_log` answered "recorded" and kept nothing. It now saves to the registry and says plainly when it couldn't. New tool `ceo_decisions`; owner commands `/decisions` and `/decide <id> yes|no`. A decision never approves a task or mints a ticket, and no tool can answer one.
+  - **The business review.** New tool `ceo_business_review` and owner command `/ceo-review [week|month|quarter|days]`: delivered and on time against the period before, where the time went, load per seat, what is at risk and why, goals that stopped moving, how long approvals wait, and cost Hermes reported. Counted from the board's history; no model call, no writes, no estimates. With few cases it gives counts, not percentages.
+  - **Ask me again.** A failed Type 1 task can go back to waiting for the owner: new tool `ceo_task_ask_again`, `POST /tasks/{id}/ask-again`, or `/task-approve <id>` on the failed task. The old approval is cleared and its ticket revoked; the recorded action can't change. After a new approval, `ceo_board_start` puts the same Hermes card back in line (`kanban_unblock`). A failed Type 1 task that records an exact action no longer starts again on the old approval.
+  - **Money in the review, only when the owner hands over a file.** `/ceo-review month <spreadsheet>` or `POST /business-review` (a file picked in the browser). One .xlsx, .csv or .tsv, up to 10 MB, read once and not kept. Money in, money out, what is left and the biggest categories, against the period before. It says how it read the columns; when it can't tell money in from money out it gives one total and says so. No tool takes a file. New `money.py`, stdlib only: formulas aren't run, and files with a password, an XML entity or mixed currencies are refused.
+  - **The safety log keeps one year.** `gate_audit` rows older than 365 days are dropped, at most 5,000 at a time and about once an hour. Nothing else is removed.
+  - **Safer edges.** Every registry tool answers with an error when the board can't be read; eight used to crash. `ceo_task_list` honours every filter you give it, and limits a seat to its own work before counting. A caller can't write the fields only the host may record (cost, source). A task keeps its first start time after a block.
+  - **Faster on big boards.** At 20,000 tasks: seat activity 234 ms to 11 ms, recent history 66 ms to under 1 ms.
+  - New dashboard routes: `GET /business-review`, `GET /decisions`, `POST /decisions/{id}/answer`, `GET /runs/{id}/board-cards`, `POST /runs/{id}/board-confirm`. New fields on `/summary`, `/runs`, `/approvals` and `/brief/daily`.
+  - New tables `decisions` and `board_requests` and one index; nothing is removed and the registry's schema version is unchanged. 29 tools, 40 commands.
+
+## 0.7.3: approve with a passkey, and blocking
+
+The name is now **myCEO Pack**. The plugin id, commands, settings and saved data keep `ceo-pack`, so installs update as before. This is 0.7.2 plus the passkey and blocking work below and the new name; nothing else. Both are off until the owner sets them up.
+
+- **Passkeys work on a real install.** Setting one up failed with a server error in the real dashboard, because a file was loaded too late. The page now also says how to open the dashboard at `localhost` (Hermes signs in one tab at one address), and gives the exact command for the strict gate policy.
+- **Money and money records always ask, low-risk actions don't have to.** One file, `action_kinds.py`, holds the rules for spotting them.
+  - **Financial files:** opening or searching a saved bank, tax, payroll or bookkeeping file is now Type 1 (`financial_record`), by its file or folder name. Before, `read_file`, `search_files` and `vision_analyze` never asked, even with blocking on. In warn mode it's only noted, like everything else.
+  - **Purchases and payments say so.** The approval card, the chat note and the request lead with "Purchase" or "Payment", then the store, items, total and what pays, read from the same text the passkey signs. Anything the agent's request leaves out shows as "not given", never a guess.
+  - **A payment tool always asks under `strict`,** even when `gate_allow_tools` lists it (`money`).
+  - **Low-risk actions:** a tick list on the Approvals tab. Making an image, making a voice clip, saving a memory, updating its own Kanban cards and connector lookups the check paused lately can run without asking once the owner's passkey signs the list. Sending, spending, deleting, commands, secrets and money tools can't be put on it. Looking at the Kanban board never asks.
+  - **One payment rule** in the skills and the chat hint: with blocking on, only the passkey approves a payment; with it off, the owner's own direct yes in chat to that exact payment.
+  - `GET /gate/settings` adds `low_risk` and `signed_risky`; tasks add `action_summary`. Tests: `tests/test_v073_money_and_low_risk.py`.
 - **Install fixes.** A made-up command in a test made Hermes' install scanner reject `main` without `--force`; it's reworded.
 - **Stage 2, part 3: blocking.** Off by default. The owner switches it on and off with a passkey on the Approvals tab.
   - While it's on, a Type 1 call runs only once the owner's passkey approved that exact call: once, within 10 minutes. Everything else Type 1 is stopped, and the policy is always `strict`. Reads, CEO Pack's own tools and allow-listed tools keep working.

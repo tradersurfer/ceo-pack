@@ -193,8 +193,9 @@ class TestOrder(_Reg):
 
     def test_a_circle_never_starts(self):
         run, a, b = self.chat_run(("CMO", "A", "x"), ("CFO", "B", "y"))
-        T.add_task_dependency(a, b)
-        T.add_task_dependency(b, a)
+        # add_task_dependency refuses a loop since v0.8.0; an older registry may hold one.
+        with T._connect() as conn:
+            conn.executemany("INSERT INTO task_dependencies VALUES (?, ?)", [(a, b), (b, a)])
         self.confirm(run)
         board = Board()
         out = kb.start_on_board(run, dispatch=board)

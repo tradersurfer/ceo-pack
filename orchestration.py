@@ -72,8 +72,8 @@ ALLOWED_TOOLS = [
 APPROVAL_TOOLS = {"ceo_decision_log", "q4_closeout_checklist"}
 
 # Tools treated as state-changing. Never retried blindly.
-# ceo_assign only: ceo_decision_log only returns JSON in this plugin
-# (no file/memory write), so a failed decision-log call may retry once safely.
+# ceo_assign only: ceo_decision_log writes one registry row, and the same words
+# within a day are the same row, so a failed call may retry once safely.
 SIDE_EFFECT_TOOLS = {"ceo_assign"}
 
 # Required argument fields per tool, synced with schemas.py.
@@ -214,6 +214,11 @@ EXPECTED_FIELDS = {
     "ceo_run_status": ["run_id", "run_status"],
     "ceo_board_plan": ["run_id", "cards"],
     "ceo_board_start": ["run_id", "started"],
+    "ceo_task_start": ["task_id", "task_status"],
+    "ceo_task_block": ["task_id", "task_status"],
+    "ceo_task_ask_again": ["task_id", "task_status"],
+    "ceo_decisions": ["count"],
+    "ceo_business_review": ["review_text"],
 }
 
 # These return validation / verification metadata, not a completed business action.

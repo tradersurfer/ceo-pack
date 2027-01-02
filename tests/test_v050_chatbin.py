@@ -86,6 +86,8 @@ class ChatBinStaticGuards(unittest.TestCase):
             "/tasks/{task_id}/assign",
             "/tasks/{task_id}/complete",
             "/tasks/{task_id}/start",
+            "/tasks/{task_id}/ask-again",   # owner surface, 0.8 (waits for approval again)
+            "/business-review",   # owner surface, 0.8 (the owner's spreadsheet, read and not kept)
             "/tasks/{task_id}/verify",   # owner-only, 0.6.2 (review #21)
             "/chat/turn",
             "/seats/{seat}/profile",
@@ -95,6 +97,8 @@ class ChatBinStaticGuards(unittest.TestCase):
             "/org/on",
             "/runs/{run_id}/confirm",    # owner-only, 0.7 goal intake
             "/runs/{run_id}/discard",    # owner-only, 0.7 goal intake
+            "/runs/{run_id}/board-confirm",   # owner-only, 0.8 (/board-confirm with a tap)
+            "/decisions/{decision_id}/answer",   # owner-only, 0.8 decision log
             "/tasks/{task_id}/approve/passkey",   # owner-only, Stage 2 passkeys
             "/passkeys/register/begin",   # owner-only, Stage 2 passkeys
             "/passkeys/register/endorse",   # owner-only, Stage 2 passkeys

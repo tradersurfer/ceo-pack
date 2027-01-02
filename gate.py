@@ -33,10 +33,12 @@ try:
     from . import tasks as _tasks
     from . import gate_paths as _paths
     from . import plain_words as _plain
+    from . import action_kinds as _kinds
 except ImportError:  # direct-module load (tests load files individually)
     import tasks as _tasks
     import gate_paths as _paths
     import plain_words as _plain
+    import action_kinds as _kinds
 
 
 def _now() -> datetime:
@@ -86,11 +88,7 @@ _EFFECT_CAPABLE_CORE_TOOLS = frozenset({
     "manage_connections", "image_generate", "text_to_speech",
 })
 # Core tools that only read, plan, or talk to the user.
-_READ_ONLY_CORE_TOOLS = frozenset({
-    "web_search", "web_extract", "read_file", "search_files",
-    "vision_analyze", "skills_list", "skill_view",
-    "browser_dialog", "todo_list", "session_search", "clarify",
-})
+_READ_ONLY_CORE_TOOLS = _kinds.CORE_READS
 
 # This plugin's own tools, by exact name (plugin.yaml provides_tools).
 # Only these are exempt as "planning, not execution": a prefix test would
@@ -103,6 +101,8 @@ _OWN_TOOLS = frozenset({
     "ceo_roster", "ceo_task_create", "ceo_task_status", "ceo_task_list",
     "ceo_task_assign", "ceo_task_complete", "ceo_run_create",
     "ceo_run_status", "ceo_board_plan", "ceo_board_start", "ceo_goal_draft",
+    "ceo_task_start", "ceo_task_block", "ceo_decisions", "ceo_business_review",
+    "ceo_task_ask_again",
 })
 
 
@@ -210,6 +210,12 @@ def dashboard_link(signed: dict) -> str:
     return "%s/ceo-pack#approvals" % (signed.get("origin") or "http://localhost:9119").rstrip("/")
 
 
+# Hermes signs one browser tab in at a time, at the address its link names, so
+# the page above asks for a sign-in unless it's opened in that tab.
+SIGN_IN_HINT = ("If the page asks you to open Hermes from your terminal, run hermes dashboard, and in the link it "
+                "prints change 127.0.0.1 to localhost before you open it.")
+
+
 def check_config_mode(db_path: Optional[str] = None) -> None:
     """Startup: say so when config and the signed record disagree. The
     signed record always wins. Never raises."""
@@ -238,7 +244,7 @@ def _classify(tool_name: str, args: Any) -> tuple:
     """(is_type1, uncertain). uncertain is True when the argument scan
     could not read the whole payload — that counts as Type 1 (fail
     closed), reported as uncertain_classification."""
-    is_type1, uncertain, _strict = _classify_ex(tool_name, args)
+    is_type1, uncertain, _why = _classify_ex(tool_name, args)
     return is_type1, uncertain
 
 
@@ -268,7 +274,8 @@ def _strict_type1(tool_name: str, signed: Optional[dict] = None) -> bool:
     Type 2. A call with no tool name can't be judged, so it is Type 1.
 
     Stage 2 part 2: a shell or file-write tool also needs the owner's
-    passkey on the list (``signed["allow"]``); config alone isn't enough."""
+    passkey on the list (``signed["allow"]``); config alone isn't enough.
+    A low-risk tool needs only the passkey (_signed_low_risk)."""
     if _policy(signed) != "strict":
         return False
     if not tool_name:
@@ -280,20 +287,37 @@ def _strict_type1(tool_name: str, signed: Optional[dict] = None) -> bool:
     return _paths.voids_gate(tool_name) and tool_name not in (signed or {}).get("allow", ())
 
 
+def _signed_low_risk(tool_name: str, signed: Optional[dict]) -> bool:
+    """A low-risk tool the owner's passkey let run without asking
+    (dashboard, Low-risk actions). The name is checked again here, so a
+    signature for anything else opens nothing."""
+    return tool_name in (signed or {}).get("allow", ()) and _kinds.low_risk(tool_name)
+
+
 def _classify_ex(tool_name: str, args: Any, signed: Optional[dict] = None) -> tuple:
-    """(is_type1, uncertain, strict_hit)."""
+    """(is_type1, uncertain, why). why is None when a risk cue or the tool
+    itself decided; else ``strict_policy``, ``financial_record`` or ``money``."""
     o = _orch()
     if tool_name in o.APPROVAL_TOOLS or tool_name in o.SIDE_EFFECT_TOOLS:
-        return True, False, False
+        return True, False, None
     if tool_name in _OWN_TOOLS:
-        return False, False, False
+        return False, False, None
     flags = o.infer_risk_in_call(args)
     uncertain = getattr(o, "UNCERTAIN_FLAG", None) in flags
+    kind = _kinds.action_kind(tool_name, args)
+    if _signed_low_risk(tool_name, signed) and not uncertain and kind is None:
+        # The words in a picture's prompt or a saved note ("launch", "pay")
+        # don't make it a launch or a payment.
+        return False, False, None
     if flags:
-        return True, uncertain, False
+        return True, uncertain, None
+    if kind == _kinds.FINANCIAL:
+        return True, False, "financial_record"
     if _strict_type1(tool_name, signed):
-        return True, False, True
-    return False, False, False
+        return True, False, "strict_policy"
+    if kind and _policy(signed) == "strict":
+        return True, False, "money"   # listed, but money always needs its own OK
+    return False, False, None
 
 
 def _watch_reason(tool_name: str) -> Optional[str]:
@@ -365,7 +389,7 @@ def _type2(tool_name: str, args: Any, args_hash: Optional[str], session_id: Opti
 
 
 def _stop_reason(tool_name: str, args_hash: Optional[str], db_path: Optional[str], seats,
-                 protected, uncertain: bool, strict_hit: bool) -> str:
+                 protected, uncertain: bool, why: Optional[str]) -> str:
     """Why a Type 1 call with no usable ticket stops."""
     reason = _no_token_reason(tool_name, args_hash, db_path, seats)
     if reason != "no_token":
@@ -374,9 +398,9 @@ def _stop_reason(tool_name: str, args_hash: Optional[str], db_path: Optional[str
         return "protected_path"
     if uncertain:
         return "uncertain_classification"
-    if strict_hit:
-        return "allow_list_unsigned" if tool_name and _listed(tool_name) else "strict_policy"
-    return reason
+    if why == "strict_policy" and tool_name and _listed(tool_name):
+        return "allow_list_unsigned"
+    return why or reason
 
 
 def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optional[str],
@@ -441,7 +465,7 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
                 "mode": "warn", "passkey": passkey}
 
     # Step 2: Type 1 or not (narrow net; an unreadable payload is Type 1).
-    is_type1, uncertain, strict_hit = _classify_ex(tool_name, args, signed)
+    is_type1, uncertain, why = _classify_ex(tool_name, args, signed)
     if not is_type1 and not protected:
         return _type2(tool_name, args, args_hash, session_id, db_path, "warn")
 
@@ -457,7 +481,7 @@ def _decide(tool_name: Any, args: Any, session_id: Optional[str], db_path: Optio
                 "token_id": None, "task_id": None, "mode": "warn", "protected": protected}
 
     # Step 4: Type 1, registry readable, no live ticket — name the reason.
-    reason = _stop_reason(tool_name, args_hash, db_path, seats, protected, uncertain, strict_hit)
+    reason = _stop_reason(tool_name, args_hash, db_path, seats, protected, uncertain, why)
     _audit(decision="would_block", tool_name=tool_name, args_hash=args_hash,
            session_id=session_id, reason=reason, db_path=db_path,
            args_preview=_preview(tool_name, args))
@@ -510,7 +534,7 @@ def _decide_block(tool_name: Any, args: Any, session_id: Optional[str], db_path:
     seats = _tasks.caller_seats(db_path)
     protected = _protected(tool_name, args, db_path)
     # CEO Pack's own tools plan and record; the action itself is a host tool.
-    is_type1, uncertain, strict_hit = (False, False, False) if tool_name in _OWN_TOOLS \
+    is_type1, uncertain, why = (False, False, None) if tool_name in _OWN_TOOLS \
         else _classify_ex(tool_name, args, signed)
     if not is_type1 and not protected:
         return _type2(tool_name, args, args_hash, session_id, db_path, "block")
@@ -540,19 +564,19 @@ def _decide_block(tool_name: Any, args: Any, session_id: Optional[str], db_path:
     for token in tokens:
         state = _tasks.ticket_passkey_state(token, db_path)
         if state != "ok":
-            why = "passkey_required"
+            bad = "passkey_required"
         elif json.loads(token["passkey_payload"]).get("preview_sha256") != \
                 _tasks.preview_hash(_tasks.action_preview(tool_name, args)):
-            why = "preview_mismatch"   # the owner read something else than this call
+            bad = "preview_mismatch"   # the owner read something else than this call
         else:
-            why = _spend(token, session_id, db_path, seats)
-        if why is None:
+            bad = _spend(token, session_id, db_path, seats)
+        if bad is None:
             return done("allowed", "token_match", token, state)
         if failed is None or failed[0] == "passkey_required":
-            failed = (why, token, state)
+            failed = (bad, token, state)
     if failed:
         return done("blocked", *failed)
-    return done("blocked", _stop_reason(tool_name, args_hash, db_path, seats, protected, uncertain, strict_hit))
+    return done("blocked", _stop_reason(tool_name, args_hash, db_path, seats, protected, uncertain, why))
 
 
 # ---------- What the agent and the owner read ----------
@@ -596,7 +620,8 @@ def _describe(tool_name: str, args: Any) -> str:
     preview = json.loads(_tasks.action_preview(tool_name, args) or "null")
     if not isinstance(preview, dict):
         return "an action it can't show"
-    text = " ".join(_plain.plain_action(preview["tool"], preview["arguments"]).split()).rstrip(".")
+    text = _kinds.headline(preview["tool"], preview["arguments"]) or \
+        " ".join(_plain.plain_action(preview["tool"], preview["arguments"]).split()).rstrip(".")
     return text if len(text) <= 300 else text[:297] + "..."
 
 
@@ -617,10 +642,13 @@ def _block_message(out: dict, tool_name: Any, args: Any, db_path: Optional[str],
         return ("Paused: this needs the owner's OK, and myCEO Pack couldn't record the request. Try the same call "
                 "again in a minute.")
     if state == "asked":
-        _tell_owner("myCEO Pack paused something that needs your OK: %s.\nApprove or reject it with your passkey: %s"
-                    % (what, dashboard_link(signed)))
-        return ("Paused: this needs the owner's OK. I've asked for approval of: %s. Wait for approval, then try the "
-                "same call again." % what)
+        tip = ("\nDon't want to be asked about this kind of thing? Tick it under Low-risk actions on the same page."
+               if _kinds.low_risk(tool_name) and not _kinds.action_kind(tool_name, args) else "")
+        _tell_owner("myCEO Pack paused something that needs your OK: %s.\nApprove or reject it with your passkey: %s\n%s%s"
+                    % (what, dashboard_link(signed), SIGN_IN_HINT, tip))
+        money = " A yes in chat doesn't count for this one." if _kinds.money_kind(tool_name, args) else ""
+        return ("Paused: this needs the owner's OK. I've asked for approval of: %s.%s Wait for approval, then try the "
+                "same call again." % (what, money))
     return "Paused: " + {
         "waiting": "this needs the owner's OK, and it's already waiting for them: %s. Wait for approval, then try "
                    "the same call again." % what,

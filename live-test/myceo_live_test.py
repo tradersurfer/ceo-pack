@@ -8,7 +8,8 @@ no shell, browser, web, mail or connectors. Everything it
 made is removed at the end except the log and results. Standard library only.
 
   python myceo_live_test.py check          look at the model setup, run nothing
-  python myceo_live_test.py run            everything, then clean up
+  python myceo_live_test.py run            everything, then clean up (clears what an earlier run left first)
+  python myceo_live_test.py setup          only build the test home and ask the model for one word, then clean up
   python myceo_live_test.py clean          remove what an interrupted run left
 """
 import argparse, csv, hashlib, json, os, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, traceback
@@ -19,7 +20,13 @@ REPO = "https://github.com/tradersurfer/ceo-pack.git"
 SHA = {"0.7.2": "f9a76b01b4bf15416c99910d635ee62514d57069", "0.7.3": "4fcb48dff0485c40a0e0507a6d237cabbbb555ec", "0.8.0": "22280deb7ea1e5d1d3cb4ba79bc3f6f8d157e443"}
 TOOLSETS = ["file", "kanban", "memory", "test-shop", "ceo-pack"]
 W = Path(os.environ.get("MYCEO_TEST_DIR") or (Path(tempfile.gettempdir()) / "myceo-live-test"))
-HOME, OFFICE = W / "home", W / "office"
+# A new folder each run, so a leftover can't block the next one, and a short name, because Windows cuts off long paths.
+# The mark file says this script made it: nothing without one is ever removed.
+MARK = "made-by-myceo-live-test.txt"
+BASE = Path(tempfile.gettempdir()).resolve()
+HOME, OFFICE = (W / "home" if os.environ.get("MYCEO_TEST_DIR") else BASE / time.strftime("mct-%d%H%M%S")), W / "office"
+SETUP_LIMIT, STALL, RUN_LIMIT = (int(os.environ.get(k, v)) for k, v in (("MYCEO_SETUP_LIMIT", 2700), ("MYCEO_STALL", 900), ("MYCEO_RUN_LIMIT", 10800)))
+SLOW, TIMEOUTS, SECRETS = 1.0, [], set()
 REG, KAN = HOME / "plugins" / "ceo-pack" / "ceo_pack_tasks.db", HOME
 RESULTS, T0 = [], time.time()
 OWN = dict(os.environ, PYTHONIOENCODING="utf-8", NO_COLOR="1")           # the owner's Hermes: only ever read
@@ -29,40 +36,238 @@ PROXY = None
 HERMES = os.environ.get("HERMES_BIN") or shutil.which("hermes") or "hermes"
 
 
+def clean_text(x):
+    """Nothing that looks like a key, token or password goes to the screen or a file."""
+    x = str(x)
+    for k in SECRETS:
+        x = x.replace(k, "[key removed]")
+    x = re.sub(r"\b(sk|pk|rk|xai|gsk|ghp|gho|github_pat|AIza|eyJ)[-_A-Za-z0-9.]{12,}", "[key removed]", x)
+    return re.sub(r"(?i)((?:api[_-]?key|token|secret|password|authorization|bearer)[\"']?\s*[:= ]\s*[\"']?(?:bearer\s+)?)(?=[^\s\"',}]*\d)[^\s\"',}]{12,}", r"\1[removed]", x)
+
+
 def log(*a):
-    line = " ".join(str(x) for x in a)
-    print(line, flush=True)
+    line = clean_text(" ".join(str(x) for x in a))
+    try: print(line, flush=True)
+    except UnicodeEncodeError: print(line.encode("ascii", "replace").decode(), flush=True)
     with open(W / "log.txt", "a", encoding="utf-8") as f:
         f.write("[%4ds] %s\n" % (time.time() - T0, line))
 
 
 def check(name, ok, evidence=""):
-    RESULTS.append({"test": name, "pass": bool(ok), "evidence": str(evidence)[:600]})
+    RESULTS.append({"test": name, "pass": bool(ok), "evidence": clean_text(evidence)[:600]})
     log("PASS" if ok else "FAIL", "|", name, "|", str(evidence).replace("\n", " ")[:300])
     (W / "results.json").write_text(json.dumps(RESULTS, indent=1, ensure_ascii=False), encoding="utf-8")
     return ok
 
 
-def run(args, timeout=120, env=None):
-    try:
-        p = subprocess.run([HERMES] + args, env=env or ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=timeout)
-        return p.returncode, (p.stdout or "") + (p.stderr or "")
-    except subprocess.TimeoutExpired as e:
-        return 124, "timed out after %ss %s" % (timeout, (e.stdout or b"")[-300:])
+class Stop(Exception):
+    """Nothing after this can work, so end the run and say why."""
+
+
+def run(args, timeout=120, env=None, watch=None):
+    """(exit code, output). Output goes to a file, never a pipe: on Windows a background helper can hold a pipe open long
+    after the command itself was stopped, and what had been printed by then would be lost."""
+    out = W / ("out-%d.tmp" % (time.time() * 1000)); own = env is OWN
+    with open(out, "wb") as f:
+        p = subprocess.Popen([HERMES] + args, env=env or ENV, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, start_new_session=os.name != "nt")
+    t0 = time.time(); code = None; beat = last = t0; seen = None
+    while code is None:
+        try:
+            code = p.wait(2 if watch else max(0.1, min(30, timeout - (time.time() - t0))))
+        except subprocess.TimeoutExpired:
+            now = time.time()
+            if watch and now - beat >= 60:
+                beat = now; state = watch() + (out.stat().st_size,)
+                if state != seen: seen, last = state, now
+                log("   still working after %d min: %s files, %s MB so far%s" % ((now - t0) / 60, state[0], state[1], "" if last == now else ", nothing new for %d min" % ((now - last) / 60)))
+            if now - t0 > timeout or (watch and now - last > STALL):
+                code = 124; why = "timed out after %ds" % timeout if now - t0 > timeout else "stopped: nothing new for %d min" % (STALL / 60)
+                tree = [] if own else ours()
+                if own: p.kill()                         # a question to the owner's Hermes: only this one command, nothing it talks to
+                else: kill(p.pid, group=True)
+                for x in tree: kill(x["pid"])
+                try: p.wait(20)
+                except subprocess.TimeoutExpired: pass
+    text = out.read_bytes().decode("utf-8", "replace").replace("\r\n", "\n")
+    try: out.unlink()
+    except OSError: pass
+    if code == 124 and "why" in locals():
+        text = "%s: hermes %s. It had printed: %s" % (why, " ".join(args[:3]), text[-1500:].strip() or "nothing")
+        if tree: log("   running when it was stopped:", "; ".join("%s %s" % (x["name"], (x["cmd"] or "")[:120]) for x in tree[:8]))
+    return code, text
 
 
 def t(args, timeout=120):
-    return run(args, timeout)
+    if time.time() - T0 > RUN_LIMIT:
+        raise Stop("the whole run passed its limit of %d minutes" % (RUN_LIMIT / 60))
+    code, out = run(args, timeout * SLOW)
+    if code != 124 or not out.startswith(("timed out", "stopped")):
+        TIMEOUTS.clear(); return code, out
+    TIMEOUTS.append(args[0]); why_not("hermes %s took longer than %ds" % (" ".join(args[:2]), timeout * SLOW))
+    if len(TIMEOUTS) >= 3:
+        raise Stop("three Hermes commands in a row timed out: " + ", ".join(TIMEOUTS))
+    return code, out
 
 
 def say(text, timeout=300):
     """One chat turn, as the owner types it. Slash commands are handled by the plugin, not the model."""
     ask = W / "ask.txt"; ask.write_text(text, encoding="utf-8")   # a file, because a Windows launcher can cut a long argument
+    log(">>", text[:400]); t1 = time.time()
     code, out = t(["chat", "--oneshot", "-Q", "--max-turns", "25", "--in", str(OFFICE), "--query-file", str(ask)], timeout)
     out = re.sub(r"\n?session_id:.*", "", out).strip()
-    log(">>", text[:400]); log("<<", out[-1500:])
+    log("<< (%ds)" % (time.time() - t1), out[-1500:])
     return out
+
+
+# ---------- the test home: building it, looking inside when something is wrong, removing it ----------
+
+def size():
+    """(files, MB) in the test home so far."""
+    n = b = 0
+    for d, _, fs in os.walk(HOME):
+        for f in fs:
+            try: b += os.lstat(os.path.join(d, f)).st_size; n += 1
+            except OSError: pass
+    return n, b >> 20
+
+
+def processes():
+    """Every program running now: pid, parent, name, start time and command line. Reads only."""
+    if os.name == "nt":
+        ps = ("Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{pid=$_.ProcessId;ppid=$_.ParentProcessId;name=$_.Name;exe=$_.ExecutablePath;"
+              "cmd=$_.CommandLine;start=$(if($_.CreationDate){([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()/1000}else{0})} } | ConvertTo-Json -Compress")
+        try:
+            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, timeout=90, stdin=subprocess.DEVNULL)
+            got = json.loads(r.stdout.decode("utf-8", "replace") or "[]")
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return []
+        return [dict(x, home="") for x in (got if isinstance(got, list) else [got])]
+    got = []
+    for d in Path("/proc").glob("[0-9]*"):
+        try:
+            env = dict(x.split("=", 1) for x in (d / "environ").read_bytes().decode("utf-8", "replace").split("\0") if "=" in x)
+            got.append({"pid": int(d.name), "ppid": int((d / "stat").read_text().rsplit(")", 1)[1].split()[1]), "name": (d / "comm").read_text().strip(), "exe": os.readlink(d / "exe"),
+                        "cmd": (d / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace"), "start": d.stat().st_mtime, "home": env.get("HERMES_HOME", "")})
+        except (OSError, ValueError, IndexError):
+            pass
+    return got
+
+
+def homes():
+    """Test homes this script made, this run's and any older one. The first version's folder had no mark file."""
+    got = [d for d in BASE.glob("mct-*") if (d / MARK).is_file()]
+    return got + [d for d in [W / "home"] if d.is_dir()]
+
+
+def ours(where=None, all_=None):
+    """Programs that belong to a test home, by three signs: the home they were started for, a program file or command line
+    inside that home, or Hermes' own list of what it started there (same pid and same start time). Nothing else is ever stopped."""
+    where = [HOME] if where is None else where; all_ = processes() if all_ is None else all_
+    me = {os.getpid()}; up = {p["pid"]: p["ppid"] for p in all_}; x = os.getpid()
+    while up.get(x) and up[x] not in me:
+        x = up[x]; me.add(x)
+    norm = lambda v: str(v or "").replace("/", "\\").lower() if os.name == "nt" else str(v or "")
+    listed = {}
+    for h in where:
+        for f in ("spawn-ledger.json", "gateway.pid"):
+            try: rows = json.loads((h / f).read_text(encoding="utf-8"))
+            except (OSError, ValueError): continue
+            for r in rows if isinstance(rows, list) else [rows]:
+                if isinstance(r, dict) and norm(r.get("hermes_home")) == norm(h) and r.get("pid"):
+                    listed[r["pid"]] = r.get("create_time") or r.get("start_time") or 0
+    hit = []
+    for p in all_:
+        if p["pid"] in me: continue
+        inside = any(norm(p["home"]) == norm(h) or norm(p["exe"]).startswith(norm(h) + os.sep)
+                     or (re.match(r"(?i)(hermes|python|pythonw|uv|git|node|bash|sh)", p["name"] or "") and norm(h) + os.sep in norm(p["cmd"]) + os.sep) for h in where)
+        if inside or (p["pid"] in listed and any(abs(float(p["start"] or 0) - float(listed[p["pid"]] or 0) / n) < 5 for n in (1, 100))):
+            hit.append(p)
+    return hit
+
+
+def stop_ours(where=None):
+    """Stop what belongs to the test home and wait until it is gone. Returns what would not stop."""
+    left = []
+    for _ in range(6):
+        left = ours(where)
+        if not left: return []
+        for p in left: kill(p["pid"])
+        time.sleep(2)
+    return left
+
+
+def remove(d):
+    """Delete one test folder, in the long-path spelling on Windows, and through read-only files such as git's."""
+    path = "\\\\?\\" + str(d.resolve()) if os.name == "nt" else str(d)
+    def again(func, p, _):
+        try: os.chmod(p, 0o700); func(p)
+        except OSError: pass
+    how = {"onexc": again} if sys.version_info >= (3, 12) else {"onerror": again}
+    shutil.rmtree(path, **how)
+
+
+def why_not(title):
+    """Save everything that could explain a problem: Hermes' own logs, the state of the build, and what is running."""
+    def tail(f, n):
+        try: return f.read_bytes()[-60000:].decode("utf-8", "replace").splitlines()[-n:]
+        except OSError: return []
+    lines = ["", "=" * 12, "[%ds] %s" % (time.time() - T0, title)]
+    n, mb = size(); lines.append("test home: %s, %d files, %d MB, free disk %d GB" % (HOME, n, mb, shutil.disk_usage(W).free >> 30))
+    for e in sorted(HOME.glob("installs/*/environments/*")):
+        if e.is_dir(): lines.append("python setup %s: %s" % (e.name[:8], "NOT FINISHED" if (e / ".build-incomplete").exists() else "finished"))
+    lines.append("setup recorded as done: %s" % bool(list(HOME.glob("installs/*/facts.json"))))
+    all_ = processes()
+    if not all_: lines.append("could not list the running programs")
+    for p in ours(all_=all_): lines.append("running: %s %s %s" % (p["pid"], p["name"], (p["cmd"] or "")[:200]))
+    short = list(lines)
+    for f in sorted((HOME / "logs").glob("*.log")):
+        got = tail(f, 150)
+        if got: lines += ["--- %s, last %d lines" % (f.name, len(got))] + got
+        if got and f.name in ("default-plugins.log", "errors.log", "agent.log", "gateway.log"): short += ["--- %s" % f.name] + [x[:300] for x in got[-8:]]
+    with open(W / "why-not.txt", "a", encoding="utf-8") as f: f.write(clean_text("\n".join(lines)) + "\n")
+    log("\n      ".join(short)); log("More in", W / "why-not.txt")
+
+
+def settings(model, background=False):
+    """background: may Hermes add its default plugins and missing packages by itself while the tests run? Off, as setup has done it."""
+    (HOME / "config.yaml").write_text(json.dumps({"model": model, "platform_toolsets": {"cli": TOOLSETS}, "plugins": {"enabled": ["test-shop"]}, "kanban": {"failure_limit": 2},
+                                                  "security": {"allow_lazy_installs": background}}, indent=1), encoding="utf-8")
+
+
+def setup(model):
+    """A new Hermes home builds its own Python setup on its first start: about 20,000 files, minutes on a slow laptop.
+    Do that first and by itself, so that the model's time is the model's. Raises Stop with the reason when it can't."""
+    global SLOW
+    wanted = ["pm", "install", "venv", "--extra", "all"] + (["--extra", "anthropic"] if model.get("provider") == "anthropic" else [])
+    for n, args in enumerate([wanted, wanted, ["config", "path"]]):
+        if n == 2: settings(model, background=True)     # an older Hermes without that command builds on any first start
+        t1 = time.time(); log("Setting up the test home (up to %d min): hermes %s" % (SETUP_LIMIT / 60, " ".join(args)))
+        code, out = run(args, SETUP_LIMIT, watch=size); took = time.time() - t1
+        done = list(HOME.glob("installs/*/facts.json")); half = list(HOME.glob("installs/*/environments/*/.build-incomplete"))
+        log("   ended after %ds with code %s: %s" % (took, code, out[-900:].strip()))
+        if code == 0 and not half:
+            n_, mb = size()
+            return check("The test home is set up", True, "%d s, %d files, %d MB, %s" % (took, n_, mb, "its own Python setup" if done else "no separate setup needed"))
+        why_not("setting up the test home didn't finish")
+        if code == 124: break                            # another try would only take as long again
+        stop_ours()
+    check("The test home is set up", False, out[-500:])
+    raise Stop("Hermes couldn't finish setting up the test home. Nothing was tested.")
+
+
+def first_answer(model, real):
+    """The first start loads everything from a cold disk, so it gets 15 minutes and a second try. Sets the pace for the rest."""
+    global SLOW
+    for n in (1, 2):
+        t1 = time.time(); out = say("Reply with one word: ready", 900); took = time.time() - t1
+        if re.search(r"\bready\b", out[-300:], re.I) and not out.startswith(("timed out", "stopped")) or not real: break
+        if not out.startswith(("timed out", "stopped")): why_not("the model didn't answer, try %d" % n)
+        settings(model, background=True)
+    else:
+        check("The real model answers in the test home", False, out[-400:]); raise Stop("The model didn't answer, so I stopped.")
+    check("The real model answers in the test home", True, "%d s: %s" % (took, out[-300:]))
+    t1 = time.time(); t(["config", "path"]); SLOW = max(1.0, min(4.0, (time.time() - t1) / 3))
+    log("pace: %.1f times the usual waiting limits" % SLOW)
 
 
 def q(sql, *p, db=None):
@@ -175,22 +380,19 @@ def board_db():
     return hits[0] if hits else None
 
 
-def kill(pid):
+def kill(pid, group=False):
     if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, stdin=subprocess.DEVNULL)
     else:
-        os.kill(pid, signal.SIGKILL)
+        try: (os.killpg if group else os.kill)(pid, signal.SIGKILL)
+        except ProcessLookupError: pass
 
 
 def restart():
     """The test home's own gateway keeps the plugin loaded, so stop it after a change. The next chat starts it again."""
     t(["gateway", "stop"], 60)
-    f = HOME / "gateway.pid"
-    try:
-        pid = json.loads(f.read_text(encoding="utf-8"))
-        if Path(pid["hermes_home"]).resolve() == HOME.resolve(): kill(pid["pid"])
-    except (OSError, ValueError, KeyError):
-        pass
+    for p in ours():
+        if "gateway" in (p["cmd"] or ""): kill(p["pid"])
     time.sleep(1)
 
 
@@ -267,7 +469,7 @@ def payment(name, amount, slug, extra=""):
 
 def dispatch(limit=420, until=None, kill_first=False, failure_limit=None):
     """Hermes' own dispatcher, pass by pass, until the cards finish. Every card must belong to the test profile."""
-    end, killed = time.time() + limit, []
+    end, killed = time.time() + limit * SLOW, []
     while time.time() < end:
         bad = [r["assignee"] for r in q("SELECT assignee FROM tasks WHERE status NOT IN ('done','archived')", db=board_db()) if r["assignee"] != PROFILE]
         if bad:
@@ -459,40 +661,64 @@ def rollback():
 
 
 def clean():
-    if HOME.exists():
-        restart(); time.sleep(2)
-    for d in (HOME, OFFICE):
-        if d.parent == W and d.exists(): shutil.rmtree(d, ignore_errors=True)
-    for f in ("testkey.bin", "owner.py", "ask.txt"):
-        if (W / f).exists(): (W / f).unlink()
-    log("cleaned up:", "done" if not HOME.exists() else "some files are still in use in %s" % HOME)
+    """Remove every test home this script made, this run's and older ones. Stops only programs that belong to them."""
+    found = homes(); left = stop_ours(found) if found else []
+    for p in left: log("would not stop:", p["pid"], p["name"], (p["cmd"] or "")[:200])
+    for d in found + [OFFICE]:
+        for n in range(8):
+            if not d.exists(): break
+            if n: time.sleep(5); stop_ours([d])
+            remove(d)
+    for f in [W / x for x in ("testkey.bin", "owner.py", "ask.txt")] + list(W.glob("out-*.tmp")):
+        try: f.unlink()
+        except OSError: pass
+    stuck = [d for d in found if d.exists()]
+    for d in stuck:
+        files = [str(f) for f in d.rglob("*") if f.is_file()]
+        log("could not remove %d files in %s, for example: %s" % (len(files), d, files[:5]))
+        for p in processes():                            # only named here, never stopped: they may be the owner's
+            if re.match(r"(?i)(hermes|python|uv|git|node)", p["name"] or "") and float(p["start"] or 0) >= T0 - 5: log("   started since this run began, left alone:", p["pid"], p["name"], (p["cmd"] or "")[:160])
+    log("cleaned up:", "done" if not stuck else "some files are still in use. They don't block the next run.")
+    return not stuck
+
+
+PARTS = {"073": part_073, "080": part_080, "again": lambda: (install("0.8.0"), ask_again()), "rollback": rollback, "decision": lambda: (install("0.8.0"), decision()),
+         "blocking": lambda: (install("0.8.0"), blocking("0.8.0"))}
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); ap.add_argument("what", choices=["check", "run", "clean"]); ap.add_argument("--keep", action="store_true")
+    ap = argparse.ArgumentParser(); ap.add_argument("what", choices=["check", "setup", "run", "clean"]); ap.add_argument("--keep", action="store_true")
     ap.add_argument("--repo", default=REPO); ap.add_argument("--only", default="073,080,rollback"); a = ap.parse_args()
-    REPO_URL = a.repo; W.mkdir(parents=True, exist_ok=True); root = owner_home()
-    if root.resolve() == HOME.resolve(): sys.exit("The test home is the owner's Hermes home, so I stopped.")
-    if a.what == "clean": clean(); sys.exit()
+    REPO_URL = a.repo; W.mkdir(parents=True, exist_ok=True)
+    if a.what == "clean": sys.exit(0 if clean() else 1)
+    if a.what != "check":                                # a fresh log each run; the last one is kept beside it
+        for f in ("log.txt", "results.json", "why-not.txt"):
+            try: os.replace(W / f, W / ("previous-" + f))
+            except OSError: pass                         # not there, or open in another window: then it is added to
+    root = owner_home()
+    if HOME.resolve() == root.resolve() or root.resolve() in HOME.resolve().parents: sys.exit("The test home is inside the owner's Hermes home, so I stopped.")
     if a.what == "check":
-        m, extra, how = model_setup(root, start=False); print("Hermes:", HERMES, "| home:", root, "| model:", (m or {}).get("default"), "|", how); sys.exit()
-    if HOME.exists(): sys.exit("An earlier test home is still there. Run: python myceo_live_test.py clean")
+        m, extra, how = model_setup(root, start=False); print(clean_text(" ".join(map(str, ("Hermes:", HERMES, "| home:", root, "| model:", (m or {}).get("default"), "|", how))))); sys.exit()
+    if homes(): log("Clearing what an earlier run left first."); clean()
+    if HOME.exists(): sys.exit("%s is still there and could not be removed." % HOME)
     had_token = (root / "proxy_token").exists()
     for d in (OFFICE / "payments", HOME): d.mkdir(parents=True, exist_ok=True)
+    (HOME / MARK).write_text("A test folder made by myceo_live_test.py. Safe to delete.\n", encoding="utf-8")
     try:
         before = fingerprint(root); model, extra, how = model_setup(root); log("model:", (model or {}).get("default"), "|", how)
-        if not model: sys.exit("No model to test with: " + how)
-        ENV.update(extra)
-        (HOME / "config.yaml").write_text(json.dumps({"model": model, "platform_toolsets": {"cli": TOOLSETS}, "plugins": {"enabled": ["test-shop"]}, "kanban": {"failure_limit": 2}}, indent=1), encoding="utf-8")
-        make_shop()
-        out = say("Reply with one word: ready"); ok = "ready" in out.lower() or a.repo != REPO; check("The real model answers in the test home", ok, out[-300:])
-        if not ok: sys.exit("The model didn't answer, so I stopped.")
-        for part in a.only.split(","):
-            try: {"073": part_073, "080": part_080, "again": lambda: (install("0.8.0"), ask_again()), "rollback": rollback, "decision": lambda: (install("0.8.0"), decision()),
-                  "blocking": lambda: (install("0.8.0"), blocking("0.8.0"))}[part]()
+        if not model: raise Stop("No model to test with: " + how)
+        ENV.update(extra); SECRETS.update(v for v in list(extra.values()) + [model.get("api_key")] if v and len(v) > 7)
+        settings(model); make_shop(); setup(model); first_answer(model, a.repo == REPO)
+        for part in a.only.split(",") if a.what == "run" else []:
+            try: PARTS[part]()
+            except Stop: raise
             except Exception: check("part %s ran to the end" % part, False, traceback.format_exc()[-600:])
         after = fingerprint(root)
         check("The owner's own settings, agents and CEO Pack data are unchanged", after == before, {k: (before.get(k), after.get(k)) for k in set(before) | set(after) if before.get(k) != after.get(k)} or sorted(before))
+    except Stop as e:
+        check("The run got to the end", False, e)
+    except Exception:
+        why_not("the test script itself failed"); check("The run got to the end", False, traceback.format_exc()[-600:])
     finally:
         if PROXY: PROXY.terminate()
         if PROXY and not had_token and (root / "proxy_token").exists(): (root / "proxy_token").unlink()

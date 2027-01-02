@@ -137,6 +137,14 @@ _APPROVAL_WORDS = re.compile(
     re.IGNORECASE,
 )
 
+# Words that can lead to a payment or purchase. "pay attention" and "in order" don't.
+_MONEY_WORDS = re.compile(
+    r"\b(?:pay(?!\s+(?:attention|heed))|paying|payments?|buy|buying|purchase|refund|wire|checkout|check\s+out|reorder|"
+    r"order\s+(?:some|more|another|the|an?|us|me|\d+|two|three|four|five)|send\b.{0,30}?\$\s?\d|transfer\b.{0,30}?\d|"
+    r"venmo|zelle)\b",
+    re.IGNORECASE,
+)
+
 MAX_HINTS = 2
 _MAX_SCAN = 2000   # long pastes: only the start can be an ask
 
@@ -170,7 +178,15 @@ def match(text: str) -> List[Tuple[str, str]]:
     return found
 
 
-def build_context(user_message, is_on: bool = True) -> Optional[str]:
+def _payment_note(blocking: bool) -> str:
+    try:
+        from .action_kinds import payment_note
+    except ImportError:
+        from action_kinds import payment_note
+    return "myCEO Pack: " + payment_note(blocking)
+
+
+def build_context(user_message, is_on: bool = True, blocking: bool = False) -> Optional[str]:
     """The note Hermes adds to this turn, or None to add nothing."""
     if not is_on:
         return None
@@ -178,8 +194,9 @@ def build_context(user_message, is_on: bool = True) -> Optional[str]:
     if not text or text.startswith("/"):
         return None
     hits = match(text)
+    money = _payment_note(blocking) if _MONEY_WORDS.search(text[:_MAX_SCAN]) else None
     if not hits:
-        return None
+        return money
     lines = ["myCEO Pack (plain talk): the owner's words read like a request for "
              + "; or ".join(f"{label} (`{tool}`)" for tool, label in hits) + "."]
     lines.append(
@@ -195,6 +212,8 @@ def build_context(user_message, is_on: bool = True) -> Optional[str]:
             "only with /goal-confirm or the dashboard's Confirm button, and cards only with /board-confirm. A logged "
             "decision gets its yes or no only with /decide."
         )
+    if money:
+        lines.append(money)
     return "\n".join(lines)
 
 

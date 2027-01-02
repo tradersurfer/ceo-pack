@@ -1688,3 +1688,14 @@
 .ceo-pack .ceo-passkey-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .ceo-pack .ceo-passkey-add input { min-width: 0; flex: 1 1 220px; max-width: 360px; }
 .ceo-pack .ceo-passkey-add .ceo-note { flex-basis: 100%; margin: 0; }
+
+/* v0.7.3: purchases, payments and financial records; the low-risk list. */
+.ceo-pack .ceo-action-summary { margin: 0 0 10px; }
+.ceo-pack .ceo-action-summary h4 { margin: 0 0 4px; font-size: 15px; }
+.ceo-pack .ceo-action-summary dl { margin: 0; }
+.ceo-pack .ceo-action-summary dl > div { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 8px; padding: 2px 0; }
+.ceo-pack .ceo-action-summary dt { opacity: .7; }
+.ceo-pack .ceo-action-summary dd { margin: 0; overflow-wrap: anywhere; }
+.ceo-pack .ceo-low-risk ul { list-style: none; margin: 8px 0; padding: 0; }
+.ceo-pack .ceo-low-risk label { display: flex; gap: 8px; align-items: flex-start; min-height: 32px; cursor: pointer; }
+.ceo-pack .ceo-low-risk input { margin-top: 4px; flex: none; }

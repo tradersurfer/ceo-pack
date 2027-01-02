@@ -78,8 +78,10 @@ def _on_pre_tool_call(tool_name=None, args=None, **kwargs):
 
 
 try:
+    from . import action_kinds as _action_kinds
     from .plain_words import HIDDEN as _HIDDEN, action_verb_phrase as _action_verb_phrase, plain_action
 except ImportError:
+    import action_kinds as _action_kinds
     from plain_words import HIDDEN as _HIDDEN, action_verb_phrase as _action_verb_phrase, plain_action
 
 
@@ -102,7 +104,11 @@ def _render_preview(preview_json):
     if not isinstance(p, dict):
         return None
     args = p.get("arguments")
-    lines = ["You're approving exactly this:", plain_action(p.get("tool"), args)]
+    lines = []
+    s = _action_kinds.summary(p.get("tool"), args)
+    if s:
+        lines = [s["title"]] + ["%s: %s" % (k, v) for k, v in s["rows"]] + ([s["warn"]] if s["warn"] else []) + [""]
+    lines += ["You're approving exactly this:", plain_action(p.get("tool"), args)]
     if p.get("truncated"):
         lines.append("Warning: part of this is too long to show. Only approve it if you trust where it came from.")
     if _has_hidden(args):
@@ -828,7 +834,7 @@ def _on_pre_llm_call(user_message=None, **kwargs):
             from . import plain_talk
         except ImportError:
             import plain_talk
-        note = plain_talk.build_context(user_message, is_on=_org_is_on())
+        note = plain_talk.build_context(user_message, is_on=_org_is_on(), blocking=_blocking_link() is not None)
         return {"context": note} if note else None
     except Exception:
         logger.debug("CEO Pack: plain-talk hint skipped", exc_info=True)

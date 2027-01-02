@@ -68,6 +68,11 @@ myCEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent w
 
 **New in v0.7.3: blocking, with your passkey.** On the dashboard's Approvals tab you can set up a passkey (Face ID, Touch ID, Windows Hello or a security key). Approvals you make on the dashboard are then signed by your device, which the agent can't do even though it can read every file. The same tab can then turn **blocking** on (it's off by default). While it's on, anything that changes things outside the chat waits until you approve that exact action with your passkey; each approval works once, for 10 minutes, and typing or voice in chat can't approve. Before you turn it on, the page shows what it would have paused in the last 7 days. It needs the strict gate policy: run `hermes config set plugins.entries.ceo-pack.settings.gate_policy strict`, then restart Hermes. Passkeys work at `localhost`, not at 127.0.0.1: in the sign-in link `hermes dashboard` prints, change `127.0.0.1` to `localhost` before you open it. Open the dashboard at `http://localhost:<port>` (not 127.0.0.1) to use passkeys.
 
+- **Purchases say what they are.** The card leads with the store, the items and the total, and shows "not given" for anything the agent's request leaves out.
+- **Financial files ask first.** Opening a bank, tax, payroll or bookkeeping file waits for your OK too. It goes by the file or folder name, so keep them in a folder with a clear one.
+- **Low-risk actions don't have to ask.** Tick what can run on its own, like making an image or saving a memory, and sign the list once with your passkey.
+- **One rule for payments.** With blocking on, only your passkey approves one. With it off, the agent shows you the exact payment and waits for your direct yes in chat.
+
 The safety check also watches its own files now: a call that names the plugin folder, the task board or Hermes' settings is always flagged, and letting a shell or file-writing tool run without asking takes your passkey, not just a line in the settings.
 
 **Get connected now shows versions.** Each seat's pill shows the myCEO Pack version it runs. When a seat is behind, the card shows Hermes' own update command (`--force`, pinned) for you to run.

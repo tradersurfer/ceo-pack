@@ -2764,6 +2764,23 @@ def gate_dry_run(days: int = 7, db_path: Optional[str] = None) -> dict:
     return {"days": days, "total": sum(t["count"] for t in tools), "tools": tools}
 
 
+def low_risk_tools(signed: list, days: int = 7, db_path: Optional[str] = None) -> list:
+    """The dashboard's low-risk list: Hermes' own low-risk tools, connector
+    lookups the gate stopped (or would have) lately, and what the owner
+    already signed. [{"tool", "label", "note", "on"}]"""
+    try:
+        from .action_kinds import LOW_RISK_CORE, low_risk, low_risk_label
+    except ImportError:
+        from action_kinds import LOW_RISK_CORE, low_risk, low_risk_label
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    with _read_connect(db_path) as conn:
+        seen = [r["tool_name"] for r in conn.execute(
+            "SELECT tool_name, COUNT(*) AS n FROM gate_audit WHERE decision IN ('would_block', 'blocked') AND at >= ? "
+            "AND tool_name IS NOT NULL GROUP BY tool_name ORDER BY n DESC, tool_name LIMIT 200", (since,)).fetchall()]
+    names = list(LOW_RISK_CORE) + sorted(t for t in signed if low_risk(t)) + [t for t in seen if low_risk(t)][:20]
+    return [dict(zip(("tool", "label", "note"), (t, *low_risk_label(t))), on=t in signed) for t in dict.fromkeys(names)]
+
+
 # ---------- Hermes Kanban links (v0.7 phase 1) ----------
 
 KANBAN_STATUSES = ("created", "running", "blocked", "done")
@@ -3265,7 +3282,7 @@ def ticket_passkey_state(row: dict, db_path: Optional[str] = None, keys: Optiona
 
 GATE_MODES = ("warn", "block")
 GATE_SETTING_KINDS = ("mode", "allow")
-GATE_ALLOW_MAX = 20
+GATE_ALLOW_MAX = 50
 _GATE_TOOL_RE = re.compile(r"[A-Za-z0-9_.:\-]{1,128}")
 
 
@@ -3362,10 +3379,26 @@ def signed_gate_settings(db_path: Optional[str] = None, timeout: float = 1.0) ->
         return _gate_settings_conn(conn)
 
 
+def _may_sign_allow(tool: str) -> bool:
+    """What the allow list can hold: a low-risk action, or a shell / file
+    tool the owner also listed in the config (it has its own warning)."""
+    try:
+        from .action_kinds import low_risk
+        from .gate_paths import voids_gate
+    except ImportError:
+        from action_kinds import low_risk
+        from gate_paths import voids_gate
+    return low_risk(tool) or voids_gate(tool)
+
+
 def begin_gate_setting(kind: str, value: Any, origin: str, db_path: Optional[str] = None) -> dict:
     """WebAuthn request options for signing one gate setting."""
     w = _wa()
     value = _gate_setting_value(kind, value)
+    if kind == "allow":
+        always = [v for v in value if not _may_sign_allow(v)]
+        if always:
+            raise PasskeyError("%s always asks. Only low-risk actions can run without your OK." % ", ".join(always))
     try:
         rp_id = w.origin_rp_id(origin)
     except w.WebAuthnError as e:

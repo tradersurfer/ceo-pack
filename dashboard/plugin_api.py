@@ -93,6 +93,7 @@ try:
         # or orchestration.py imports inside a function must be loaded here,
         # or the first call that needs it fails in a real dashboard.
         import plain_words as _plain_words  # noqa: F401
+        import action_kinds as _kinds
         import webauthn as _webauthn  # noqa: F401
         import hermes_host as _hermes_host  # noqa: F401
     finally:
@@ -104,6 +105,7 @@ except Exception:
     _seats = None  # type: ignore[assignment]
     _org = None  # type: ignore[assignment]
     _gate_paths = None  # type: ignore[assignment]
+    _kinds = None  # type: ignore[assignment]
     _kanban = None  # type: ignore[assignment]
 
 router = APIRouter()
@@ -193,7 +195,19 @@ def _public_task(task: dict) -> dict:
     out["overdue"] = _is_overdue(task)
     out["confirm_code"] = (_tasks.confirm_code(task.get("action_args_hash"))
                            if _tasks and task.get("action_tool") else None)
+    out["action_summary"] = _action_summary(task.get("action_preview"))
     return out
+
+
+def _action_summary(preview: Optional[str]) -> Optional[dict]:
+    """A purchase's store, items and total (or a payment's, or a financial
+    record's file), read from the same redacted preview the passkey signs."""
+    try:
+        p = json.loads(preview) if preview else None
+        return _kinds.summary(p.get("tool"), p.get("arguments")) if isinstance(p, dict) else None
+    except Exception:
+        log.debug("CEO Pack dashboard: no summary for an action", exc_info=True)
+        return None
 
 
 def _kanban_public(link: Optional[dict]) -> Optional[dict]:
@@ -946,6 +960,8 @@ def gate_settings_route():
         "blockers": [] if on else _block_blockers(cfg),
         "seat_agents": _seats.seat_install_profiles() if _seats is not None else [],
         "signed_allow": signed["allow"],
+        "signed_risky": [t for t in signed["allow"] if _gate_paths is None or _gate_paths.voids_gate(t)],
+        "low_risk": _passkey_call(_tasks.low_risk_tools, signed["allow"]),
         "risky_tools": [{"tool": t, "signed": t in signed["allow"]} for t in risky],
         "invalid_count": signed["invalid"],
     }

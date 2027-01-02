@@ -275,6 +275,7 @@ Each list holds at most 25 entries `{task_id, title, seat, seat_label, status, d
 |---|---|
 | `pending[]` / `pending_count` | `tasks.get_pending_approvals()` (Type 1 tasks in `proposed`). |
 | `history[]` | `tasks.get_approval_history(50)` — history events where a task moved to `approved` or `rejected` (`to_status`, actor, timestamp). |
+| `pending[].action_summary` | `action_kinds.summary()` of the redacted preview: `{kind: "purchase" \| "payment" \| "financial_data", title, rows: [[label, value]], warn}`, or `null`. Every task row has it. A detail the call doesn't give is `"not given"`. |
 | `goal_drafts[]` / `goal_draft_count` | `tasks.get_goal_drafts()` (v0.7 goal intake). Each draft: `run_id`, `goal`, `head_seat`, `created_at`, `items[]` (`item`, `seat`, `title`, `description`, `due_date`, `depends_on`, `approval_required`, `runs_as`, `runs_as_fallback`, `runs_as_note`, `worker_instructions`; text stored redacted), `every_card_ends_with`, `brief_card` (`title`, `worker_instructions`, `runs_as`, `runs_as_fallback`, `runs_as_note`), `assignment_only` and `confirm_code`. `worker_instructions` + a blank line + `every_card_ends_with` is exactly the Kanban card's body; show all of it. The code covers all of this, so relinking a seat changes it (v0.7.2). Confirm with `POST /runs/{id}/confirm`. |
 | `decisions_note` | Plain words: this list is the task board's own record of approvals and rejections; notes logged in chat with `ceo_decision_log` aren't saved here yet. |
 
@@ -301,12 +302,14 @@ minted (Stage 1 gate, warn mode — see `GET /gate-decisions`).
 | `blocking` | `true` while block mode is on. |
 | `blockers[]` | Plain sentences: what stops block mode from being switched on. Empty while it's on. |
 | `seat_agents[]` | Linked seat profiles, for the reminder to restart them. |
-| `signed_allow[]` | Shell / file-write tools the owner signed to run without a ticket. |
+| `signed_allow[]` | Every tool the owner signed to run without a ticket: low-risk ones and shell / file-write ones. Signing replaces the whole list. |
+| `signed_risky[]` | The shell / file-write tools in `signed_allow`. |
+| `low_risk[]` | `{tool, label, note, on}`: what the low-risk list offers. Hermes' own low-risk tools, connector lookups paused in the last 7 days, and what's already signed. |
 | `risky_tools[]` | `{tool, signed}` for each such tool in the install config's `gate_allow_tools`. |
 | `invalid_count` | Rows with no valid passkey signature. They are ignored; the page warns about them. |
 
 `POST /gate/settings/begin` takes `{kind: "mode" | "allow", value, origin}` and `POST /gate/settings/finish`
-takes `{kind, challenge_id, credential}`. Switching to `block` is refused (409) while there are blockers.
+takes `{kind, challenge_id, credential}`. Switching to `block` is refused (409) while there are blockers, and so is an `allow` list with a tool that is neither low-risk nor a shell / file-write tool.
 While blocking is on, `POST /tasks/{id}/approve` refuses (409) an exact action without a `passkey`.
 
 ### `GET /gate/dry-run` — what blocking would have paused
@@ -323,7 +326,7 @@ Query param: `limit` (integer 0–100, default 50). Returns the newest
 `task_id`, `token_id`, `approved_by`, `actor`, `session_id`, `reason`
 (`token_match` | `no_token` | `token_expired` | `token_used` |
 `token_revoked` | `modified_arguments` | `registry_unavailable` |
-`hook_error` | `uncertain_classification` | `strict_policy` |
+`hook_error` | `uncertain_classification` | `strict_policy` | `financial_record` | `money` |
 `protected_path` | `passkey_required` | `allow_list_unsigned` | `settings_unverifiable` | `preview_mismatch`), `mode` (`"warn"` or `"block"`).
 Warn mode is NOT enforcement: `would_block` means block mode would have
 stopped the call; nothing was actually blocked and no ticket was consumed.

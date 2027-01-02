@@ -5,6 +5,13 @@
 The name is now **myCEO Pack**. The plugin id, commands, settings and saved data keep `ceo-pack`, so installs update as before. This is 0.7.2 plus the passkey and blocking work below and the new name; nothing else. Both are off until the owner sets them up.
 
 - **Passkeys work on a real install.** Setting one up failed with a server error in the real dashboard, because a file was loaded too late. The page now also says how to open the dashboard at `localhost` (Hermes signs in one tab at one address), and gives the exact command for the strict gate policy.
+- **Money and money records always ask, low-risk actions don't have to.** One file, `action_kinds.py`, holds the rules for spotting them.
+  - **Financial files:** opening or searching a saved bank, tax, payroll or bookkeeping file is now Type 1 (`financial_record`), by its file or folder name. Before, `read_file`, `search_files` and `vision_analyze` never asked, even with blocking on. In warn mode it's only noted, like everything else.
+  - **Purchases and payments say so.** The approval card, the chat note and the request lead with "Purchase" or "Payment", then the store, items, total and what pays, read from the same text the passkey signs. Anything the agent's request leaves out shows as "not given", never a guess.
+  - **A payment tool always asks under `strict`,** even when `gate_allow_tools` lists it (`money`).
+  - **Low-risk actions:** a tick list on the Approvals tab. Making an image, making a voice clip, saving a memory and connector lookups the check paused lately can run without asking once the owner's passkey signs the list. Sending, spending, deleting, commands, secrets and money tools can't be put on it.
+  - **One payment rule** in the skills and the chat hint: with blocking on, only the passkey approves a payment; with it off, the owner's own direct yes in chat to that exact payment.
+  - `GET /gate/settings` adds `low_risk` and `signed_risky`; tasks add `action_summary`. Tests: `tests/test_v073_money_and_low_risk.py`.
 - **Install fixes.** A made-up command in a test made Hermes' install scanner reject `main` without `--force`; it's reworded.
 - **Stage 2, part 3: blocking.** Off by default. The owner switches it on and off with a passkey on the Approvals tab.
   - While it's on, a Type 1 call runs only once the owner's passkey approved that exact call: once, within 10 minutes. Everything else Type 1 is stopped, and the policy is always `strict`. Reads, CEO Pack's own tools and allow-listed tools keep working.

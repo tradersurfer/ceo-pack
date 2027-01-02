@@ -7,12 +7,16 @@ Pack tools, saved notes and a made-up shop that only writes a line to a file:
 no shell, browser, web, mail or connectors. Everything it
 made is removed at the end except the log and results. Standard library only.
 
-  python myceo_live_test.py check          look at the model setup, run nothing
+  python myceo_live_test.py check          ask the model one small question, in seconds; builds nothing
   python myceo_live_test.py run            everything, then clean up (clears what an earlier run left first)
   python myceo_live_test.py setup          only build the test home and ask the model for one word, then clean up
   python myceo_live_test.py clean          remove what an interrupted run left
+
+To test on another model than the one Hermes is set to, add one of these to check, setup or run:
+  --use xai             xAI, with the key Hermes already holds (pay per use)
+  --use xai-sign-in     xAI, with the sign-in Hermes already holds, through Hermes' own local proxy (SuperGrok or X Premium+)
 """
-import argparse, csv, hashlib, json, os, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, traceback
+import argparse, csv, hashlib, json, os, re, shutil, signal, sqlite3, subprocess, sys, tempfile, time, traceback, urllib.error, urllib.request
 from pathlib import Path
 
 PROFILE = "default"  # of the test home, never the owner's
@@ -30,8 +34,15 @@ SLOW, TIMEOUTS, SECRETS = 1.0, [], set()
 REG, KAN = HOME / "plugins" / "ceo-pack" / "ceo_pack_tasks.db", HOME
 RESULTS, T0 = [], time.time()
 OWN = dict(os.environ, PYTHONIOENCODING="utf-8", NO_COLOR="1")           # the owner's Hermes: only ever read
-ENV = {k: v for k, v in OWN.items() if not k.startswith(("HERMES_", "CEO_PACK_"))}
-ENV["HERMES_HOME"] = str(HOME)
+
+
+def bare(env):
+    """The environment without any key, token, sign-in or provider address. The test home gets one key, added by name later."""
+    return {k: v for k, v in env.items() if not re.match(r"(?i)(HERMES_|CEO_PACK_|ANTHROPIC_|CLAUDE|OPENAI_|XAI_|GROK_|GEMINI_|GOOGLE_|AWS_|AZURE_)", k)
+            and not re.search(r"(?i)KEY|TOKEN|SECRET|PASSW|CREDENTIAL|COOKIE|BASE_URL|API_BASE", k)}
+
+
+ENV = dict(bare(OWN), HERMES_HOME=str(HOME))
 PROXY = None
 HERMES = os.environ.get("HERMES_BIN") or shutil.which("hermes") or "hermes"
 
@@ -116,6 +127,9 @@ def say(text, timeout=300):
     code, out = t(["chat", "--oneshot", "-Q", "--max-turns", "25", "--in", str(OFFICE), "--query-file", str(ask)], timeout)
     out = re.sub(r"\n?session_id:.*", "", out).strip()
     log("<< (%ds)" % (time.time() - t1), out[-1500:])
+    bad = re.search(r"Provider said: HTTP (\d+):?(.*)", out, re.S)
+    if bad and trouble(int(bad.group(1)), bad.group(2)) in ("WRONG KEY", "NO CREDIT LEFT", "LIMIT REACHED"):
+        raise Stop("%s: %s" % (trouble(int(bad.group(1)), bad.group(2)), bad.group(0)[:300]))     # every later test would only fail the same way
     return out
 
 
@@ -231,7 +245,7 @@ def why_not(title):
 def settings(model, background=False):
     """background: may Hermes add its default plugins and missing packages by itself while the tests run? Off, as setup has done it."""
     (HOME / "config.yaml").write_text(json.dumps({"model": model, "platform_toolsets": {"cli": TOOLSETS}, "plugins": {"enabled": ["test-shop"]}, "kanban": {"failure_limit": 2},
-                                                  "security": {"allow_lazy_installs": background}}, indent=1), encoding="utf-8")
+                                                  "security": {"allow_lazy_installs": background}, "auth": {"adopt_external_logins": False}}, indent=1), encoding="utf-8")
 
 
 def setup(model):
@@ -328,41 +342,129 @@ def owner_home():
     return Path(m.group(1).strip()).parent
 
 
-KEYS = {"openrouter": "OPENROUTER_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY",
-        "google": "GOOGLE_API_KEY", "xai": "XAI_API_KEY", "deepseek": "DEEPSEEK_API_KEY", "zai": "GLM_API_KEY", "kimi": "KIMI_API_KEY",
-        "ai-gateway": "AI_GATEWAY_API_KEY", "opencode-zen": "OPENCODE_ZEN_API_KEY", "nous-api": "NOUS_API_KEY"}
+# Whose key is whose: the name Hermes keeps it under, what a real one looks like, and the one address it may go to.
+PROVIDERS = {
+    "anthropic": {"key": "ANTHROPIC_API_KEY", "shape": r"sk-ant-(api|usr|svc)[-_A-Za-z0-9]{20,}", "base": "https://api.anthropic.com", "like": "sk-ant-api..."},
+    "xai": {"key": "XAI_API_KEY", "shape": r"xai-[-_A-Za-z0-9]{20,}", "base": "https://api.x.ai/v1", "like": "xai-...", "model": "grok-4.6"},
+    "openrouter": {"key": "OPENROUTER_API_KEY", "shape": r"sk-or-[-_A-Za-z0-9]{20,}", "base": "https://openrouter.ai/api/v1", "like": "sk-or-..."},
+    "openai-api": {"key": "OPENAI_API_KEY", "shape": r"sk-(?!ant-|or-)[-_A-Za-z0-9]{20,}", "base": "https://api.openai.com/v1", "like": "sk-..."}}
 
 
-def model_setup(root, start=True):
-    """(model settings for the test home, extra environment, plain description). Never prints or stores a key."""
+def read_env(path):
+    """A .env file, one line at a time, so that a blank value is blank and can never take the next line. Later lines win."""
+    got = {}
+    try: text = path.read_bytes().decode("utf-8-sig", "replace")
+    except OSError: return got
+    for line in re.split(r"\r\n|\n|\r", text):
+        m = re.match(r"[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(.*)$", line)
+        if not m: continue
+        v = m.group(2).strip()
+        if v[:1] in ("'", '"'):
+            end = v.find(v[0], 1); v = v[1:end] if end > 0 else ""
+        else:
+            v = re.sub(r"(^|\s)#.*$", "", v).strip()
+        got[m.group(1)] = v
+    return got
+
+
+def fits(prov, key):
+    return bool(re.fullmatch(PROVIDERS[prov]["shape"], key or ""))
+
+
+def sign_ins(root, held, conf):
+    """How the owner's Hermes may reach Anthropic without a key. Looks only at which files and names exist, never inside."""
+    claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / ".credentials.json"
+    seen = [what for there, what in ((any(conf.get(k) for k in ("api_key", "key_env", "key_cmd")), "a key set with the model in Hermes' settings"), (held.get("ANTHROPIC_TOKEN") or held.get("CLAUDE_CODE_OAUTH_TOKEN"), "a sign-in token in Hermes' .env"),
+            ((root / ".anthropic_oauth.json").exists(), "Hermes' own Anthropic sign-in"), ((root / "auth.json").exists(), "Hermes' saved sign-ins, which may hold one"), (claude.exists(), "Claude Code's sign-in on this computer, which Hermes borrows by default")) if there]
+    return "Hermes can be using: %s. This test doesn't borrow a sign-in, because renewing it here could sign the owner out." % ("; ".join(seen) or "no sign-in found")
+
+
+def model_setup(root, start=True, use=None, name=None):
+    """(model settings for the test home, its one key, plain description). Never prints or stores a key."""
     code, out = run(["config", "get", "model", "--json"], env=OWN)
     try:
         m = json.loads(out[out.index("{"):out.rindex("}") + 1])
     except ValueError:
         m = {"default": out.strip().strip('"')}
+    held = read_env(root / ".env")
+    SECRETS.update(v for k, v in list(held.items()) + list(os.environ.items()) if len(v) > 7 and re.search(r"(?i)KEY|TOKEN|SECRET|PASSW", k) and not re.search(r"(?i)PATH|DIR$|FILE$|SOCK", k))
+    signed = use == "xai-sign-in"                        # the owner's own Hermes holds and renews it, so nobody is signed out
+    if signed:
+        m = {"provider": "xai-oauth", "default": name or PROVIDERS["xai"]["model"]}
+    elif use:
+        if use not in PROVIDERS: return None, {}, "--use knows only: xai-sign-in, " + ", ".join(PROVIDERS)
+        m = {"provider": use, "default": name or PROVIDERS[use].get("model") or (m.get("default") if m.get("provider") == use else None)}
+        if not m["default"]: return None, {}, "--use %s also needs --model" % use
+    elif name:
+        m = dict(m, default=name)
     prov, base = str(m.get("provider") or "auto").lower(), str(m.get("base_url") or "")
     keep = {k: m[k] for k in ("default", "context_length") if m.get(k)}
-    if re.search(r"//(localhost|127\.|\[::1\]|192\.168\.|10\.)", base):
+    if re.match(r"https?://(localhost|127\.[\d.]+|\[::1\]|192\.168\.[\d.]+|10\.[\d.]+)(:\d+)?(/|$)", base):
         return dict(keep, provider="custom", base_url=base, api_key="none"), {}, "local model %s at %s" % (keep.get("default"), base)
-    env_file = root / ".env"
-    held = dict(re.findall(r"^\s*([A-Z0-9_]+)\s*=\s*[\"']?([^\s\"'#]+)", env_file.read_text(encoding="utf-8", errors="replace"), re.M)) if env_file.exists() else {}
-    name = KEYS.get(prov)
-    key = (os.environ.get(name) or held.get(name)) if name else None
-    if key:
-        return dict(keep, provider=prov, **({"base_url": base} if base else {})), {name: key}, "%s through the key Hermes already has" % prov
+    if prov in PROVIDERS:
+        p = PROVIDERS[prov]; var = p["key"]; key = held.get(var) or os.environ.get(var, "").strip()
+        if base and base.rstrip("/") not in (p["base"], p["base"] + "/v1", re.sub(r"/v1$", "", p["base"])):
+            return None, {}, "the model's address in Hermes' settings isn't %s's own, so the key stays here" % prov
+        if fits(prov, key):
+            return dict(keep, provider=prov), {var: key}, "%s, with the key Hermes already has in %s" % (prov, var)
+        why = "%s doesn't look like one of %s's keys (%s), so it was not sent anywhere" % (var, prov, p["like"]) if key else "%s is blank" % var if var in held else "there is no %s" % var
+        if prov == "anthropic": why += ". " + sign_ins(root, held, m)
+        other = [PROVIDERS[x]["key"] for x in PROVIDERS if x != prov and fits(x, held.get(PROVIDERS[x]["key"]))]
+        if other: why += " Hermes does hold a good-looking %s." % " and ".join(other)
+        if "XAI_API_KEY" in other: why += " To test on xAI instead: add --use xai."
+        if prov == "anthropic": why += " With an xAI sign-in in Hermes (SuperGrok or X Premium+): add --use xai-sign-in."
+        if not prov.startswith("xai") or key or use: return None, {}, why      # a blank xAI key can mean a sign-in
     status = run(["proxy", "status"], env=OWN)[1]
-    for up in (["xai"] if prov.startswith("xai") else ["nous"] if prov.startswith("nous") or prov == "auto" else []):
+    for up in (["xai"] if prov.startswith("xai") else ["nous"] if prov.startswith("nous") or prov == "auto" else []) if signed or not use else []:
         if not start:
             return dict(keep), {}, "%s sign-in, through Hermes' own local proxy. Proxy status: %s" % (up, status[:300])
+        if re.search(r"(?im)^\s*\[%s\s*\].*not logged in" % up, status): return None, {}, "Hermes has no %s sign-in" % {"xai": "xAI", "nous": "Nous"}[up]
         global PROXY
         PROXY = subprocess.Popen([HERMES, "proxy", "start", "--provider", up, "--port", "8747"], env=OWN, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(8); tok = root / "proxy_token"
         if PROXY.poll() is None and tok.exists():
-            return dict(keep, provider="custom", base_url="http://127.0.0.1:8747/v1", api_key=tok.read_text(encoding="utf-8").strip()), {}, \
+            return dict(keep, provider="custom", base_url="http://127.0.0.1:8747/v1", api_key=tok.read_text(encoding="utf-8").strip(),
+                        **({"api_mode": "codex_responses"} if up == "xai" else {})), {}, \
                 "%s sign-in, through Hermes' own local proxy" % up
         return None, {}, "Hermes' local proxy for %s didn't start: %s" % (up, status[:300])
-    return None, {}, "the model provider is %r, which this test can't borrow safely" % prov
+    return None, {}, why if prov in PROVIDERS else "the model provider is %r, which this test can't borrow safely" % prov
+
+
+def trouble(status, said):
+    """What a refusal means, in words the owner can act on. Providers use the same numbers for different things, so their words go first."""
+    if re.search(r"(?i)credit balance|insufficient[ _](credit|quota|fund|balance)|exceeded your current quota|(any|no|out of|all available) credits|payment required", said) or status == 402: return "NO CREDIT LEFT"
+    if re.search(r"(?i)usage limit|rate.?limit|spending limit|too many requests|limit reached", said) or status == 429: return "LIMIT REACHED"
+    if re.search(r"(?i)(invalid|incorrect|wrong|expired)[ \w-]*(x-api-key|api.?key|token|credential)", said) or status == 401: return "WRONG KEY"
+    return "WRONG MODEL" if status == 404 else "NOT ALLOWED" if status == 403 else "PROVIDER TROUBLE" if status >= 500 else "REFUSED"
+
+
+class Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k): return None     # a key never follows a redirect to another address
+
+
+def how_named(model):
+    return "xAI or Nous, through Hermes' proxy," if ":8747/" in str(model.get("base_url")) else "the local model"
+
+
+def probe(model, extra):
+    """(it answered, what happened). One question of a few words, straight to the provider, before anything is built."""
+    prov, name = model.get("provider"), model.get("default"); p = PROVIDERS.get(prov)
+    key = extra.get(p["key"]) if p else model.get("api_key"); base = p["base"] if p else str(model.get("base_url") or "").rstrip("/")
+    if p and not fits(prov, key): return False, "that isn't one of %s's keys, so nothing was sent" % prov
+    body = {"model": name, "messages": [{"role": "user", "content": "Reply with one word: ready"}], "max_completion_tokens" if prov == "openai-api" else "max_tokens": 16}
+    if prov == "anthropic": url, head = base + "/v1/messages", {"x-api-key": key, "anthropic-version": "2023-06-01"}
+    elif model.get("api_mode") == "codex_responses": url, head, body = base + "/responses", {"authorization": "Bearer %s" % key}, {"model": name, "input": body["messages"], "store": False}
+    else: url, head = base + "/chat/completions", {"authorization": "Bearer %s" % key}
+    t1 = time.time()
+    try:
+        with urllib.request.build_opener(Stay).open(urllib.request.Request(url, json.dumps(body).encode(), dict(head, **{"content-type": "application/json", "user-agent": "live-test"})), timeout=90) as r:
+            json.loads(r.read()); return True, "%s answered in %.1f s" % (name, time.time() - t1)
+    except urllib.error.HTTPError as e:
+        said = clean_text(re.sub(r"\s+", " ", e.read(4000).decode("utf-8", "replace"))); wait = e.headers.get("retry-after")
+        return False, "%s: %s said HTTP %d: %s%s" % (trouble(e.code, said), prov if p else how_named(model), e.code, said[:300], " Try again in %s seconds." % wait if wait else "")
+    except (OSError, ValueError) as e:
+        return False, "NO CONNECTION: %s couldn't be reached: %s" % (prov if p else how_named(model), clean_text(e)[:200])
 
 
 def fingerprint(root):
@@ -445,7 +547,7 @@ def owner(call, **args):
     """A click on the dashboard, made through the dashboard's own code. The passkey is a software one."""
     f = W / "owner.py"; f.write_text(OWNER, encoding="utf-8")
     p = subprocess.run([sys.executable, str(f), str(HOME / "plugins" / "ceo-pack"), call, json.dumps(args), str(W / "testkey.bin")],
-                       env=ENV, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, cwd=str(W))
+                       env=dict(bare(ENV), HERMES_HOME=str(HOME)), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, cwd=str(W))
     out = (p.stdout + p.stderr).strip(); log("owner click:", call, "->", out[-400:])
     return "OWNER-OK" in out, out
 
@@ -688,7 +790,8 @@ PARTS = {"073": part_073, "080": part_080, "again": lambda: (install("0.8.0"), a
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("what", choices=["check", "setup", "run", "clean"]); ap.add_argument("--keep", action="store_true")
-    ap.add_argument("--repo", default=REPO); ap.add_argument("--only", default="073,080,rollback"); a = ap.parse_args()
+    ap.add_argument("--repo", default=REPO); ap.add_argument("--only", default="073,080,rollback")
+    ap.add_argument("--use", help="xai, or xai-sign-in"); ap.add_argument("--model", help="another model name"); a = ap.parse_args()
     REPO_URL = a.repo; W.mkdir(parents=True, exist_ok=True)
     if a.what == "clean": sys.exit(0 if clean() else 1)
     if a.what != "check":                                # a fresh log each run; the last one is kept beside it
@@ -697,18 +800,29 @@ if __name__ == "__main__":
             except OSError: pass                         # not there, or open in another window: then it is added to
     root = owner_home()
     if HOME.resolve() == root.resolve() or root.resolve() in HOME.resolve().parents: sys.exit("The test home is inside the owner's Hermes home, so I stopped.")
+    had_token = (root / "proxy_token").exists()
+
+    def proxy_off():
+        if PROXY: PROXY.terminate()
+        if PROXY and not had_token and (root / "proxy_token").exists(): (root / "proxy_token").unlink()
+
     if a.what == "check":
-        m, extra, how = model_setup(root, start=False); print(clean_text(" ".join(map(str, ("Hermes:", HERMES, "| home:", root, "| model:", (m or {}).get("default"), "|", how))))); sys.exit()
+        try:
+            model, extra, how = model_setup(root, use=a.use, name=a.model); ok, said = probe(model, extra) if model else (False, "nothing was sent")
+        finally: proxy_off()
+        print(clean_text("Hermes: %s\nHome: %s\nModel: %s\nReached by: %s\n%s: %s" % (HERMES, root, (model or {}).get("default") or "none", how, "READY" if ok else "NOT READY", said))); sys.exit(0 if ok else 1)
     if homes(): log("Clearing what an earlier run left first."); clean()
     if HOME.exists(): sys.exit("%s is still there and could not be removed." % HOME)
-    had_token = (root / "proxy_token").exists()
     for d in (OFFICE / "payments", HOME): d.mkdir(parents=True, exist_ok=True)
     (HOME / MARK).write_text("A test folder made by myceo_live_test.py. Safe to delete.\n", encoding="utf-8")
     try:
-        before = fingerprint(root); model, extra, how = model_setup(root); log("model:", (model or {}).get("default"), "|", how)
+        before = fingerprint(root); model, extra, how = model_setup(root, use=a.use, name=a.model); log("model:", (model or {}).get("default"), "|", how)
         if not model: raise Stop("No model to test with: " + how)
-        ENV.update(extra); SECRETS.update(v for v in list(extra.values()) + [model.get("api_key")] if v and len(v) > 7)
-        settings(model); make_shop(); setup(model); first_answer(model, a.repo == REPO)
+        SECRETS.update(v for v in list(extra.values()) + [model.get("api_key")] if v and len(v) > 7)
+        ok, said = probe(model, extra)
+        if not check("The model answers before anything is built", ok, said): raise Stop("The model can't be used, so nothing was built: " + said)
+        settings(model); make_shop(); setup(model); ENV.update(extra)     # the key joins only once the building is done
+        first_answer(model, a.repo == REPO)
         for part in a.only.split(",") if a.what == "run" else []:
             try: PARTS[part]()
             except Stop: raise
@@ -720,7 +834,6 @@ if __name__ == "__main__":
     except Exception:
         why_not("the test script itself failed"); check("The run got to the end", False, traceback.format_exc()[-600:])
     finally:
-        if PROXY: PROXY.terminate()
-        if PROXY and not had_token and (root / "proxy_token").exists(): (root / "proxy_token").unlink()
+        proxy_off()
         if not a.keep: clean()
     n = sum(r["pass"] for r in RESULTS); log("DONE %d of %d passed in %d min. Results: %s" % (n, len(RESULTS), (time.time() - T0) / 60, W / "results.json"))

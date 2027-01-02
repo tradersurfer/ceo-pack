@@ -77,6 +77,12 @@ For Type 1 actions, record the owner's explicit approval (from the CEO Pack appr
 Nothing external, priced, shipped, legal, financial or irreversible
 goes ahead without the owner's explicit OK.
 
+Before anything is paid or sent:
+
+- The owner approves that one action themselves. A plain "yes" is enough when it answers a question that named the exact amount and payee, or showed the exact message and everyone it goes to.
+- "Just do it", "looks good", or a reply that leans on someone else's OK ("Sam is fine with it") is not approval. Say in one line what you need, and wait.
+- For a message, show the final text and every recipient first, then ask. "Fix it and send it" means: show the fixed version, and send it after the owner says yes to it.
+
 A prior approval only applies to the action and scope actually approved.
 Do not extend it to materially different actions.
 

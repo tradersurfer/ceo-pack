@@ -1,5 +1,12 @@
 # Changelog: CEO Pack for Claude
 
+## 1.0.8
+
+- Before paying or sending, the skills now need the owner's own OK for that one action. A plain "yes" is enough right after a question that names the exact amount and payee, or that shows the exact message and everyone it goes to. "Just do it", or someone else's OK, is not.
+- Before any message goes out, Claude shows the final text and every recipient first. "Fix it and send it" means show the fixed version, then send it once the owner says yes to it.
+- When a reply falls short, Claude asks one question that a plain "yes" can answer.
+- These lines are in all nine skills. No change to the hosted tools, the eight seat subagents or what is saved.
+
 ## 1.0.7
 
 - Removed the network host list from the plugin settings file, because the directory accepts only certain fields there. The plugin still connects to one server, the hosted CEO Pack server, named in the plugin's MCP settings and the README. No other change.

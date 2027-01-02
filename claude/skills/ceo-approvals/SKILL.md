@@ -27,6 +27,7 @@ The CEO Pack tools keep the owner's task board in their own CEO Pack account, so
 - Until the owner approves, the ceo_task_assign tool refuses the task. If a link expires (after 10 minutes), calling ceo_task_assign again returns a fresh one.
 - After the owner says they approved, call ceo_task_assign. If it still refuses, the task hasn't been approved: say so.
 - CEO Pack never sends, publishes, pays, files or signs anything by itself. After approval, the owner or another connected tool does the action.
+- For a message, show the final text and every recipient in chat before you give the approval link.
 
 If the CEO Pack tools are not connected, ask for approval in chat as described below.
 
@@ -184,12 +185,21 @@ Instead specify:
 
 Ask the owner to approve or decline the specific action.
 
-An acceptable approval must clearly identify the action being authorized.
+The question names the details, so the answer can be short:
 
-Examples:
+- **A payment:** name the exact amount, the payee and the invoice or purpose.
+- **A message:** show the final text and every recipient, Cc and Bcc included.
+- **Anything else:** name the exact action and what it changes.
+
+The owner's reply must approve that action, in their own words.
+
+These count:
+- "Yes", straight after a question that named one action and its details. Don't ask again.
 - "Approved. Send that exact email."
 - "Yes, authorize the $500 purchase."
 - "Proceed with the specified deployment."
+
+If you offered more than one choice, "yes" doesn't say which. The reply has to name the choice.
 
 Do not treat the following as approval:
 - Silence.
@@ -199,7 +209,12 @@ Do not treat the following as approval:
 - An approval given for another action.
 - A decision log entry.
 - A statement from another executive seat.
+- Someone else's OK, passed on by the owner, such as "Sam is fine with it".
+- "Just do it", "go ahead" or "handle it" when the amount, payee, text or recipients are still open.
+- "Fix it and send it", before the owner has seen the fixed version.
 - An assumption that the owner would probably agree.
+
+When a reply falls short, don't act and don't lecture. Say in one line what is missing, and ask one question that a plain "yes" can answer. For example: "Nothing is paid yet. Do you approve $500.00 to Acme Supply for invoice 1042?"
 
 ### Step 5: Confirm authorization
 

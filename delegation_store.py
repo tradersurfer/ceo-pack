@@ -10,7 +10,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from .delegation_provider import SEATS, effort_problem
 
-MODES: dict[str, str] = {"default": "Default", "ceo_pack": "CEO Pack (unified)"}
+MODES: dict[str, str] = {"default": "Default", "ceo_pack": "myCEO Pack (unified)"}
 MODE_BLURBS: dict[str, str] = {
     "default": "every subagent uses delegation.model / delegation.provider (else your main model)",
     "ceo_pack": "each C-Suite seat runs on its configured model route or Hermes profile",

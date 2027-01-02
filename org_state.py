@@ -131,5 +131,5 @@ def is_on(db_path: Optional[str] = None) -> bool:
     return load(db_path)["ceo_on"]
 
 
-OFF_MESSAGE = ("CEO Pack is off for your whole org, in every seat. "
+OFF_MESSAGE = ("myCEO Pack is off for your whole org, in every seat. "
                "The owner turns it back on with /ceo on.")

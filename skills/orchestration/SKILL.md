@@ -1,6 +1,6 @@
 # Orchestration
 
-This is the core of CEO Pack. Do not skip steps.
+This is the core of myCEO Pack. Do not skip steps.
 
 1. Brief with `ceo_brief`: goal, decision needed, approval gate.
 2. Route with `ceo_route`: one seat per workstream, by domain.

@@ -156,7 +156,7 @@ chat client.
 ### `GET /` — health
 | | |
 |---|---|
-| Output | `{"plugin": "ceo-pack", "version": "0.7.2", "status": "ok"}` |
+| Output | `{"plugin": "ceo-pack", "version": "0.7.3", "status": "ok"}` |
 | Source | Static. |
 
 ### `GET /summary` — headline counts

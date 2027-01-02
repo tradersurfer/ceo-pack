@@ -18,6 +18,11 @@
   - **Faster on big boards.** At 20,000 tasks: seat activity 234 ms to 11 ms, recent history 66 ms to under 1 ms.
   - New dashboard routes: `GET /business-review`, `GET /decisions`, `POST /decisions/{id}/answer`, `GET /runs/{id}/board-cards`, `POST /runs/{id}/board-confirm`. New fields on `/summary`, `/runs`, `/approvals` and `/brief/daily`.
   - New tables `decisions` and `board_requests` and one index; nothing is removed and the registry's schema version is unchanged. 29 tools, 40 commands.
+
+## 0.7.3: approve with a passkey, and blocking
+
+The name is now **myCEO Pack**. The plugin id, commands, settings and saved data keep `ceo-pack`, so installs update as before. This is 0.7.2 plus the passkey and blocking work below and the new name; nothing else. Both are off until the owner sets them up.
+
 - **Install fixes.** A made-up command in a test made Hermes' install scanner reject `main` without `--force`; it's reworded.
 - **Stage 2, part 3: blocking.** Off by default. The owner switches it on and off with a passkey on the Approvals tab.
   - While it's on, a Type 1 call runs only once the owner's passkey approved that exact call: once, within 10 minutes. Everything else Type 1 is stopped, and the policy is always `strict`. Reads, CEO Pack's own tools and allow-listed tools keep working.

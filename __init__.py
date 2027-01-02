@@ -48,7 +48,7 @@ _SKILL_DESCRIPTIONS = {
     "q4-closeout": "Use when the owner talks about closing out the year, year-end books, Q4, or year-end filings for the business.",
     "orchestration": "Use when the owner wants to plan, organize or run a business goal (a launch, campaign, hire, pricing change, the week) across several jobs.",
     "model-selection": "Use when the owner asks which AI model to use for a business job, or wants to save money on models.",
-    "ceo-pack-usage": "Use when the owner talks about running their business: plans, owners, tasks, checks, decisions, closeouts. They don't need to say CEO Pack or type a command.",
+    "ceo-pack-usage": "Use when the owner talks about running their business: plans, owners, tasks, checks, decisions, closeouts. They don't need to say myCEO Pack or type a command.",
 }
 
 _GATE_OBSERVER = None  # gate._on_pre_tool_call, bound in register()
@@ -601,7 +601,7 @@ def _tool_prompt(tool, instruction, raw):
     them, and only then calls the tool — it never gets a bare pointer.
     """
     return (
-        f"CEO Pack: {instruction} "
+        f"myCEO Pack: {instruction} "
         f"{_CONTEXT_LINE} "
         f"Then call {tool} with what you found. "
         "If something required is missing, ask ONE short question for it, "
@@ -786,7 +786,7 @@ def _ceo_setup(args=""):
     if notes:
         parts.append("Who sits where: " + "; ".join(notes) + ".")
     if unbound:
-        parts.append("Still open: %s. Nothing was created for %s. Open CEO Pack in your Hermes "
+        parts.append("Still open: %s. Nothing was created for %s. Open myCEO Pack in your Hermes "
                      "dashboard and press \"Give it an agent\" on %s to link or create one." % (
                          ", ".join(unbound), "it" if len(unbound) == 1 else "them",
                          "that seat" if len(unbound) == 1 else "each seat"))
@@ -794,7 +794,7 @@ def _ceo_setup(args=""):
         parts.append("These need a look: " + "; ".join(failed) + ".")
     if need:
         parts.append(
-            "One last thing: %s still need CEO Pack. Open CEO Pack in your Hermes dashboard and press "
+            "One last thing: %s still need myCEO Pack. Open myCEO Pack in your Hermes dashboard and press "
             "\"Get connected\". It shows the Hermes command to run for each one, and checks them off as they "
             "come online." % ("1 of your agents" if len(need) == 1 else "%d of your agents" % len(need)))
     elif not failed and not unbound:
@@ -900,7 +900,7 @@ def _ceo_command(raw_args, session_key=None, **_session_ctx):
 
 def _q4_command(raw_args):
     return (
-        "CEO Pack Q4 closeout: first work out the year from the user's "
+        "myCEO Pack Q4 closeout: first work out the year from the user's "
         "words (this year if they did not say), then use "
         "q4_closeout_checklist with that year, then assign CFO (books/tax "
         "prep), CLO (entity/filings), COO/Hermes (coordination), and CRO "

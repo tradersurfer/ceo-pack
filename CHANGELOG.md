@@ -4,6 +4,7 @@
 
 The name is now **myCEO Pack**. The plugin id, commands, settings and saved data keep `ceo-pack`, so installs update as before. This is 0.7.2 plus the passkey and blocking work below and the new name; nothing else. Both are off until the owner sets them up.
 
+- **Passkeys work on a real install.** Setting one up failed with a server error in the real dashboard, because a file was loaded too late. The page now also says how to open the dashboard at `localhost` (Hermes signs in one tab at one address), and gives the exact command for the strict gate policy.
 - **Install fixes.** A made-up command in a test made Hermes' install scanner reject `main` without `--force`; it's reworded.
 - **Stage 2, part 3: blocking.** Off by default. The owner switches it on and off with a passkey on the Approvals tab.
   - While it's on, a Type 1 call runs only once the owner's passkey approved that exact call: once, within 10 minutes. Everything else Type 1 is stopped, and the policy is always `strict`. Reads, CEO Pack's own tools and allow-listed tools keep working.

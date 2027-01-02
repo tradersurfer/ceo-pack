@@ -89,6 +89,12 @@ try:
             import gate_paths as _gate_paths
         except Exception:
             _gate_paths = None
+        # The plugin folder leaves sys.path below, so a module that tasks.py
+        # or orchestration.py imports inside a function must be loaded here,
+        # or the first call that needs it fails in a real dashboard.
+        import plain_words as _plain_words  # noqa: F401
+        import webauthn as _webauthn  # noqa: F401
+        import hermes_host as _hermes_host  # noqa: F401
     finally:
         sys.path.remove(str(_PLUGIN_ROOT))
 except Exception:
@@ -900,7 +906,8 @@ def _block_blockers(cfg: dict) -> list:
     running agent's snapshot; the gate forces ``strict`` once signed."""
     out = []
     if cfg.get("policy") != "strict":
-        out.append("Set the gate policy to strict in your myCEO Pack settings (gate_policy: strict), then restart Hermes.")
+        out.append("Set the gate policy to strict: run hermes config set plugins.entries.ceo-pack.settings.gate_policy strict "
+                   "in a terminal, then restart Hermes.")
     elif cfg.get("can_block") is not True:
         out.append("Restart Hermes, so your agent runs this version of myCEO Pack.")
     profiles = _seats.seat_install_profiles() if _seats is not None else []

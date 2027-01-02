@@ -1,7 +1,7 @@
 {
   "name": "ceo-pack",
   "displayName": "CEO Pack",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "An AI C-suite for business owners. Nine skills and eight executive seat subagents (CEO, CFO, COO, CTO, CMO, CLO, Chief of Staff and CRO) turn what you need into a plan, give each job to the right seat and check the work before calling it done. Hosted CEO Pack tools save your task board to your own CEO Pack account once you sign in. Anything external, priced, legal, financial or irreversible stops for your approval first.",
   "author": {
     "name": "tradersurfer"

@@ -7,15 +7,15 @@ Your AI C-suite inside Hermes. Say what your business needs in plain words — t
 > Created by **tradersurfer93**. Community plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) by [Nous Research](https://nousresearch.com). MIT licensed.
 
 <p align="center">
-  <img src="./assets/ceo-pack-cover-v073.webp" alt="myCEO Pack cover — an AI C-suite inside Hermes" width="100%" />
+  <img src="./assets/ceo-pack-cover-v080.webp" alt="myCEO Pack cover — an AI C-suite inside Hermes" width="100%" />
 </p>
 
 <p align="center">
-  <strong>v0.7.3 · Hermes 1.0+ (Olympus) · Dashboard + chat bin + Desktop page · 29 tools</strong>
+  <strong>v0.8.0 · Hermes 1.0+ (Olympus) · Dashboard + chat bin + Desktop page · 29 tools</strong>
 </p>
 
 <p align="center">
-  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.7.3-orange" alt="Version 0.7.3" /></a>
+  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.8.0-orange" alt="Version 0.8.0" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license" /></a>
   <a href="https://github.com/NousResearch/hermes-agent"><img src="https://img.shields.io/badge/built%20for-Hermes%20Agent-yellow" alt="Built for Hermes Agent" /></a>
   <a href="https://github.com/tradersurfer/ceo-pack"><img src="https://img.shields.io/badge/tier-community-blue" alt="Community tier" /></a>
@@ -66,7 +66,7 @@ myCEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent w
 - "Today" is your computer's date. `/daily-brief 2026-12-01` shows another day.
 - To get it every morning, ask your agent to schedule it with Hermes' own scheduled jobs, if they're on where you chat. myCEO Pack never creates a schedule itself.
 
-**Coming next: a business review, and work that can't go missing.** (On the v0.8.0 branch, not released.)
+**New in v0.8.0: a business review, and work that can't go missing.**
 
 - Say "give me the monthly review" or "what's slowing us down?", or type `/ceo-review` (`week`, `month`, `quarter` or a number of days). It counts what got delivered and how much was on time against the period before, where the time went, which seat is carrying too much, and what is about to be late and why. It makes no model call.
 - Add the money when you want it: end the command with a spreadsheet, like `/ceo-review month C:\Books\sales.xlsx`. It reads that one .xlsx or .csv for that review, keeps nothing from it, and says which columns it used and which rows it left out. No agent can hand it a file; only you can. Without a file, the review is about work, not sales or cash.

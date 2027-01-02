@@ -300,7 +300,7 @@ def _now_iso() -> str:
 
 @router.get("/")
 def health():
-    return {"plugin": "ceo-pack", "version": "0.7.3", "status": "ok"}
+    return {"plugin": "ceo-pack", "version": "0.8.0", "status": "ok"}
 
 
 @router.get("/summary")

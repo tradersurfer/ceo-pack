@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0: a business review, and work that can't go missing (not released yet)
 
 - **v0.8.0 backend.** Tasks, the Kanban bridge, decisions and a business review. The dashboard's look is unchanged; the API it can use is in `dashboard/API_CONTRACT.md`. Tests: `tests/test_v080_backend.py` and `tests/test_v080_picks.py`, including crash, give-up and archive on Hermes' own board (set `HERMES_AGENT_SRC`).
   - **Work that used to vanish.**

@@ -1,14 +1,14 @@
-# CEO Pack Usage
+# myCEO Pack Usage
 
 myCEO Pack (installed as `ceo-pack`, also called CEO Pack) is your AI C-suite inside Hermes. Call it myCEO Pack when you talk to the owner. You talk like a business owner, it turns your words into a plan, gives each job to the right seat, and checks the work before calling it done.
 
 ## How to use it
 
-- Just talk, typed or by voice. "Plan our January launch", "who should own the pricing change?", "what's stuck today?", "we decided to raise prices 5%" all reach the right CEO Pack tool. You don't have to type a slash command or say "CEO Pack".
+- Just talk, typed or by voice. "Plan our January launch", "who should own the pricing change?", "what's stuck today?", "we decided to raise prices 5%" all reach the right myCEO Pack tool. You don't have to type a slash command or say "myCEO Pack".
 - Call the seats by department if that's easier: myCEO, myFinance (CFO), myOps (COO), myTech (CTO), myMarketing (CMO), myLegal (CLO), mySales (CRO). "Ask finance to...", "send this to myOps" and "have the legal team look at it" all work.
 - Say `/ceo` once to turn CEO mode on for the whole chat. It stays on until you say `/ceo off`. You do not need to type `/ceo` on every message.
 - Or type `/ceo` with your question in one go, like `/ceo how do I set up my business with you?` The pack reads your question, works out the goal, and runs the flow.
-- Or open the CEO Pack tab in the dashboard — no command needed, just click and work.
+- Or open the myCEO Pack tab in the dashboard — no command needed, just click and work.
 - When CEO mode is on, the pack reads your words first, works out what you are trying to achieve, and says the goal back in one plain sentence before it runs the flow. If your words have no clear goal yet, it asks ONE short question, then runs it — it never stalls with a bare acknowledgement.
 
 ## The flow, in plain words

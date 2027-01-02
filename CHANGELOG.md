@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.7.3: approve with a passkey, and blocking
+
+The name is now **myCEO Pack**. The plugin id, commands, settings and saved data keep `ceo-pack`, so installs update as before. This is 0.7.2 plus the passkey and blocking work below and the new name; nothing else. Both are off until the owner sets them up.
 
 - **Install fixes.** A made-up command in a test made Hermes' install scanner reject `main` without `--force`; it's reworded.
 - **Stage 2, part 3: blocking.** Off by default. The owner switches it on and off with a passkey on the Approvals tab.

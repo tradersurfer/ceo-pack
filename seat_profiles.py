@@ -322,7 +322,7 @@ def provision(seat: str, display_name: str = "", business_name: str = "",
     if share_keys and not _launch_is_root():
         return {"seat": canon, "outcome": "error",
                 "error": "Sharing API keys only works from your main Hermes profile. Create the seat "
-                         "without sharing, or open CEO Pack from your main profile."}
+                         "without sharing, or open myCEO Pack from your main profile."}
     profile_provision, profiles = host
     name = DEFAULT_NAMES[canon]
     try:
@@ -332,7 +332,7 @@ def provision(seat: str, display_name: str = "", business_name: str = "",
         disp = (orch.get_seat_display(canon) or {}).get("display_name") or display_name
         request = profile_provision.ProfileCreateRequest(
             name=name,
-            description="CEO Pack %s seat" % canon,
+            description="myCEO Pack %s seat" % canon,
             soul=seat_soul(canon, disp or "", business_name or orch.INSTALL.get("business_name", "")),
             alias=False,                       # no wrapper script on the user's PATH
             mirror_credentials=bool(share_keys),  # API keys + model only when the owner opted in

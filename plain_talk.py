@@ -161,11 +161,11 @@ def build_context(user_message, is_on: bool = True) -> Optional[str]:
     hits = match(text)
     if not hits:
         return None
-    lines = ["CEO Pack (plain talk): the owner's words read like a request for "
+    lines = ["myCEO Pack (plain talk): the owner's words read like a request for "
              + "; or ".join(f"{label} (`{tool}`)" for tool, label in hits) + "."]
     lines.append(
-        "If that's what they mean, use that CEO Pack tool now. They don't need to type a "
-        "command or say \"CEO Pack\". Work out the inputs from their words and ask one short "
+        "If that's what they mean, use that myCEO Pack tool now. They don't need to type a "
+        "command or say \"myCEO Pack\". Work out the inputs from their words and ask one short "
         "question only if something required is missing. If it isn't what they mean, ignore this note."
     )
     if _APPROVAL_WORDS.search(text):

@@ -3691,7 +3691,7 @@ function injectStyle() {
 
 export default {
   id: ID, // must match the folder name
-  name: 'CEO Pack',
+  name: 'myCEO Pack',
   register(ctx) {
     rest = ctx.rest
     pluginCtx = ctx
@@ -3708,14 +3708,14 @@ export default {
       id: 'nav',
       area: SIDEBAR_NAV_AREA,
       order: 60,
-      data: { path: '/ceo-pack', label: 'CEO Pack', codicon: 'organization' },
+      data: { path: '/ceo-pack', label: 'myCEO Pack', codicon: 'organization' },
     })
     ctx.register({
       id: 'open',
       area: PALETTE_AREA,
       data: {
         id: 'ceo-pack.open',
-        label: 'Open CEO Pack',
+        label: 'Open myCEO Pack',
         keywords: ['ceo', 'ceo pack', 'dashboard', 'executive', 'tasks'],
         run: () => host.navigate('/ceo-pack'),
       },

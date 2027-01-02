@@ -1,19 +1,21 @@
-# CEO Pack
+# myCEO Pack
 
 Your AI C-suite inside Hermes. Say what your business needs in plain words — the pack turns it into a plan, gives each job to the right seat, checks the work before calling it done, and stops for your approval before anything big, priced, or hard to undo.
+
+> Formerly CEO Pack. Only the name changed: it still installs as `ceo-pack`, and every command stays the same.
 
 > Created by **tradersurfer93**. Community plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) by [Nous Research](https://nousresearch.com). MIT licensed.
 
 <p align="center">
-  <img src="./assets/ceo-pack-cover-v072.webp" alt="CEO Pack cover — an AI C-suite inside Hermes" width="100%" />
+  <img src="./assets/ceo-pack-cover-v073.webp" alt="myCEO Pack cover — an AI C-suite inside Hermes" width="100%" />
 </p>
 
 <p align="center">
-  <strong>v0.7.2 · Hermes 1.0+ (Olympus) · Dashboard + chat bin + Desktop page · 24 tools</strong>
+  <strong>v0.7.3 · Hermes 1.0+ (Olympus) · Dashboard + chat bin + Desktop page · 24 tools</strong>
 </p>
 
 <p align="center">
-  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.7.1-orange" alt="Version 0.7.1" /></a>
+  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.7.3-orange" alt="Version 0.7.3" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license" /></a>
   <a href="https://github.com/NousResearch/hermes-agent"><img src="https://img.shields.io/badge/built%20for-Hermes%20Agent-yellow" alt="Built for Hermes Agent" /></a>
   <a href="https://github.com/tradersurfer/ceo-pack"><img src="https://img.shields.io/badge/tier-community-blue" alt="Community tier" /></a>
@@ -21,12 +23,12 @@ Your AI C-suite inside Hermes. Say what your business needs in plain words — t
 
 ## What it is
 
-CEO Pack is not a chat wrapper. It is an orchestration layer for Hermes: you talk like a business owner, and it briefs, routes, plans, assigns, calls tools one at a time, verifies, and logs decisions — with Hermes as COO and you as the boss.
+myCEO Pack is not a chat wrapper. It is an orchestration layer for Hermes: you talk like a business owner, and it briefs, routes, plans, assigns, calls tools one at a time, verifies, and logs decisions — with Hermes as COO and you as the boss.
 
 - **Session mode** — say `/ceo` once and CEO mode stays on for the whole chat. It reads your words, works out the goal, says it back in one plain sentence, then runs the flow on every business message until you say `/ceo off`. You never type `/ceo` on every message.
 - **Every answer is ELI5** — plain words a busy entrepreneur or business owner can follow. No jargon, short sentences, one idea at a time, and always what happens next.
-- **The dashboard tab** — click the CEO Pack tab (`/ceo-pack`, after Kanban) and watch the C-suite work: the org chart, a live activity feed, the task board, and the approval center. Seats active in the last 2 minutes pulse green with a LIVE label. Create, approve, reject, and assign from the UI — the same registry the chat tools use.
-- **The chat bar** — a slim bar along the bottom of the page, tied to the seat you click. Talk to any seat while you watch its work; history opens above it. Slash commands like `/ceo on` run as commands. A small **Safety** light says whether that seat's agent has CEO Pack watching its actions (it flags risky actions, and blocks them only if you turned blocking on). The bar fades when you're not using it.
+- **The dashboard tab** — click the myCEO Pack tab (`/ceo-pack`, after Kanban) and watch the C-suite work: the org chart, a live activity feed, the task board, and the approval center. Seats active in the last 2 minutes pulse green with a LIVE label. Create, approve, reject, and assign from the UI — the same registry the chat tools use.
+- **The chat bar** — a slim bar along the bottom of the page, tied to the seat you click. Talk to any seat while you watch its work; history opens above it. Slash commands like `/ceo on` run as commands. A small **Safety** light says whether that seat's agent has myCEO Pack watching its actions (it flags risky actions, and blocks them only if you turned blocking on). The bar fades when you're not using it.
 - **The Desktop page** — the same page as the web dashboard, chat bar included, running natively in Hermes Desktop (sidebar row + `/ceo-pack`). No iframe, no login wall, and it follows your Hermes theme.
 - **A persistent task registry** — every task and run lives in a local SQLite registry with UUID ids, an enforced lifecycle (proposed → approved → assigned → running → blocked/completed → verified), dependencies, and execution history. Unknown is shown as unknown — never a zero or an invented timestamp.
 - **Delegation you can configure from chat** — each seat runs on a model route or a Hermes profile route (`/ceo delegation`). The plugin never creates agents.
@@ -38,17 +40,17 @@ The full list of changes per version lives in the [changelog](./CHANGELOG.md).
 
 ## What's new in v0.7: your CEO board on Hermes Kanban
 
-**Just talk.** Typed or by voice, plain words reach the right CEO Pack tool. "Plan our January launch", "who should own the pricing change?", "what's stuck today?", "we decided to raise prices 5%" and "close out Q3" all work with no slash command, and you never have to say "CEO Pack". Approvals still happen only with `/task-approve` or in the dashboard.
+**Just talk.** Typed or by voice, plain words reach the right myCEO Pack tool. "Plan our January launch", "who should own the pricing change?", "what's stuck today?", "we decided to raise prices 5%" and "close out Q3" all work with no slash command, and you never have to say "myCEO Pack". Approvals still happen only with `/task-approve` or in the dashboard.
 
 **Departments, not acronyms.** Seats have plain names: myCEO, myFinance, myOps, myTech, myMarketing, myLegal and mySales (Chief of Staff stays). Say "ask finance to check the budget" or "send this to myOps" and it goes to the right seat.
 
-CEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent work board) runs it.
+myCEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent work board) runs it.
 
-- **`/ceo-board` (tool `ceo_board_start`)**, or just "put this on the board", turns a run's assigned tasks into Hermes Kanban cards: one per seat task, assigned to that seat's Hermes profile (or your main agent in one-agent mode), plus a **CEO brief** card that waits until every seat is done. It calls Hermes' own `kanban_create` through Hermes' public tool registry, so Hermes' handler writes the board; CEO Pack never opens Hermes' database. `ceo_board_plan` previews the cards without creating them.
+- **`/ceo-board` (tool `ceo_board_start`)**, or just "put this on the board", turns a run's assigned tasks into Hermes Kanban cards: one per seat task, assigned to that seat's Hermes profile (or your main agent in one-agent mode), plus a **CEO brief** card that waits until every seat is done. It calls Hermes' own `kanban_create` through Hermes' public tool registry, so Hermes' handler writes the board; myCEO Pack never opens Hermes' database. `ceo_board_plan` previews the cards without creating them.
 - **You read it before it runs (v0.7.2).** A card goes on the board only after you confirmed exactly that card: everything the agent is told, which agent runs it (and when that's a fallback because no agent is linked to the seat), and what it waits for. Confirming a goal covers its cards. For a run built in chat, type `/board-confirm <run_id>`. Confirming hands out the work; it approves no tool call or risky action.
 - **Order holds (v0.7.2).** A card waits on Hermes' board until the work it depends on is done. Work behind a task you haven't approved stays off the board. Start the run again to add what failed or had to wait; cards already there are never made twice.
 - **Hermes' dispatcher does the running.** Each card runs as its seat's agent, in parallel where the order allows. The brief goes on once every task has a card (or is done or rejected), and starts the moment the last one finishes.
-- **CEO Pack follows along.** When a card starts, finishes or gets stuck, its task moves to running, completed or blocked on the CEO board, with the card's summary in the history. Task cards show a "Kanban · working / needs input / done" chip.
+- **myCEO Pack follows along.** When a card starts, finishes or gets stuck, its task moves to running, completed or blocked on the CEO board, with the card's summary in the history. Task cards show a "Kanban · working / needs input / done" chip.
 - **The same rules hold.** Only *assigned* tasks go on the board, so a Type 1 task waits for your approval first. A finished card makes a task *completed*, never *verified*: you still verify.
 - You need Hermes' kanban tools turned on where you chat (`hermes tools enable kanban --platform <platform>`) and the gateway running (it hosts the dispatcher).
 
@@ -62,13 +64,13 @@ CEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent wor
 - The dashboard's Activity tab opens with the same brief under **Today**; tap a line to open the task.
 - `ceo_daily_check` now returns the live brief with its checklist, so the agent leads with real counts and never makes up a number. In seat-profile mode a seat's agent sees only its own seat's work.
 - "Today" is your computer's date. `/daily-brief 2026-12-01` shows another day.
-- To get it every morning, ask your agent to schedule it with Hermes' own scheduled jobs, if they're on where you chat. CEO Pack never creates a schedule itself.
+- To get it every morning, ask your agent to schedule it with Hermes' own scheduled jobs, if they're on where you chat. myCEO Pack never creates a schedule itself.
 
-**Coming next: blocking, with your passkey.** On the dashboard's Approvals tab you can set up a passkey (Face ID, Touch ID, Windows Hello or a security key). Approvals you make on the dashboard are then signed by your device, which the agent can't do even though it can read every file. The same tab can then turn **blocking** on (it's off by default). While it's on, anything that changes things outside the chat waits until you approve that exact action with your passkey; each approval works once, for 10 minutes, and typing or voice in chat can't approve. Before you turn it on, the page shows what it would have paused in the last 7 days. It needs `gate_policy: strict` in your settings. Open the dashboard at `http://localhost:<port>` (not 127.0.0.1) to use passkeys.
+**New in v0.7.3: blocking, with your passkey.** On the dashboard's Approvals tab you can set up a passkey (Face ID, Touch ID, Windows Hello or a security key). Approvals you make on the dashboard are then signed by your device, which the agent can't do even though it can read every file. The same tab can then turn **blocking** on (it's off by default). While it's on, anything that changes things outside the chat waits until you approve that exact action with your passkey; each approval works once, for 10 minutes, and typing or voice in chat can't approve. Before you turn it on, the page shows what it would have paused in the last 7 days. It needs `gate_policy: strict` in your settings. Open the dashboard at `http://localhost:<port>` (not 127.0.0.1) to use passkeys.
 
 The safety check also watches its own files now: a call that names the plugin folder, the task board or Hermes' settings is always flagged, and letting a shell or file-writing tool run without asking takes your passkey, not just a line in the settings.
 
-**Get connected now shows versions.** Each seat's pill shows the CEO Pack version it runs. When a seat is behind, the card shows Hermes' own update command (`--force`, pinned) for you to run.
+**Get connected now shows versions.** Each seat's pill shows the myCEO Pack version it runs. When a seat is behind, the card shows Hermes' own update command (`--force`, pinned) for you to run.
 
 ## What's new in v0.6.0
 
@@ -81,11 +83,11 @@ On first setup (the org chart, Settings ⚙, or `/ceo setup` in any chat) you pi
 | Who answers | One agent plays every seat | Each seat is its own Hermes bot |
 | New profiles on your machine | None | Only when you pick **create** for a seat; your existing agent profiles are linked first, and a seat nobody picks for stays unlinked |
 | Each seat's own memory, model, skills, chats | No (shared) | Yes |
-| CEO Pack installed in | The profile you installed it in | Also each seat's own agent, by you. Press **Get connected** on the org chart: it shows Hermes' own commands for each seat (install at the exact version you run, enable, and turn on slash-command replies), and checks each seat off as it comes online. CEO Pack never installs itself into another profile or changes its config |
+| myCEO Pack installed in | The profile you installed it in | Also each seat's own agent, by you. Press **Get connected** on the org chart: it shows Hermes' own commands for each seat (install at the exact version you run, enable, and turn on slash-command replies), and checks each seat off as it comes online. myCEO Pack never installs itself into another profile or changes its config |
 | Where the task board lives | This profile's Hermes home | Your root Hermes home, shared by every seat. This profile's board is copied there once, when you pick this mode |
 | Switch later | `/ceo setup seats` | `/ceo setup single` |
 
-In one-profile-per-seat mode every seat, in any profile and on any gateway (CLI, Desktop, Telegram, Discord…), works off the same task board in your root Hermes home. In all-in-one mode (and before you pick) the board stays in the profile CEO Pack runs in. **`/ceo on` / `/ceo off`** switch every seat that shares the board: off puts CEO Pack to sleep (its tools refuse, commands say it's off). The approval gate keeps logging either way, and every switch is written to the gate log.
+In one-profile-per-seat mode every seat, in any profile and on any gateway (CLI, Desktop, Telegram, Discord…), works off the same task board in your root Hermes home. In all-in-one mode (and before you pick) the board stays in the profile myCEO Pack runs in. **`/ceo on` / `/ceo off`** switch every seat that shares the board: off puts myCEO Pack to sleep (its tools refuse, commands say it's off). The approval gate keeps logging either way, and every switch is written to the gate log.
 
 **Keys and logins.** Creating a seat profile copies nothing by default: no API keys, no model, no logins, so give it a model in Hermes before you chat with it. If you tick **share my API keys** when you create it (from your main profile), Hermes copies your API keys and model into it. **Your logins (OAuth) are never copied.** Many providers use single-use refresh tokens, so a copied login would sign your main profile out; the seat reads your main profile's logins in place instead.
 
@@ -105,7 +107,7 @@ When a seat has no clear match, `/ceo setup` asks you which agent to use, or whe
 
 | Org chart — live seats | Task board — approve, assign, create |
 | --- | --- |
-| <img src="./assets/readme/ceo-pack-dashboard-org.png" alt="CEO Pack dashboard org chart with live seats" width="300" /> | <img src="./assets/readme/ceo-pack-dashboard-board.png" alt="CEO Pack task board with pending approvals" width="300" /> |
+| <img src="./assets/readme/ceo-pack-dashboard-org.png" alt="myCEO Pack dashboard org chart with live seats" width="300" /> | <img src="./assets/readme/ceo-pack-dashboard-board.png" alt="myCEO Pack task board with pending approvals" width="300" /> |
 
 ## Requirements
 
@@ -147,7 +149,7 @@ The pack says the goal back in one plain sentence, briefs it, routes each workst
 
 ### 3. Watch it work
 
-Open the **CEO Pack** tab in the Dashboard (after Kanban) or the Desktop sidebar. The org chart lights up as seats work, the task board shows each job move, and anything Type 1 waits in the approval center until you approve it.
+Open the **myCEO Pack** tab in the Dashboard (after Kanban) or the Desktop sidebar. The org chart lights up as seats work, the task board shows each job move, and anything Type 1 waits in the approval center until you approve it.
 
 ### 4. Turn it off
 
@@ -240,7 +242,7 @@ Known limitations, stated plainly: only the owner can approve a Type 1 task — 
 
 ## Security model
 
-CEO Pack is intentionally conservative:
+myCEO Pack is intentionally conservative:
 
 - Stdlib-only. No network calls, no model calls, no file writes outside the local task registry (and, in one-profile-per-seat mode, the seat profiles you ask it to create), no secrets declared. It never writes another profile's config.
 - Credential-safe by construction: keys and values are refused at the envelope, nested included, and secret values are never echoed — only their path is named.
@@ -250,11 +252,11 @@ CEO Pack is intentionally conservative:
 
 ## Troubleshooting
 
-### The CEO Pack tab is not in the Dashboard
+### The myCEO Pack tab is not in the Dashboard
 
 The server's plugin list is cached — restart the gateway (Dashboard → Restart Gateway), then hard-refresh (`Ctrl+Shift+R`). If the tab still does not appear, check `/api/dashboard/plugins` lists `ceo-pack`; it needs the web Dashboard, not the Desktop app alone.
 
-### The CEO Pack tab is missing in the Desktop app
+### The myCEO Pack tab is missing in the Desktop app
 
 Fully quit and relaunch the Desktop app — the shell syncs the desktop file at startup, not on reload. If the plugin page shows `duplicate id "ceo-pack"`, delete the hand-copied standalone folder (`%LOCALAPPDATA%\hermes\desktop-plugins\ceo-pack`) so the unified package copy loads, then relaunch.
 
@@ -301,13 +303,13 @@ demo/                end-to-end demo flow
 
 ## Relationship to Hermes Agent
 
-[Hermes Agent](https://github.com/NousResearch/hermes-agent) is an open-source project by Nous Research. CEO Pack is a community plugin by tradersurfer93 that runs on the Hermes runtime — it adds orchestration, a dashboard tab, and a Desktop page without touching core files or adding model calls.
+[Hermes Agent](https://github.com/NousResearch/hermes-agent) is an open-source project by Nous Research. myCEO Pack is a community plugin by tradersurfer93 that runs on the Hermes runtime — it adds orchestration, a dashboard tab, and a Desktop page without touching core files or adding model calls.
 
 Useful links:
 
 - Hermes docs: <https://hermes-agent.nousresearch.com/docs>
 - Hermes upstream repo: <https://github.com/NousResearch/hermes-agent>
-- CEO Pack catalog entry: `plugin-catalog/ceo-pack.yaml` in the Hermes repo (see [`docs/CATALOG_PR_v050.md`](docs/CATALOG_PR_v050.md) for the v0.5.0 bump)
+- myCEO Pack catalog entry: `plugin-catalog/ceo-pack.yaml` in the Hermes repo (see [`docs/CATALOG_PR_v050.md`](docs/CATALOG_PR_v050.md) for the v0.5.0 bump)
 
 ## Author
 

@@ -39,7 +39,7 @@ def setup_parser(parser) -> None:
     config = sub.add_parser(
         "config",
         help="Pick the CEO delegation mode and edit seat routes",
-        description="Pick how CEO Pack routes subagents (Default or CEO Pack unified) "
+        description="Pick how myCEO Pack routes subagents (Default or myCEO Pack unified) "
                     "and edit per-seat routes. Changes apply to new sessions."
     )
     config.add_argument("--show", action="store_true", help="Print the current mode and routes, then exit")
@@ -139,8 +139,8 @@ def _ceo_pack_routes() -> None:
             elif cfg["type"] == "profile_route":
                 rows.append([(f"{seat:<18}", None), (f"profile: {cfg.get('profile')}", None), (cfg.get("description") or "", "dim")])
         
-        rows.append(["+ Add/Edit seat", "Done: use CEO Pack"])
-        idx = _radio("CEO Pack seat routes: each C-Suite seat gets a model route or profile route", rows,
+        rows.append(["+ Add/Edit seat", "Done: use myCEO Pack"])
+        idx = _radio("myCEO Pack seat routes: each C-Suite seat gets a model route or profile route", rows,
                      description="  Enter on a seat to add/edit its route. "
                                  "Choose model route (provider+model) or profile route (Hermes profile).\n"
                                  "Seats without config use the parent agent's route.")
@@ -381,10 +381,10 @@ def _pick_profile(current: Optional[str] = None) -> Optional[str]:
 def _finish_ceo_pack(seats: Mapping[str, Mapping[str, Any]]) -> bool:
     """Switch to CEO Pack mode; False sends user back to seats list."""
     if not seats:
-        print("No seats configured yet, so CEO Pack would give the agent nothing to pick. The mode is unchanged.")
+        print("No seats configured yet, so myCEO Pack would give the agent nothing to pick. The mode is unchanged.")
         return True
     store.set_mode("ceo_pack")
     shown = ", ".join(f"{s} ({cfg['type']})" for s, cfg in seats.items())
-    print(f"Delegation mode: CEO Pack ({shown}). delegation.model / delegation.provider are inactive in this mode. "
+    print(f"Delegation mode: myCEO Pack ({shown}). delegation.model / delegation.provider are inactive in this mode. "
           f"New sessions pick this up; switch modes in a chat with /ceo delegation.")
     return True

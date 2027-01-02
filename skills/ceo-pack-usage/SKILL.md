@@ -1,14 +1,14 @@
-# CEO Pack Usage
+# myCEO Pack Usage
 
 myCEO Pack (installed as `ceo-pack`, also called CEO Pack) is your AI C-suite inside Hermes. Call it myCEO Pack when you talk to the owner. You talk like a business owner, it turns your words into a plan, gives each job to the right seat, and checks the work before calling it done.
 
 ## How to use it
 
-- Just talk, typed or by voice. "Plan our January launch", "who should own the pricing change?", "what's stuck today?", "we decided to raise prices 5%" all reach the right CEO Pack tool. You don't have to type a slash command or say "CEO Pack".
+- Just talk, typed or by voice. "Plan our January launch", "who should own the pricing change?", "what's stuck today?", "we decided to raise prices 5%" all reach the right myCEO Pack tool. You don't have to type a slash command or say "myCEO Pack".
 - Call the seats by department if that's easier: myCEO, myFinance (CFO), myOps (COO), myTech (CTO), myMarketing (CMO), myLegal (CLO), mySales (CRO). "Ask finance to...", "send this to myOps" and "have the legal team look at it" all work.
 - Say `/ceo` once to turn CEO mode on for the whole chat. It stays on until you say `/ceo off`. You do not need to type `/ceo` on every message.
 - Or type `/ceo` with your question in one go, like `/ceo how do I set up my business with you?` The pack reads your question, works out the goal, and runs the flow.
-- Or open the CEO Pack tab in the dashboard — no command needed, just click and work.
+- Or open the myCEO Pack tab in the dashboard — no command needed, just click and work.
 - When CEO mode is on, the pack reads your words first, works out what you are trying to achieve, and says the goal back in one plain sentence before it runs the flow. If your words have no clear goal yet, it asks ONE short question, then runs it — it never stalls with a bare acknowledgement.
 
 ## The flow, in plain words
@@ -27,6 +27,7 @@ You do not need seven agents. A seat is a job title. If you made a real Hermes p
 ## Rules the pack follows
 
 - Anything big, priced, or hard to undo stops and asks you first. You stay the boss.
+- For a payment or purchase, show the owner who gets the money, what it's for and the exact total first. When blocking is on, only the owner's passkey on the dashboard approves it; a yes in chat doesn't count. When blocking is off, wait for the owner's own direct yes in this chat to that exact payment. A vague, earlier or passed-on yes never counts.
 - Risk flags go at the top level of the tool call, never buried inside the arguments.
 - One owner and one due date per assignment.
 - Re-assigning a task to the same owner changes nothing; giving it to someone else while it already has an owner is refused — the task keeps its current owner. (`ceo_task_assign`)

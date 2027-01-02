@@ -158,7 +158,7 @@ class ProviderRouteTests(unittest.TestCase):
 
     def test_name_and_summary(self):
         self.assertEqual(self.provider.name, "ceo_pack")
-        self.assertEqual(self.provider.display_name, "CEO Pack (unified)")
+        self.assertEqual(self.provider.display_name, "myCEO Pack (unified)")
         self.assertTrue(self.provider.is_available())
 
     def test_model_route_returns_only_host_keys(self):
@@ -301,7 +301,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.current_mode({"backend": "ceo_pack"}), "ceo_pack")
         self.assertEqual(store.current_mode({"backend": "  "}), "default")
         self.assertEqual(store.current_mode({}), "default")
-        self.assertEqual(store.mode_label("ceo_pack"), "CEO Pack (unified)")
+        self.assertEqual(store.mode_label("ceo_pack"), "myCEO Pack (unified)")
 
     def test_configured_seats_read(self):
         section = {"backends": {"ceo_pack": {"seats": [model_config("CFO")]}}}

@@ -48,7 +48,7 @@ _SKILL_DESCRIPTIONS = {
     "q4-closeout": "Use when the owner talks about closing out the year, year-end books, Q4, or year-end filings for the business.",
     "orchestration": "Use when the owner wants to plan, organize or run a business goal (a launch, campaign, hire, pricing change, the week) across several jobs.",
     "model-selection": "Use when the owner asks which AI model to use for a business job, or wants to save money on models.",
-    "ceo-pack-usage": "Use when the owner talks about running their business: plans, owners, tasks, checks, decisions, closeouts. They don't need to say CEO Pack or type a command.",
+    "ceo-pack-usage": "Use when the owner talks about running their business: plans, owners, tasks, checks, decisions, closeouts. They don't need to say myCEO Pack or type a command.",
 }
 
 _GATE_OBSERVER = None  # gate._on_pre_tool_call, bound in register()
@@ -78,8 +78,10 @@ def _on_pre_tool_call(tool_name=None, args=None, **kwargs):
 
 
 try:
+    from . import action_kinds as _action_kinds
     from .plain_words import HIDDEN as _HIDDEN, action_verb_phrase as _action_verb_phrase, plain_action
 except ImportError:
+    import action_kinds as _action_kinds
     from plain_words import HIDDEN as _HIDDEN, action_verb_phrase as _action_verb_phrase, plain_action
 
 
@@ -102,7 +104,11 @@ def _render_preview(preview_json):
     if not isinstance(p, dict):
         return None
     args = p.get("arguments")
-    lines = ["You're approving exactly this:", plain_action(p.get("tool"), args)]
+    lines = []
+    s = _action_kinds.summary(p.get("tool"), args)
+    if s:
+        lines = [s["title"]] + ["%s: %s" % (k, v) for k, v in s["rows"]] + ([s["warn"]] if s["warn"] else []) + [""]
+    lines += ["You're approving exactly this:", plain_action(p.get("tool"), args)]
     if p.get("truncated"):
         lines.append("Warning: part of this is too long to show. Only approve it if you trust where it came from.")
     if _has_hidden(args):
@@ -125,10 +131,18 @@ def _blocking_link():
     return gate.dashboard_link(signed) if gate.blocking(signed) else None
 
 
+def _sign_in_hint():
+    try:
+        from . import gate
+    except ImportError:
+        import gate
+    return gate.SIGN_IN_HINT
+
+
 def _approve_on_dashboard(tasks, task_id, link):
     """Block mode: chat runs in the agent's own process, so it can only show
     what waits and link to the page where the owner's passkey approves it."""
-    how = "Blocking is on, so approving takes your passkey. Finish it on the dashboard: %s" % link
+    how = "Blocking is on, so approving takes your passkey. Finish it on the dashboard: %s\n%s" % (link, _sign_in_hint())
     if not task_id:
         waiting = [t for t in tasks.list_tasks(limit=50, status="proposed") if t.get("approval_required")]
         if not waiting:
@@ -489,7 +503,7 @@ def _tool_prompt(tool, instruction, raw):
     them, and only then calls the tool — it never gets a bare pointer.
     """
     return (
-        f"CEO Pack: {instruction} "
+        f"myCEO Pack: {instruction} "
         f"{_CONTEXT_LINE} "
         f"Then call {tool} with what you found. "
         "If something required is missing, ask ONE short question for it, "
@@ -674,7 +688,7 @@ def _ceo_setup(args=""):
     if notes:
         parts.append("Who sits where: " + "; ".join(notes) + ".")
     if unbound:
-        parts.append("Still open: %s. Nothing was created for %s. Open CEO Pack in your Hermes "
+        parts.append("Still open: %s. Nothing was created for %s. Open myCEO Pack in your Hermes "
                      "dashboard and press \"Give it an agent\" on %s to link or create one." % (
                          ", ".join(unbound), "it" if len(unbound) == 1 else "them",
                          "that seat" if len(unbound) == 1 else "each seat"))
@@ -682,7 +696,7 @@ def _ceo_setup(args=""):
         parts.append("These need a look: " + "; ".join(failed) + ".")
     if need:
         parts.append(
-            "One last thing: %s still need CEO Pack. Open CEO Pack in your Hermes dashboard and press "
+            "One last thing: %s still need myCEO Pack. Open myCEO Pack in your Hermes dashboard and press "
             "\"Get connected\". It shows the Hermes command to run for each one, and checks them off as they "
             "come online." % ("1 of your agents" if len(need) == 1 else "%d of your agents" % len(need)))
     elif not failed and not unbound:
@@ -708,7 +722,7 @@ def _on_pre_llm_call(user_message=None, **kwargs):
             from . import plain_talk
         except ImportError:
             import plain_talk
-        note = plain_talk.build_context(user_message, is_on=_org_is_on())
+        note = plain_talk.build_context(user_message, is_on=_org_is_on(), blocking=_blocking_link() is not None)
         return {"context": note} if note else None
     except Exception:
         logger.debug("CEO Pack: plain-talk hint skipped", exc_info=True)
@@ -788,7 +802,7 @@ def _ceo_command(raw_args, session_key=None, **_session_ctx):
 
 def _q4_command(raw_args):
     return (
-        "CEO Pack Q4 closeout: first work out the year from the user's "
+        "myCEO Pack Q4 closeout: first work out the year from the user's "
         "words (this year if they did not say), then use "
         "q4_closeout_checklist with that year, then assign CFO (books/tax "
         "prep), CLO (entity/filings), COO/Hermes (coordination), and CRO "

@@ -307,7 +307,7 @@ class CEODelegationProvider(DelegationProvider):
 
     @property
     def display_name(self) -> str:
-        return "CEO Pack (unified)"
+        return "myCEO Pack (unified)"
 
     @property
     def summary(self) -> str:
@@ -336,7 +336,7 @@ class CEODelegationProvider(DelegationProvider):
         if any(cfg.get("type") == "profile_route" for cfg in seats_config.values()):
             params["task_id"] = {
                 "type": "string",
-                "description": ("CEO Pack task id this subagent works on. Required for a seat that runs in its "
+                "description": ("myCEO Pack task id this subagent works on. Required for a seat that runs in its "
                                 "own profile: the task must belong to that seat and be assigned or running."),
             }
         return params
@@ -386,7 +386,7 @@ class CEODelegationProvider(DelegationProvider):
             _audit_delegation(chosen_seat, profile, task_id, refusal and "refused_" + refusal or "routed")
             if refusal:
                 raise DelegationRouteError(
-                    "CEO Pack: %s runs in its own profile, so delegation needs a task_id for a %s task "
+                    "myCEO Pack: %s runs in its own profile, so delegation needs a task_id for a %s task "
                     "that is assigned or running (%s)." % (chosen_seat, chosen_seat, refusal.replace("_", " ")))
             return {
                 "profile": profile,
@@ -403,7 +403,7 @@ def get_seat_config_summary(config: Mapping[str, Any]) -> str:
     if not seats:
         return "No seats configured (run `hermes ceo delegation config`)"
     
-    lines = ["CEO Pack delegation: each seat has a route"]
+    lines = ["myCEO Pack delegation: each seat has a route"]
     for seat in SEATS:
         cfg = seats.get(seat)
         if not cfg:

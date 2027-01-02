@@ -310,8 +310,8 @@ def origin_rp_id(origin: Any) -> str:
         raise WebAuthnError("the page address has no host")
     if host.replace(".", "").isdigit() or ":" in host:
         raise WebAuthnError(
-            "passkeys need a host name, not an IP address: open the dashboard at "
-            "http://localhost:<port> instead of %s" % origin)
+            "passkeys need a host name, not an IP address, so they don't work at %s. Run hermes dashboard again, "
+            "and in the link it prints change %s to localhost before you open it" % (origin, host))
     if parts.scheme == "https":
         return host
     if parts.scheme == "http" and (host == "localhost" or host.endswith(".localhost")):

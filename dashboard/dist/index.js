@@ -187,7 +187,7 @@ const STATUS_LABEL = {
     if (name === "InvalidStateError")
       return new Error("That passkey is already set up on this device.");
     if (name === "SecurityError")
-      return new Error("This page address can't use passkeys. Open the dashboard at http://localhost and try again.");
+      return new Error("This page address can't use passkeys. Run hermes dashboard again, and in the link it prints change 127.0.0.1 to localhost before you open it.");
     return e instanceof Error ? e : new Error(String(e));
   }
   function pkCreate(opt) {
@@ -228,8 +228,9 @@ const STATUS_LABEL = {
     var isIp = /^[0-9.]+$/.test(host) || host.indexOf(":") !== -1;
     var keys = (pk && pk.passkeys) || [];
     var why = !pkSupported()
-      ? "This window can't use passkeys. Open the dashboard in your web browser, at http://localhost and the dashboard's port, to set one up."
-      : isIp ? "Passkeys need a name, not a number: open the dashboard at http://localhost and the same port instead of " + host + "."
+      ? "This window can't use passkeys. Run hermes dashboard in a terminal, and in the link it prints change 127.0.0.1 to localhost before you open it in your web browser."
+      : isIp ? "Passkeys need a name, not a number, so they don't work at " + host + ". Hermes signs in one address at a time: " +
+        "run hermes dashboard again, and in the link it prints change " + host + " to localhost before you open it."
       : null;
     var busy = props.busy === "passkey:add";
     return h("div", { className: "ceo-passkeys" },

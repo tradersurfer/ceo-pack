@@ -212,6 +212,12 @@ def dashboard_link(signed: dict) -> str:
     return "%s/ceo-pack#approvals" % (signed.get("origin") or "http://localhost:9119").rstrip("/")
 
 
+# Hermes signs one browser tab in at a time, at the address its link names, so
+# the page above asks for a sign-in unless it's opened in that tab.
+SIGN_IN_HINT = ("If the page asks you to open Hermes from your terminal, run hermes dashboard, and in the link it "
+                "prints change 127.0.0.1 to localhost before you open it.")
+
+
 def check_config_mode(db_path: Optional[str] = None) -> None:
     """Startup: say so when config and the signed record disagree. The
     signed record always wins. Never raises."""
@@ -619,8 +625,8 @@ def _block_message(out: dict, tool_name: Any, args: Any, db_path: Optional[str],
         return ("Paused: this needs the owner's OK, and myCEO Pack couldn't record the request. Try the same call "
                 "again in a minute.")
     if state == "asked":
-        _tell_owner("myCEO Pack paused something that needs your OK: %s.\nApprove or reject it with your passkey: %s"
-                    % (what, dashboard_link(signed)))
+        _tell_owner("myCEO Pack paused something that needs your OK: %s.\nApprove or reject it with your passkey: %s\n%s"
+                    % (what, dashboard_link(signed), SIGN_IN_HINT))
         return ("Paused: this needs the owner's OK. I've asked for approval of: %s. Wait for approval, then try the "
                 "same call again." % what)
     return "Paused: " + {

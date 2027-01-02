@@ -134,10 +134,18 @@ def _back_to_waiting(tasks, task):
     return task
 
 
+def _sign_in_hint():
+    try:
+        from . import gate
+    except ImportError:
+        import gate
+    return gate.SIGN_IN_HINT
+
+
 def _approve_on_dashboard(tasks, task_id, link):
     """Block mode: chat runs in the agent's own process, so it can only show
     what waits and link to the page where the owner's passkey approves it."""
-    how = "Blocking is on, so approving takes your passkey. Finish it on the dashboard: %s" % link
+    how = "Blocking is on, so approving takes your passkey. Finish it on the dashboard: %s\n%s" % (link, _sign_in_hint())
     if not task_id:
         waiting = [t for t in tasks.list_tasks(limit=50, status="proposed") if t.get("approval_required")]
         if not waiting:

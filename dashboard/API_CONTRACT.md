@@ -304,7 +304,7 @@ minted (Stage 1 gate, warn mode — see `GET /gate-decisions`).
 | `seat_agents[]` | Linked seat profiles, for the reminder to restart them. |
 | `signed_allow[]` | Every tool the owner signed to run without a ticket: low-risk ones and shell / file-write ones. Signing replaces the whole list. |
 | `signed_risky[]` | The shell / file-write tools in `signed_allow`. |
-| `low_risk[]` | `{tool, label, note, on}`: what the low-risk list offers. Hermes' own low-risk tools, connector lookups paused in the last 7 days, and what's already signed. |
+| `low_risk[]` | `{tools[], label, note, on}`: what the low-risk list offers. Hermes' own low-risk tools, connector lookups paused in the last 7 days, and what's already signed. |
 | `risky_tools[]` | `{tool, signed}` for each such tool in the install config's `gate_allow_tools`. |
 | `invalid_count` | Rows with no valid passkey signature. They are ignored; the page warns about them. |
 

@@ -149,7 +149,7 @@ class TestLowRisk(unittest.TestCase):
         for n in ("terminal", "write_file", "browser_exec", "computer_use", "delegate_task", "skill_manage",
                   "cronjob_manage", "manage_connections", "browser_vault", "send_email", "calendar_create_event",
                   "quickbooks_get_report", "plaid_list_transactions", "stripe_list_charges", "get_api_key",
-                  "get_and_delete_item", "shop_checkout", "mcp_anything", "", None):
+                  "get_and_delete_item", "shop_checkout", "read_file", "kanban_create", "mcp_anything", "", None):
             self.assertFalse(K.low_risk(n), n)
 
 
@@ -220,6 +220,24 @@ class TestBlocking(_Block):
         self.sign(self.key, "allow", [])
         self.assertIsNotNone(self.call("image_generate", picture))
 
+    def test_a_seat_can_work_its_card_once_the_board_is_ticked(self):
+        done = {"task_id": "t_1", "summary": "Paid the supplier invoice"}
+        self.assertIsNone(self.call("kanban_show", {"task_id": "t_1"}))      # looking never asks
+        self.assertIsNotNone(self.call("kanban_complete", done))
+        self.sign(self.key, "allow", [t for ts, _l, _n in K.LOW_RISK_CORE for t in ts])
+        for tool in ("kanban_heartbeat", "kanban_comment", "kanban_complete", "kanban_block"):
+            self.assertIsNone(self.call(tool, done), tool)
+        for tool in ("kanban_create", "kanban_unblock", "kanban_attach"):    # new work, a stopped card, a file
+            self.assertIsNotNone(self.call(tool, {"title": "x"}), tool)
+
+    def test_the_owner_hears_about_the_list_only_where_it_helps(self):
+        notes = []
+        with mock.patch.object(gate, "_tell_owner", notes.append):
+            self.call("memory", {"content": "x"})
+            self.call("read_file", self.STATEMENT)
+            self.call("send_email", {"to": "x"})
+        self.assertEqual(["Low-risk actions" in n for n in notes], [True, False, False])
+
     def test_a_low_risk_signature_opens_nothing_else(self):
         self.sign(self.key, "allow", ["memory", "gdrive_get_file"])
         self.assertIsNotNone(self.call("memory", {"content": "see %s/config.yaml" % self.home}))
@@ -254,12 +272,13 @@ class TestDashboard(_Block):
         self.block_on()
         for tool in ("mcp_calendar_list", "send_email", "quickbooks_get_report"):
             self.call(tool, {"a": "b"})
-        rows = {r["tool"]: r for r in self.api.gate_settings_route()["low_risk"]}
-        self.assertEqual(sorted(rows), ["image_generate", "mcp_calendar_list", "memory", "text_to_speech"])
+        self.call("read_file", {"path": "Bank Statement.pdf"})      # asks for the file, not for the tool: nothing to tick
+        rows = {r["tools"][0]: r for r in self.api.gate_settings_route()["low_risk"]}
+        self.assertEqual(sorted(rows), ["image_generate", "kanban_block", "mcp_calendar_list", "memory", "text_to_speech"])
         self.assertFalse(any(r["on"] for r in rows.values()))
         self.assertEqual(rows["image_generate"]["label"], "Make an image")
         self.sign(self.key, "allow", ["memory", "gdrive_search_files"])
-        rows = {r["tool"]: r["on"] for r in self.api.gate_settings_route()["low_risk"]}
+        rows = {r["tools"][0]: r["on"] for r in self.api.gate_settings_route()["low_risk"]}
         self.assertEqual((rows["memory"], rows["gdrive_search_files"], rows["image_generate"]), (True, True, False))
 
     def test_signed_low_risk_tools_are_not_called_risky(self):

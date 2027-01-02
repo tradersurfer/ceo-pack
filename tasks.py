@@ -2767,18 +2767,17 @@ def gate_dry_run(days: int = 7, db_path: Optional[str] = None) -> dict:
 def low_risk_tools(signed: list, days: int = 7, db_path: Optional[str] = None) -> list:
     """The dashboard's low-risk list: Hermes' own low-risk tools, connector
     lookups the gate stopped (or would have) lately, and what the owner
-    already signed. [{"tool", "label", "note", "on"}]"""
+    already signed (action_kinds.low_risk_rows)."""
     try:
-        from .action_kinds import LOW_RISK_CORE, low_risk, low_risk_label
+        from .action_kinds import low_risk_rows
     except ImportError:
-        from action_kinds import LOW_RISK_CORE, low_risk, low_risk_label
+        from action_kinds import low_risk_rows
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     with _read_connect(db_path) as conn:
         seen = [r["tool_name"] for r in conn.execute(
             "SELECT tool_name, COUNT(*) AS n FROM gate_audit WHERE decision IN ('would_block', 'blocked') AND at >= ? "
             "AND tool_name IS NOT NULL GROUP BY tool_name ORDER BY n DESC, tool_name LIMIT 200", (since,)).fetchall()]
-    names = list(LOW_RISK_CORE) + sorted(t for t in signed if low_risk(t)) + [t for t in seen if low_risk(t)][:20]
-    return [dict(zip(("tool", "label", "note"), (t, *low_risk_label(t))), on=t in signed) for t in dict.fromkeys(names)]
+    return low_risk_rows(signed, seen)
 
 
 # ---------- Hermes Kanban links (v0.7 phase 1) ----------

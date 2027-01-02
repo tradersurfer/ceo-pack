@@ -176,12 +176,23 @@ def action_kind(tool: Any, args: Any) -> Optional[str]:
 
 # ---------- low-risk actions ----------
 
-# Hermes' own low-risk tools: (plain label, what to know before allowing it).
-LOW_RISK_CORE = {
-    "image_generate": ("Make an image", "It can use paid image credits."),
-    "text_to_speech": ("Make a voice clip", "It can use paid voice credits."),
-    "memory": ("Save a memory", "What it saves shapes its later chats."),
-}
+# Hermes' own tools that only read, plan, or talk to the user. They never ask,
+# except to open a financial record.
+CORE_READS = frozenset({
+    "web_search", "web_extract", "read_file", "search_files", "vision_analyze", "skills_list", "skill_view",
+    "browser_dialog", "todo_list", "session_search", "clarify", "kanban_list", "kanban_show", "kanban_attachments",
+})
+# Hermes' own low-risk tools: (tools, plain label, what to know before allowing them).
+# The board row holds what an agent needs to finish a card it was given. Making
+# cards, restarting a stopped one and attaching files aren't in it.
+LOW_RISK_CORE = (
+    (("image_generate",), "Make an image", "It can use paid image credits."),
+    (("text_to_speech",), "Make a voice clip", "It can use paid voice credits."),
+    (("memory",), "Save a memory", "What it saves shapes its later chats."),
+    (("kanban_block", "kanban_comment", "kanban_complete", "kanban_heartbeat", "kanban_request_changes",
+      "kanban_request_review"), "Update its own cards on the Kanban board", "Comment, report progress, finish or flag a card."),
+)
+_LOW_CORE_TOOLS = frozenset(t for tools, _label, _note in LOW_RISK_CORE for t in tools)
 _ACTS = frozenset(_plain._ACTION_VERBS) | _BUYS | _PAYS | frozenset(
     "write save insert append replace patch grant revoke reset rotate execute exec call invoke trigger reply forward "
     "notify archive copy rename import export sync merge deploy install enable disable connect disconnect login logout "
@@ -199,17 +210,23 @@ def low_risk(tool: Any) -> bool:
     look something up (and nothing about money or secrets)."""
     if not isinstance(tool, str) or not tool:
         return False
-    if tool in LOW_RISK_CORE:
+    if tool in _LOW_CORE_TOOLS:
         return True
+    if tool in CORE_READS:
+        return False   # never asks for the tool itself, so there's nothing to allow
     words = set(_split(tool).split())
     return bool(words & (_READS | {"forecast"})) and not words & (_ACTS | _SENSITIVE)
 
 
-def low_risk_label(tool: str) -> tuple:
-    """(label, note) for the dashboard's list."""
-    if tool in LOW_RISK_CORE:
-        return LOW_RISK_CORE[tool]
-    return ("Look things up with %s" % tool, "By its name it only reads. Allow it only if you know the connector.")
+def low_risk_rows(signed: Any, seen: Any) -> list:
+    """The dashboard's list: [{"tools", "label", "note", "on"}]. *signed* is
+    what the owner already allowed, *seen* what the gate stopped lately."""
+    signed = set(signed)
+    extra = sorted(t for t in signed if low_risk(t)) + [t for t in seen if low_risk(t)][:20]
+    rows = list(LOW_RISK_CORE) + [
+        ((t,), "Look things up with %s" % t, "By its name it only reads. Allow it only if you know the connector.")
+        for t in dict.fromkeys(extra) if t not in _LOW_CORE_TOOLS]
+    return [{"tools": list(tools), "label": label, "note": note, "on": signed >= set(tools)} for tools, label, note in rows]
 
 
 # ---------- what the owner reads ----------

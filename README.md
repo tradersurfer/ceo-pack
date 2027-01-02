@@ -70,7 +70,7 @@ myCEO Pack plans the work; Hermes Kanban (`hermes kanban`, Hermes' multi-agent w
 
 - **Purchases say what they are.** The card leads with the store, the items and the total, and shows "not given" for anything the agent's request leaves out.
 - **Financial files ask first.** Opening a bank, tax, payroll or bookkeeping file waits for your OK too. It goes by the file or folder name, so keep them in a folder with a clear one.
-- **Low-risk actions don't have to ask.** Tick what can run on its own, like making an image or saving a memory, and sign the list once with your passkey.
+- **Low-risk actions don't have to ask.** Tick what can run on its own, like making an image, saving a memory or finishing a card, and sign the list once with your passkey.
 - **One rule for payments.** With blocking on, only your passkey approves one. With it off, the agent shows you the exact payment and waits for your direct yes in chat.
 
 The safety check also watches its own files now: a call that names the plugin folder, the task board or Hermes' settings is always flagged, and letting a shell or file-writing tool run without asking takes your passkey, not just a line in the settings.

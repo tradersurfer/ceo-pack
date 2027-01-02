@@ -339,25 +339,25 @@ const STATUS_LABEL = {
   function LowRiskPanel(props) {
     var s = props.settings;
     var list = (s && s.low_risk) || [];
-    var saved = list.filter(function (r) { return r.on; }).map(function (r) { return r.tool; });
+    var saved = [].concat.apply([], list.filter(function (r) { return r.on; }).map(function (r) { return r.tools; }));
     var _p = useState(null), picked = _p[0], setPicked = _p[1];
     if (!s || !list.length || (!props.canSign && !saved.length)) return null;
     var now = picked || saved;
     var busy = props.busy === "gate:allow";
     var changed = now.slice().sort().join() !== saved.slice().sort().join();
     var kept = s.signed_risky || [];   // the other list on this page is signed in the same record
-    function flip(tool) {
-      setPicked(now.indexOf(tool) === -1 ? now.concat([tool]) : now.filter(function (t) { return t !== tool; }));
+    function flip(tools) {
+      setPicked(now.indexOf(tools[0]) === -1 ? now.concat(tools) : now.filter(function (t) { return tools.indexOf(t) === -1; }));
     }
     return h("div", { className: "ceo-passkeys ceo-low-risk" },
       h("h3", null, "Low-risk actions"),
       h("p", null, "Tick what your agents can do without asking you each time. Spending, sending, deleting and opening " +
         "financial files always ask."),
       h("ul", null, list.map(function (r) {
-        return h("li", { key: r.tool },
+        return h("li", { key: r.tools[0] },
           h("label", null,
-            h("input", { type: "checkbox", checked: now.indexOf(r.tool) !== -1, disabled: busy || !props.canSign,
-              onChange: function () { flip(r.tool); } }),
+            h("input", { type: "checkbox", checked: now.indexOf(r.tools[0]) !== -1, disabled: busy || !props.canSign,
+              onChange: function () { flip(r.tools); } }),
             h("span", null, r.label, h("span", { className: "ceo-history-meta" }, " · " + r.note))));
       })),
       props.canSign

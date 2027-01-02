@@ -88,11 +88,7 @@ _EFFECT_CAPABLE_CORE_TOOLS = frozenset({
     "manage_connections", "image_generate", "text_to_speech",
 })
 # Core tools that only read, plan, or talk to the user.
-_READ_ONLY_CORE_TOOLS = frozenset({
-    "web_search", "web_extract", "read_file", "search_files",
-    "vision_analyze", "skills_list", "skill_view",
-    "browser_dialog", "todo_list", "session_search", "clarify",
-})
+_READ_ONLY_CORE_TOOLS = _kinds.CORE_READS
 
 # This plugin's own tools, by exact name (plugin.yaml provides_tools).
 # Only these are exempt as "planning, not execution": a prefix test would
@@ -645,7 +641,7 @@ def _block_message(out: dict, tool_name: Any, args: Any, db_path: Optional[str],
                 "again in a minute.")
     if state == "asked":
         tip = ("\nDon't want to be asked about this kind of thing? Tick it under Low-risk actions on the same page."
-               if _kinds.low_risk(tool_name) else "")
+               if _kinds.low_risk(tool_name) and not _kinds.action_kind(tool_name, args) else "")
         _tell_owner("myCEO Pack paused something that needs your OK: %s.\nApprove or reject it with your passkey: %s\n%s%s"
                     % (what, dashboard_link(signed), SIGN_IN_HINT, tip))
         money = " A yes in chat doesn't count for this one." if _kinds.money_kind(tool_name, args) else ""
